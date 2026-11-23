@@ -24,22 +24,25 @@
 
 ## 1. 一句话现状
 
-**2026-11-22 现状（数据政策跨 agent/跨机器遵循加固）**：政策不再只靠
-「读文档的 agent 自觉」，守卫扩为**四层独立拦截、随仓库分发**：本机
-`githooks/pre-commit`（commit 前）+ `githooks/pre-push`（推送前逐新提交，
-守卫 `--tree` 模式：路径查全部树、内容查 tip）、
-`.github/workflows/guard.yml` 对**所有分支/tag 推送与 PR** 跑守卫
-（主 ci.yml 只覆盖 main/PR；首跑已 success）+ ci.yml 第一步；
-新克隆跑 `python scripts/setup_hooks.py` 一条命令启用（AGENTS.md「Git
-工作流」登记为初始化步骤，CLAUDE.md 补政策指针）。规则三层：扩展名
-**白名单准入**（23 种盘点全集，白名单外 .bg/.fastq 等一切格式
-commit/push/CI 全拦，加新格式须显式登记；fasta 只许 tests/fixtures/）+
-路径（real_ab1 目录 + 15 种测序交付格式 + ABIF 文件头嗅探防改名）+
-内容（真实标识/位点词边界）。端到端验证：泄漏
-提交 commit/push 双拦（含 ABIF 伪装 .bin 的 magic 命中）、清除后放行。另核实：远端 81 个 tag 挂在**独立的旧
-main 重写谱系**（云端重构时 main 压扁，与 feat 分支线是两条线），
-该谱系同样经两轮 filter-repo 处理——两个真实断言测试文件与真实数据
-文件在全部远端可达谱系 0 命中，只有 sanger_bench 公开三件。
+**2026-11-24 现状（真实数据守卫审核整改）**：纠正此前“严格防泄漏”的
+过强承诺。审核发现 pre-commit 读工作区而非索引、pre-push/CI 只读 tip、
+公开目录整体豁免等问题，已整改：pre-commit 经 `git write-tree` 检查索引
+快照；pre-push 对全部待推新提交做完整路径/格式/内容检查（取消 100 提交
+截断）；GitHub guard 对 push before..after 和 PR base..head 逐提交检查。
+公开基准白名单收窄到三个精确文件 + SHA256，公共载体目录只豁免已知坐标。
+守卫支持 worktree/临时克隆，从当前 Git 仓库动态取根目录；解释器由
+`setup_hooks.py` 固定到本克隆 `realdata.python`，异常均 fail-closed。
+黑盒回归 `tests/test_real_data_absence.py` 覆盖索引错配、中间提交、
+>100 提交、公开件替换、工具缺失。**边界不变**：GitHub Actions 是推送后
+检查，不回滚、不阻止数据先落远端；真正合并准入需另配分支保护/ruleset。
+本机钩子可被本地配置绕过，只作防误操作，非抗恶意行为的安全边界。
+
+**2026-11-22 历史（已被上方 2026-11-24 整改更新）**：首次引入四层检查、
+扩展名白名单、ABIF 文件头嗅探与文档登记；当时的“内容只查 tip”与目录级
+白名单已被审核否定，不再作为现行设计。远端 81 个 tag 挂在**独立的旧
+main 重写谱系**（云端重构时 main 压扁，与 feat 分支线是两条线），该谱系
+同样经两轮 filter-repo 处理——两个真实断言测试文件与真实数据文件在全部
+远端可达谱系 0 命中，只有 sanger_bench 公开三件。
 
 **2026-11-21 现状（真实测序数据彻底出库 + 工作区整理 + 衍生测试信息出库）**：政策变更——
 **真实测序数据一律不入库（含脱敏件），其衍生测试信息（真实样本代号、真实位点

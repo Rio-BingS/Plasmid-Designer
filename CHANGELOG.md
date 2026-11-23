@@ -45,14 +45,13 @@
   交付压缩包、交付清单/报告）在 sanger_bench 之外任何位置、fasta 仅限
   tests/fixtures/；③内容——真实标识/位点词边界匹配 + ABIF 文件头
   嗅探防改名绕过。
-- **守卫扩为四层拦截（2026-11-22，跨 agent/跨机器遵循）**：
-  本机 commit 前 `githooks/pre-commit` + 推送前 `githooks/pre-push`
-  （新克隆跑 `python scripts/setup_hooks.py` 一条命令两者都启用，
-  AGENTS.md「Git 工作流」已登记为初始化步骤；CLAUDE.md 同步政策指针）；
-  `.github/workflows/guard.yml` 对**所有分支/tag 推送与 PR** 跑同一守卫
-  （主 CI 只覆盖 main/PR，特性分支直推此前无检出）；
-  ci.yml 主流程第一步再查一遍。守卫新增 `--tree` 模式：路径规则查全部
-  提交树、内容规则查 tip。
+- **守卫审核整改（2026-11-24）**：pre-commit 改查 Git 索引快照，不再因
+  工作区与暂存区不一致而漏检；pre-push 对全部待推新提交做完整内容检查，
+  取消 100 提交截断；GitHub guard 检查 push before..after 与 PR
+  base..head 的每个提交。公开基准白名单收窄到精确文件 + SHA256，公共
+  载体目录只豁免已知坐标；解释器固定到本克隆配置，任何运行异常拒绝。
+  新增 11 项黑盒回归。**GitHub Actions 仍是推送后检查，不回滚；合并准入
+  需另配分支保护/ruleset，本机钩子只防误操作。**
 - **sanger 模块注释与文档泛化**：abif_repair/batch_control/orf_guard/
   cds_extract/conclusion_fold/polycall 的真实数据出处描述改为「本机
   基准」级表述；CHANGELOG/HANDOVER/KNOWN_ISSUES/NAMING/

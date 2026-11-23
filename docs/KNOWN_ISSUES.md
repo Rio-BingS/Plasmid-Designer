@@ -208,22 +208,22 @@ API 前先逐条对照）：
     真实基线数字）一律不进 git 仓库，文档里只许写「见本机基准」级别的泛化表述；
     真实数据回归测试文件与数据同放本机 gitignored 目录（`tests/data/real_ab1/`，
     pytest 自动收集），GitHub CI 不跑真实数据回归。守卫
-    `scripts/check_real_data_absence.py` 扫描 git 跟踪文件（路径 + 内容词边界
-    匹配 + ABIF 文件头嗅探防改名，`--tree` 模式供钩子逐提交扫描），违规
-    退出码 1；四层拦截：commit 前 `githooks/pre-commit`、推送前
-    `githooks/pre-push`（新克隆跑 `python scripts/setup_hooks.py` 一条命令
-    两者都启用）、`.github/workflows/guard.yml` 对**所有分支/tag 推送**
-    与 PR 阻断、ci.yml 主流程第一步再查一遍。规则三层：
-    ①**扩展名白名单准入**（2026-11-22 反转策略）——真实数据格式开放
-    （.bg/.fastq/及一切未列举形态）黑名单枚举不完，反为准入制：仓库合法
-    格式 = 全量盘点 23 种（ALLOWED_EXTENSIONS），白名单外一律拦，加新格式
-    必须显式登记并说明理由；②路径：`tests/data/real_ab1/` 下任何文件 +
-    15 种测序交付格式（与 .gitignore 清单对齐）在 sanger_bench 之外任何
-    位置 + **fasta 只许 tests/fixtures/**（tracy 合成 fixture；真实序列
-    常见交付形态之一，其它位置一律拦）；③内容：真实标识/位点词边界匹配
-    + ABIF 文件头嗅探防改名。白名单只有脚本自身与公共载体 fixture 目录。
-    新增涉及真实数据的文档/测试时写泛化表述，不要把守卫当过滤网往里塞
-    真实信息，更不要绕过守卫。
+    `scripts/check_real_data_absence.py` 检查**索引快照**（`--index`，与
+    commit 对象一致）及**每个待推送提交**（`--tree`，内容不只看 tip）。
+    规则三层：①扩展名白名单准入（白名单外一律拦，加新格式须显式登记）；
+    ②路径：real_ab1 整目录、15 种测序交付格式、fasta 仅限 tests/fixtures/；
+    ③内容：真实标识/位点词边界 + ABIF 文件头嗅探防改名。公开基准只认
+    三个精确文件及 SHA256，公共载体目录只豁免已知坐标、不能豁免标识。
+    commit 前 `githooks/pre-commit`、推送前 `githooks/pre-push` 均失败
+    默认拒绝；新克隆/重建 venv 跑 `python scripts/setup_hooks.py`，固定
+    当前 Python 绝对路径并做索引自检。GitHub `guard.yml` 对 push 的
+    before..after 与 PR 的 base..head 每提交完整检查，**但它是推送后检查，
+    不回滚、不阻止先落远端**；真正的合并准入须另配分支保护/ruleset。
+    本机钩子可被配置或 --no-verify 绕过，作用是防误操作，不是对恶意改写
+    的安全边界。黑盒回归见 `tests/test_real_data_absence.py`（索引/工作区
+    错配、中间提交、>100 提交、公开件替换、工具缺失）。新增涉及真实数据
+    的文档/测试时写泛化表述，不要把守卫当过滤网往里塞真实信息，更不要
+    绕过守卫。
 
 - **测试里改 site_settings 状态必须用 `app.database.SessionLocal`**（真实
   文件库），不是测试模块自己的内存库；用例结束必须恢复默认设置并
