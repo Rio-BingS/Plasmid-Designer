@@ -1,10 +1,8 @@
 name: Real-data guard
 
-# 2026-11-21 政策（KNOWN_ISSUES 约束第 23 条）：真实测序数据及其衍生信息
-# 一律不入库不入推送。主 CI（ci.yml）只触发 main/PR；本工作流在**所有
-# 分支与 tag 推送**上先跑同一守卫，补上特性分支直推的检出缺口。
-# 本机推送前拦截由 githooks/pre-push 负责（scripts/setup_hooks.py 启用），
-# 两者共用 scripts/check_real_data_absence.py 一个实现。
+# 本工作流是**推送后**检查：不能承诺阻止数据先落到 GitHub，也不回滚推送。
+# 必须对每个新提交做完整检查——后续提交删掉泄漏并不能清除其历史对象。
+# 合并准入需在仓库另行配置分支保护 / ruleset；本工作流本身不是强制准入。
 
 on:
   push:
@@ -21,8 +19,44 @@ jobs:
   real-data-absence:
     name: Check real-data absence
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Check real-data absence
-        run: python scripts/check_real_data_absence.py
+        with:
+          fetch-depth: 0
+
+      - name: Check pushed commit range
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          ZERO: 0000000000000000000000000000000000000000
+        run: |
+          set -euo pipefail
+          # 新分支没有 before 提交时，检查所有尚未出现在其它远端分支的
+          # 可达提交；不能只扫 tip，否则中间泄漏会漏检。
+          if [ "$BEFORE" = "$ZERO" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            commits="$(git rev-list "$HEAD_SHA" --not --remotes)"
+          else
+            commits="$(git rev-list "$BEFORE..$HEAD_SHA")"
+          fi
+          args=()
+          for commit in $commits; do args+=("$commit"); done
+          if [ "${#args[@]}" -eq 0 ]; then
+            args=("$HEAD_SHA")
+          fi
+          python scripts/check_real_data_absence.py --tree "${args[@]}"
+
+      - name: Check pull request snapshot and commit range
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          mapfile -t commits < <(git rev-list "$BASE..$HEAD_SHA")
+          if [ "${#commits[@]}" -eq 0 ]; then
+            python scripts/check_real_data_absence.py --tree "$HEAD_SHA"
+          else
+            python scripts/check_real_data_absence.py --tree "${commits[@]}"
+          fi

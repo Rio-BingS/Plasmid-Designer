@@ -1,14 +1,26 @@
 #!/bin/sh
-# 真实数据防入库守卫——commit 阶段拦截（比 pre-push 更早一步，留 amend 机会）。
-# 同一守卫实现：scripts/check_real_data_absence.py（工作树模式扫 git 跟踪
-# 文件，含刚 staged 的新文件）。政策见 docs/KNOWN_ISSUES.md 约束第 23 条。
-# 启用：python scripts/setup_hooks.py（AGENTS.md「新克隆/换机器初始化」）。
+# 真实数据防入库守卫：检查 Git 索引而非工作区，任何异常默认拒绝。
+# 本机钩子可被本地配置跳过；远端仍有检查，政策见 KNOWN_ISSUES 约束第 23 条。
 
-cd "$(git rev-parse --show-toplevel)" || exit 1
-if ! python scripts/check_real_data_absence.py; then
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+guard="scripts/check_real_data_absence.py"
+python_cmd=$(git config --get realdata.python || true)
+[ -n "$python_cmd" ] || {
+    echo "✗ pre-commit 守卫未初始化：请运行 python scripts/setup_hooks.py。" >&2
+    exit 1
+}
+[ -f "$guard" ] || {
+    echo "✗ pre-commit 守卫脚本缺失：$guard。" >&2
+    exit 1
+}
+"$python_cmd" -c '' || {
+    echo "✗ pre-commit 守卫 Python 不可用：$python_cmd；请重新初始化。" >&2
+    exit 1
+}
+if ! "$python_cmd" "$guard" --index; then
     echo "" >&2
-    echo "✗ pre-commit 守卫拦截：上述内容禁止入库（政策见 docs/KNOWN_ISSUES.md 约束第 23 条）。" >&2
-    echo "  白名单外新格式确属合法时，在 scripts/check_real_data_absence.py 的" >&2
-    echo "  ALLOWED_EXTENSIONS 登记并说明理由；不要绕过守卫。" >&2
+    echo "✗ pre-commit 守卫拦截：检查失败或含禁止入库内容。" >&2
+    echo "  合法新格式须在守卫白名单登记并说明理由；政策见 KNOWN_ISSUES 第 23 条。" >&2
     exit 1
 fi
