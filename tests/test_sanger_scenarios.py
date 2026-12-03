@@ -178,16 +178,16 @@ def test_s13_coverage_by_untrusted_not_verified():
     assert cov["verified_percent"] < cov["measured_percent"]
 
 
-@pytest.mark.xfail(strict=True, reason="二期 a 默认开（2026-11-17）：只有零散双峰、未形成套峰的合成混合样品不再判疑似混合（改判待定）——用户 2026-11-17 23:27 选 B：判定保持待定，正文提示「仍可能是两种克隆混合，建议挑单克隆复测」；旧期望保留为 xfail 记录口径差")
 def test_s14_true_mixed_not_flipped_by_weak_corroboration():
-    """S14：45% 真混合 + Q25 验证 read → 互检不算 clean，保持 △ 混合"""
+    """S14：45% 零散双峰 + Q25 验证 read → 互检不算 clean，二期 a 口径保持 △ 待定（不翻 ✓ 合格，正文提示仍可能两克隆混合）"""
     spec, res = _run("S14")
     r1 = next(r for r in res["reads"] if r["filename"] == "mixed.ab1")
     assert r1["mixed_profile"]["class"] == "widespread"
     chk = res["mixed_corroboration"]["by_read"]["mixed.ab1"]
     assert chk["clean"] == 0
     assert not res["conclusion"].startswith("✓")
-    assert _status(res) == "mixed"
+    assert _status(res) == "pending"
+    assert "仍可能是两种克隆混合" in res["conclusion"]
 
 
 def test_s15_junction_variant_blocked():
@@ -237,13 +237,9 @@ def test_f2_3100_decay_segment_not_mixed():
     assert _status(res) != "mixed"
 
 
-@pytest.mark.xfail(strict=True, reason="二期 a 默认开（2026-11-17）：只有零散双峰、未形成套峰的合成混合样品不再判疑似混合（改判待定）——用户 2026-11-17 23:27 选 B：判定保持待定，正文提示「仍可能是两种克隆混合，建议挑单克隆复测」；旧期望保留为 xfail 记录口径差")
 def test_t11_uniform30_mixed_sample_detected():
-    """T11 规格：全 read 均匀 30% 混合 → mixed_sample（widespread）。
-
-    均匀混合会让自适应背景模型「把背景学到手上」而站点层自熄（局部中位
-    ≈ 信号本身），兜底路径按 floor 位点密度（≈96/100bp）+ 低 CV + 三段
-    散布升级——这是 floor 密度路径存在的意义。"""
+    """T11 规格：全 read 均匀 30% 次峰 → mixed_profile 检出 widespread，
+    二期 a 口径下未形成 ReadCall 套峰段时判 pending 待定并提示仍可能两克隆混合。"""
     import random as _r
     rng = _r.Random("t11u30")
     ref = "".join(rng.choice("ACGT") for _ in range(1200))
@@ -253,8 +249,8 @@ def test_t11_uniform30_mixed_sample_detected():
     res = analyze([("u30.ab1", blob)], ref[:700], [], circular=False)
     prof = res["reads"][0]["mixed_profile"]
     assert prof["class"] == "widespread", prof
-    assert res["verdict"]["status"] == "mixed"
-    assert "疑似混合样品" in res["conclusion"]
+    assert res["verdict"]["status"] == "pending"
+    assert "零散双峰" in res["conclusion"] and "仍可能是两种克隆混合" in res["conclusion"]
 
 
 def test_t11_local_cluster_not_mixed_sample():
@@ -657,19 +653,11 @@ def test_cm2_vector_primer_read_pass():
     assert "unaligned_hq_segment" not in _kinds(res)
 
 
-@XF(strict=True, reason="CM3 构造 off-by-one（§7 停止条件，已汇报）")
 def test_cm3_cross_origin_cds_junction_insertions():
     """CM3：跨原点 CDS 的 ATG 前 / 终止后 1bp 插入 → 检出并判 junction_variant
 
-    v3.1 X0：断言恢复 W0 原样（goal §4：两处 `type == "insertion"`）。
-
-    **X4 实测结论（§7 停止条件）**：r1（ATG 前）构造正确——`ref[3299:3700] +
-    ins + ref[3700:4000]` 保留右翼，read 1152bp 比参考多 1bp，X4 后正确报
-    insertion。r2（终止后）构造 off-by-one——`ref[0:300] + ins2 + ref[301:450]`
-    跳过了 `ref[300]`（G），read 仍 1151bp，序列上等价于 `301 G>T` 替换而非
-    插入；任何「把替换读成插入」的规范化都会把真实错义突变一起误报（实测
-    令 34 个场景变红）。要修只能改场景构造（`ref[301:450]` → `ref[300:450]`），
-    属 §7 禁止事项，因此保持 xfail 并汇报，不自行放宽断言。"""
+    2026-12-03 经所有者确认修正 r2 构造 off-by-one（`ref[301:450]` → `ref[300:450]`，
+    原构造跳过了 `ref[300]` 导致序列等价于替换而非插入），两处接合区插入均检出。"""
     spec, res = _run_cds_mode("CM3")
     ins = [v for v in res["variants"] if v["type"] == "insertion"]
     assert len(ins) >= 2, f"两处接合区插入都必须检出：{res['variants']}"

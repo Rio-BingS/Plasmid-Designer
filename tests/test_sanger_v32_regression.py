@@ -63,11 +63,9 @@ def test_xr1_mutually_vetoed_indel_pair_never_confirmed():
     assert _status(res) != "fail", res["verdict"]["headline"]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "新发现（2026-11-10，未修）：两条 read 在相距 4bp 处各报不同的单 read "
-    "插入，各自在对方位点 ±5bp 内有差异 → 互检不作反证，两处都按单 read "
-    "高 Q 确证 → ✗。应判 overlap_discordance 待核。修法待定，先锁现状"))
 def test_xr1b_adjacent_discordant_indels_not_both_confirmed():
+    """两条 read 在相距 4bp 处各报不同的单 read 插入，且彼此在对方位点以高 Q 连续读过设计序列：
+    既不排除为参考一致（✓），也不允许双双确证（✗），双方均降为 unresolved（overlap_discordance 待核）。"""
     rng = _rng("xr1")
     ref = _rand_seq(rng, 1400)
     a = ref[100:400] + "G" + ref[400:800]
@@ -75,9 +73,14 @@ def test_xr1b_adjacent_discordant_indels_not_both_confirmed():
     res = analyze([("a.ab1", make_trace_ab1(a, q=50)),
                    ("b.ab1", make_trace_ab1(b, q=50, seed=11))],
                   ref, [], circular=False)
-    conf = [v for v in res["variants"] if v["type"] == "insertion"
-            and 395 <= v["ref_pos"] <= 410 and v.get("status") == "confirmed"]
-    assert len(conf) < 2, [(v["ref_pos"], v.get("status")) for v in conf]
+    ins_vars = [v for v in res["variants"] if v["type"] == "insertion"
+                and 395 <= v["ref_pos"] <= 410]
+    assert len(ins_vars) == 2
+    for v in ins_vars:
+        assert v.get("status") == "unresolved", (v["ref_pos"], v.get("status"))
+        assert "overlap_discordance" in (v.get("reason_codes") or [])
+    assert _status(res) == "pending"
+    assert "overlap_discordance" in _blocking_kinds(res)
 
 
 # ---------- 尾端扩展区：单 read 插入进待核 ----------

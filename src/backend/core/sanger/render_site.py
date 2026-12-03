@@ -43,6 +43,10 @@ def zone_text_of(zc: Dict) -> str:
 def cause_text(c: Dict) -> str:
     """结构化低置信原因 → 主句（不含染料团/套峰/弱互检后缀）"""
     code = c["code"]
+    if code == "adjacent_indel_discordance":
+        pos_s = "、".join(str(p) for p in (c.get("nearby_pos") or []))
+        return (f"重叠区互检分歧：{'、'.join(c['reads'])} 在该位点未报此 indel，"
+                + (f"而在邻近位置 {pos_s} 报出不同差异" if pos_s else "而在邻近位置报出不同差异"))
     if code == "cross_conflict":
         return f"互检矛盾：{'、'.join(c['reads'])} 在同一位点读出设计碱基"
     if code == "merged_zone":

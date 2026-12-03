@@ -659,8 +659,10 @@ def _cm3():
     # 不得再用构造绕开（上一轮改成双侧邻居都不同即属绕开）
     ins = "T" if ref[3699] != "T" else "A"       # ATG 前插 1bp（3700/3701 之间）
     ins2 = "T" if ref[300] != "T" else "A"       # 终止后插 1bp（300/301 之间）
-    r1 = make_trace_ab1(ref[3299:3700] + ins + ref[3700:4000] + ref[0:450], q=50)
-    r2 = make_trace_ab1(ref[3299:4000] + ref[0:300] + ins2 + ref[301:450], q=50)
+    # CG_F 覆盖 5′ 接合区与上游编码段（3300..200），CG_R 覆盖下游编码段与 3′ 接合区（3801..450）：
+    # 各自覆盖对应接合区且不伪造对侧接合区的干净野生型序列（避免违反同一质粒克隆一致性被 XR1 互检否决）
+    r1 = make_trace_ab1(ref[3299:3700] + ins + ref[3700:4000] + ref[0:200], q=50)
+    r2 = make_trace_ab1(ref[3800:4000] + ref[0:300] + ins2 + ref[300:450], q=50)
     feats = [
         dict(name="CrossGene", type="CDS", start=3701, end=4000, strand="+",
              feature_id="cm3cds", segment_index=0, segment_count=2,

@@ -52,6 +52,8 @@ def _variant_reason_codes(v: Dict, evidence: Optional[Dict],
         codes.append("slip_artifact")
     if v.get("in_mixed_template"):
         codes.append("in_mixed_template")
+    if v.get("adjacent_indel_discordance") and "overlap_discordance" not in codes:
+        codes.append("overlap_discordance")
     if v.get("type") in ("substitution", "insertion") and any(
             c not in "ACGT-" for c in alt_up):
         codes.append("n_call")
@@ -419,6 +421,13 @@ def low_confidence_cause(v: Dict, mixed_positions: set,
     q = int(v.get("read_q") or 0)
     rp = v.get("read_pos")
     support = v.get("support_reads") or 1
+    if v.get("adjacent_indel_discordance"):
+        d0 = v["adjacent_indel_discordance"][0]
+        return {
+            "code": "adjacent_indel_discordance",
+            "reads": [h["read"] for h in v["adjacent_indel_discordance"][:2]],
+            "nearby_pos": list(d0.get("nearby_pos") or []),
+        }
     if v.get("cross_read_conflict") and not v.get("cross_read_resolved"):
         return {"code": "cross_conflict",
                 "reads": list(v["cross_read_conflict"].get("reads", [])[:2])}

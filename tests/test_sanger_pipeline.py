@@ -1893,10 +1893,9 @@ def test_pos_ranges_str_compresses_and_caps():
     assert out.endswith("等 8 段") and out.count("、") == 5
 
 
-@pytest.mark.xfail(strict=True, reason="二期 a 默认开（2026-11-17）：只有零散双峰、未形成套峰的合成混合样品不再判疑似混合（改判待定）——用户 2026-11-17 23:27 选 B：判定保持待定，正文提示「仍可能是两种克隆混合，建议挑单克隆复测」；旧期望保留为 xfail 记录口径差")
-def test_mixed_sample_widespread_end_to_end():
-    """两个克隆的混合培养物：多个分散双峰位点 → read 级判疑似混合样品，
-    结论显式提示（此前 mixed_positions 只进结构化字段，结论完全不可见）"""
+def test_mixed_sample_widespread_end_to_end(monkeypatch):
+    """两个克隆的零散双峰位点：二期 a 默认判 pending 待定并提示仍可能两克隆混合；
+    关闭 SANGER_MIXED_LINES_READCALL 时回退旧 widespread 疑似混合口径。"""
     random.seed(7)
     ref = "".join(random.choice("ACGT") for _ in range(600))
     sites = {p: _ALT_OF[ref[p]] for p in (80, 130, 200, 260, 330, 400, 470, 540)}
@@ -1904,19 +1903,21 @@ def test_mixed_sample_widespread_end_to_end():
     prof = result["mixed_profiles"]["m.ab1"]
     assert prof["class"] == "widespread" and prof["count"] == 8
     assert prof["positions"] == [p + 1 for p in sorted(sites)]
-    assert "疑似混合样品" in result["conclusion"]
-    assert "重新挑单克隆" in result["conclusion"]
-    # 逐 read 位点范围子行（前端默认折叠）：给具体范围供核对首尾；
-    # 孤立位点超过 6 段时截断并注明总段数
-    assert ("↳ m.ab1：双峰 8 处，位于 read 81、131、201、261、331、401 等 8 段"
-            "（read 坐标；可信区 31–600 以外未计入）") in result["conclusion"]
+    assert result["verdict"]["status"] == "pending"
+    assert ("注意：m.ab1 有 8 处零散双峰（read 位置 81、131、201、261、331、401 等 8 段），"
+            "未形成套峰") in result["conclusion"]
+    assert "仍可能是两种克隆混合" in result["conclusion"]
     assert result["mixed_detected"] == {"m.ab1": prof["positions"]}
-    # 批量一句话结论以「疑似混合」开头（归档时落入 混合/ 而非 正确/）
-    # goal v3.1 X3：Excel 结论列 = headline 去符号，逐字同源
     from core.sanger.batch import excel_conclusion
     out = excel_conclusion("P", result, 1, True)
     assert out == result["verdict"]["headline"].lstrip("✓✗△ ").strip()
-    assert out.startswith("疑似混合 ·") and "条 read 检出双峰" in out
+    assert out.startswith("待定 ·")
+
+    # 环境变量回退旧口径对照
+    monkeypatch.setenv("SANGER_MIXED_LINES_READCALL", "0")
+    res_old = analyze([("m.ab1", _mixed_ab1(ref, sites))], ref, [], circular=False)
+    assert res_old["verdict"]["status"] == "mixed"
+    assert "疑似混合样品" in res_old["conclusion"]
 
 
 def test_mixed_equal_ratio_sites_not_shielded():
@@ -2075,48 +2076,49 @@ def test_pullup_saturated_bleed_suppressed():
     assert prof["count"] == 1 and prof["class"] == "none"
 
 
-@pytest.mark.xfail(strict=True, reason="二期 a 默认开（2026-11-17）：只有零散双峰、未形成套峰的合成混合样品不再判疑似混合（改判待定）——用户 2026-11-17 23:27 选 B：判定保持待定，正文提示「仍可能是两种克隆混合，建议挑单克隆复测」；旧期望保留为 xfail 记录口径差")
-def test_mixed_contiguous_stretch_widespread():
-    """连续双峰段（两个克隆相差插入/缺失时交界下游逐位双峰）→ 疑似混合"""
+def test_mixed_contiguous_stretch_widespread(monkeypatch):
+    """短连续双峰段（9bp < ReadCall 最小套峰窗 80bp）：二期 a 下判 pending 待定并报 301–309 零散双峰"""
     random.seed(7)
     ref = "".join(random.choice("ACGT") for _ in range(600))
     sites = {p: _ALT_OF[ref[p]] for p in range(300, 309)}
     result = analyze([("c.ab1", _mixed_ab1(ref, sites))], ref, [], circular=False)
     prof = result["mixed_profiles"]["c.ab1"]
     assert prof["class"] == "widespread" and prof["longest_stretch"] == 9
-    assert "连续双峰段" in result["conclusion"]
+    assert result["verdict"]["status"] == "pending"
+    assert "c.ab1 有 9 处零散双峰（read 位置 301–309）" in result["conclusion"]
+    assert "仍可能是两种克隆混合" in result["conclusion"]
+    monkeypatch.setenv("SANGER_MIXED_LINES_READCALL", "0")
+    res_old = analyze([("c.ab1", _mixed_ab1(ref, sites))], ref, [], circular=False)
+    assert "连续双峰段" in res_old["conclusion"]
 
 
-@pytest.mark.xfail(strict=True, reason="二期 a 默认开（2026-11-17）：只有零散双峰、未形成套峰的合成混合样品不再判疑似混合（改判待定）——用户 2026-11-17 23:27 选 B：判定保持待定，正文提示「仍可能是两种克隆混合，建议挑单克隆复测」；旧期望保留为 xfail 记录口径差")
 def test_mixed_cross_read_corroboration_downgrades_noise():
-    """跨引物互检：混合 read 的双峰位点全部被另一条干净引物覆盖且峰形
-    单一、判读一致 → 措辞降级为"倾向该 read 信号问题"而非疑似混合样品
-    （用户视角：另一条引物测过基本就没问题，结论要体现多引物对比）"""
+    """跨引物互检：混合 read 的零散双峰位点全部被另一条干净引物覆盖且峰形
+    单一、判读一致 → 二期 a 口径直接定案通过（不报零散双峰待核）；
+    仅部分覆盖时对未覆盖的 7 处出零散双峰待核提示。"""
     random.seed(7)
     ref = "".join(random.choice("ACGT") for _ in range(600))
     sites = {p: _ALT_OF[ref[p]] for p in (80, 130, 200, 260, 330, 400, 470, 540)}
     result = analyze([("mx.ab1", _mixed_ab1(ref, sites)),
                       ("clean.ab1", _mixed_ab1(ref, {}))], ref, [], circular=False,
                       )
-    # 分级本身不变（widespread 由该 read 位点数决定），但结论措辞按互检改写
     assert result["mixed_profiles"]["mx.ab1"]["class"] == "widespread"
     assert "疑似混合样品" not in result["conclusion"]
-    assert "跨引物互检：多数双峰位点被其他引物测过且峰形单一" in result["conclusion"]
-    assert "更倾向该 read 自身信号问题" in result["conclusion"]
-    assert "倾向真实混合" not in result["conclusion"]
+    assert "零散双峰" not in result["conclusion"]
+    assert result["verdict"]["status"] == "pass"
     chk = result["mixed_corroboration"]["by_read"]["mx.ab1"]
     assert chk["clean"] == 8 and chk["multi"] == 0 and chk["uncovered"] == 0
-    # 批量一句话结论同口径：不升级"疑似混合"主句，降为尾部提示
     from core.sanger.batch import excel_conclusion
     out = excel_conclusion("P", result, 2, True)
-    # X3：Excel 结论列 = headline 去符号——不升级「疑似混合」主句即满足
     assert not out.startswith("疑似混合")
     assert out == result["verdict"]["headline"].lstrip("✓✗△ ").strip()
-    # 反例：干净引物不覆盖（换个短 read 只测前 100bp）→ 维持疑似混合措辞
+    # 反例：干净引物不覆盖后段（换个短 read 只测前 100bp）→ 未覆盖 7 处报待定与零散双峰提示
     result2 = analyze([("mx.ab1", _mixed_ab1(ref, sites)),
                        ("short.ab1", _mixed_ab1(ref[:100], {}))], ref, [], circular=False,
                        )
-    assert "疑似混合样品" in result2["conclusion"]
+    assert result2["verdict"]["status"] == "pending"
+    assert "其中 7 处无其他引物覆盖" in result2["conclusion"]
+    assert "仍可能是两种克隆混合" in result2["conclusion"]
 
 
 def test_mixed_overhang_sites_cross_checked_by_approx_position():
@@ -2149,11 +2151,9 @@ def test_mixed_overhang_sites_cross_checked_by_approx_position():
     assert "建议核对峰图" not in result["conclusion"]
 
 
-@pytest.mark.xfail(strict=True, reason="二期 a 默认开（2026-11-17）：只有零散双峰、未形成套峰的合成混合样品不再判疑似混合（改判待定）——用户 2026-11-17 23:27 选 B：判定保持待定，正文提示「仍可能是两种克隆混合，建议挑单克隆复测」；旧期望保留为 xfail 记录口径差")
-def test_mixed_multi_read_aggregated_conclusion():
-    """多条 read 全部 widespread：结论聚合成一条综合判读（逐 read 复读把
-    "重新挑克隆"这个唯一建议淹没），只保留次要克隆占比一个百分比口径；
-    批量一句话结论同样聚合"""
+def test_mixed_multi_read_aggregated_conclusion(monkeypatch):
+    """多条 read 零散双峰同报：二期 a 默认下保留多引物同报双峰 ⚠ 行并隐藏已归类逐 read 子行；
+    关闭 SANGER_MIXED_LINES_READCALL 时回退旧多 read widespread 聚合判读。"""
     random.seed(7)
     ref = "".join(random.choice("ACGT") for _ in range(600))
     full = {p: _ALT_OF[ref[p]] for p in (80, 130, 200, 260, 330, 400, 470, 540)}
@@ -2161,35 +2161,26 @@ def test_mixed_multi_read_aggregated_conclusion():
     result = analyze([("a.ab1", _mixed_ab1(ref, full)),
                       ("b.ab1", _mixed_ab1(ref, part))], ref, [], circular=False,
                       )
-    # 头部总结行（△ 结论：…）之外，mixed_lines 聚合行不重复报
-    lines = [x for x in result["conclusion"].splitlines()
-             if "疑似混合" in x and not x.startswith("△")]
-    assert len(lines) == 1
-    assert "2 条 read 均疑似混合样品" in lines[0]
-    assert "每条双峰位点 5–8 处" in lines[0]
-    assert "估计次要克隆占比" in lines[0]
-    assert "次峰占比中位数" not in lines[0]
-    assert "重新挑单克隆" in lines[0]
-    # 2026-11-05 定稿：全部位点被互检归类（同报双峰/峰形单一覆盖）的 read
-    # 不再单独成行——双峰是 read 自身属性，与构建判读无关
     detail = [x for x in result["conclusion"].splitlines()
               if x.strip().startswith("↳") and "双峰" in x]
     assert detail == []
-    # 多引物同报双峰（5 处）→ 真实混合信号行出现（唯一保留的互检汇总）
     signal = [x for x in result["conclusion"].splitlines() if "同报双峰" in x
               and "倾向真实混合" in x]
     assert len(signal) == 1 and "参考位置" in signal[0]
-    # 结构化字段：互检汇总随结果下发（批量口径复用）
     chk = result["mixed_corroboration"]
     assert chk["by_read"]["a.ab1"]["multi"] == 5 and chk["by_read"]["a.ab1"]["clean"] == 3
     assert chk["by_read"]["b.ab1"]["multi"] == 5 and chk["by_read"]["b.ab1"]["clean"] == 0
     assert [rp for rp, _fs in chk["multi_sites"]] == [81, 131, 201, 261, 331]
     from core.sanger.batch import excel_conclusion
     out = excel_conclusion("P", result, 2, True)
-    # X3：结论列与 headline 逐字同源；逐 read 双峰计数/占比在正文与明细列
     assert out == result["verdict"]["headline"].lstrip("✓✗△ ").strip()
-    assert out.startswith("疑似混合 ·")
-    assert "2 条 read 均疑似混合样品（每条双峰位点 5–8 处，估计次要克隆占比约 37%）"         in result["conclusion"]
+
+    monkeypatch.setenv("SANGER_MIXED_LINES_READCALL", "0")
+    res_old = analyze([("a.ab1", _mixed_ab1(ref, full)),
+                       ("b.ab1", _mixed_ab1(ref, part))], ref, [], circular=False)
+    out_old = excel_conclusion("P", res_old, 2, True)
+    assert out_old.startswith("疑似混合 ·")
+    assert "2 条 read 均疑似混合样品（每条双峰位点 5–8 处，估计次要克隆占比约 37%）" in res_old["conclusion"]
 
 
 def test_mixed_end_margin_positions_ignored():

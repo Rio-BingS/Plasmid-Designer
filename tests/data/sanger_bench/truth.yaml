@@ -39,7 +39,7 @@ scenarios:
   S11: {verdict: pending,       sites: [], mixed: false, unresolved: [{pos: 500, kind: n_call}]}
   S12: {verdict: failed_reads,  sites: [], mixed: false}   # 3 read 2 条损坏
   S13: {verdict: pending,       sites: [{pos: 950, type: substitution, status: unresolved}, {pos: 15, type: substitution, status: unresolved}], mixed: false}   # 2026-11-10：950 在信号区外、单 read → 不确证但 Q≥40 清晰进待核（真实 40001 信号区外替换为假确证）
-  S14: {verdict: mixed,         sites: [], mixed: true, mixed_sites: [{pos: 100, af: 0.45}, {pos: 200, af: 0.44}, {pos: 300, af: 0.45}, {pos: 400, af: 0.46}, {pos: 500, af: 0.44}, {pos: 600, af: 0.46}]}
+  S14: {verdict: pending,       sites: [], mixed: false, mixed_sites: [{pos: 100, af: 0.45}, {pos: 200, af: 0.44}, {pos: 300, af: 0.45}, {pos: 400, af: 0.46}, {pos: 500, af: 0.44}, {pos: 600, af: 0.46}]}   # 二期 a 默认开（2026-11-17 定案）：仅 6 处零散双峰、未形成 ReadCall 套峰 → 不判疑似混合，判 pending 待定并提示仍可能两克隆混合
   S15: {verdict: fail,          sites: [{pos: 140, type: substitution, status: confirmed}], mixed: false, unresolved: [{pos: 151, kind: poly}]}
   S16: {verdict: pending,       sites: [], mixed: false, mixed_sites: [{pos: 150, af: 0.30}]}   # 双峰保留为未决、不升级混合（2026-11-06 定稿）
   S17: {verdict: fail,          sites: [{pos: 800, type: substitution, status: confirmed}], mixed: false}   # 749-755 双峰=尾端滑移伪影，不升级

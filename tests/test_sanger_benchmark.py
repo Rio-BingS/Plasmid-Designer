@@ -19,7 +19,6 @@ from scripts.sanger_benchmark import load_truth, metrics, run_corpus  # noqa: E4
 import pytest  # noqa: E402
 
 
-@pytest.mark.xfail(strict=True, reason="二期 a 默认开（2026-11-17）：只有零散双峰、未形成套峰的S14 真混合样品不再判疑似混合（改判待定）——用户 2026-11-17 23:27 选 B：判定保持待定，正文提示「仍可能是两种克隆混合，建议挑单克隆复测」；旧期望保留为 xfail 记录口径差")
 def test_benchmark_verdict_and_sites():
     truth = load_truth()
     corpus = run_corpus(truth)
@@ -27,7 +26,7 @@ def test_benchmark_verdict_and_sites():
     # 1. S/M 场景 verdict 全对（混淆矩阵对角，无任何不一致）
     assert m["verdict_mismatches"] == [], \
         f"verdict 与真值不一致：{m['verdict_mismatches']}"
-    # 2. 混合判定：TPR=1（S2/S3/S4/S14 判混合）、FPR=0（染料肩峰/poly 滑移
+    # 2. 混合判定：TPR=1（S2/S3/S4 判混合；S14 二期 a 起按零散双峰归 pending）、FPR=0（染料肩峰/poly 滑移
     #    等伪影场景一律不升级「疑似混合」，F1/F2 是本项的历史病根）
     assert m["mixed_tpr"] == 1.0, m["mixed_true_ids"]
     assert m["mixed_fpr"] == 0.0, m["mixed_false_positive_ids"]

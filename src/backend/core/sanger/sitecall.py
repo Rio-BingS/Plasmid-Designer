@@ -57,6 +57,7 @@ _LEGACY_CODE_MAP = {
     "in_mixed_template": "UNR_IN_MIXED_TEMPLATE",
 }
 _FLAG_CODE_MAP = {
+    "adjacent_indel_discordance": "UNR_OVERLAP_DISCORDANCE",
     "cross_read_conflict": "UNR_CROSS_CONFLICT",
     "cross_read_weak": "UNR_CROSS_WEAK",
     "merged_zone_artifact": "UNR_MERGED_ZONE",

@@ -115,7 +115,7 @@ from core.sanger.evidence import (  # noqa: F401
 TRACY_BIN = os.environ.get("TRACY_BIN", "tracy")
 # 结果口径版本（goal_sanger_full_fix_v2 §2）：写入每次分析 result["algo_version"]，
 # 任何改变结论口径的提交都要递增并在 HANDOVER §2 登记
-SANGER_ALGO_VERSION = "v17"  # v17: 2026-11-12 二期 ReadCall——read 级套峰判定（全程/某点后/局部，readcall.py），套峰段内差异与 split-read 断点不作确证、不逐位记 mixed_variant；单条 read 套峰报 seq_overlap_peaks 待定，不同 read 同区段套峰才报 mixed_template 疑似混合模板；SANGER_READ_MIXED_CALL=0 回旧口径；v16: 2026-11-10 v3.2 回归修复——可信区分核心区(≤700)/尾端扩展区(计覆盖、单 read 不确证、双峰不计分级)、单 read 区外低置信、未决差异按分区进待核或只列出、孤立双峰按 AF 0.23 分流、低丰度双峰须 2 read 印证、删 mutual_support、ORF ≤12bp 同框校正；v15: goal v3.1——峰形门控（peak_shape）、复核队列三级聚合+结论行预算、头行唯一来源 verdict.headline、indel 双坐标(左对齐+HGVS 3′)+consequence、范围记忆按用户隔离；v14: goal v3 W10——scope 来源推断 infer_scope（design_insert/filename_match）、parse-reference 预设、Form scope、批量「验证范围」列；v13: W9——resolve_auto 参考名×read 名歧义判别、显式选择未去重（嵌套可选/重名报错）、变体 coords 双坐标（质粒+c./p.）
+SANGER_ALGO_VERSION = "v18"  # v18: 2026-12-03 重叠区相邻(±5bp)不一致单 read indel 互检分歧降为 unresolved（overlap_discordance），不再双双确证判 ✗（xr1b）；v17: 2026-11-12 二期 ReadCall——read 级套峰判定（全程/某点后/局部，readcall.py），套峰段内差异与 split-read 断点不作确证、不逐位记 mixed_variant；单条 read 套峰报 seq_overlap_peaks 待定，不同 read 同区段套峰才报 mixed_template 疑似混合模板；SANGER_READ_MIXED_CALL=0 回旧口径；v16: 2026-11-10 v3.2 回归修复——可信区分核心区(≤700)/尾端扩展区(计覆盖、单 read 不确证、双峰不计分级)、单 read 区外低置信、未决差异按分区进待核或只列出、孤立双峰按 AF 0.23 分流、低丰度双峰须 2 read 印证、删 mutual_support、ORF ≤12bp 同框校正；v15: goal v3.1——峰形门控（peak_shape）、复核队列三级聚合+结论行预算、头行唯一来源 verdict.headline、indel 双坐标(左对齐+HGVS 3′)+consequence、范围记忆按用户隔离；v14: goal v3 W10——scope 来源推断 infer_scope（design_insert/filename_match）、parse-reference 预设、Form scope、批量「验证范围」列；v13: W9——resolve_auto 参考名×read 名歧义判别、显式选择未去重（嵌套可选/重名报错）、变体 coords 双坐标（质粒+c./p.）
 # tracy basecall -f json 的 primarySeq/secondarySeq 字段自 v0.3.10 起已稳定
 # （gear-genomics/tracy src/json.h）；更早版本或无法解析的输出只用 primary
 TRACY_JSON_MIN_VERSION = (0, 3, 10)
@@ -1718,10 +1718,12 @@ def _annotate_confidence(variants: List[Dict], read_results: List[Dict],
             v, ref2call_by_read, keys_by_read, by_read)
         contradicts: List[Dict] = []
         weak_cover: List[Dict] = []
+        discordant_indels: List[Dict] = []
         if (v.get("support_reads") or 1) == 1:
             if v.get("type") in ("insertion", "deletion"):
                 contradicts = _clean_cover_reads(
-                    v, read_results, ref2call_by_read, keys_by_read, weak_cover)
+                    v, read_results, ref2call_by_read, keys_by_read,
+                    weak_cover, discordant_indels)
             elif v.get("type") == "substitution":
                 contradicts = _clean_cover_reads_sub(
                     v, read_results, ref2call_by_read, keys_by_read,
@@ -1730,6 +1732,9 @@ def _annotate_confidence(variants: List[Dict], read_results: List[Dict],
                 # 有其他引物读出设计碱基但该区质量不够：明确告诉用户为什么没能互检
                 v["cross_read_weak"] = sorted(
                     weak_cover, key=lambda h: -h["region_mean_q"])
+            if discordant_indels and not contradicts:
+                v["adjacent_indel_discordance"] = sorted(
+                    discordant_indels, key=lambda h: -h["region_mean_q"])
             if contradicts:
                 # 按验证区域平均 Q 从高到低排序，首条即质量最高的验证 read
                 v["cross_read_conflict"] = {
@@ -1788,6 +1793,8 @@ def _annotate_confidence(variants: List[Dict], read_results: List[Dict],
         if (v.get("cross_read_weak") and v.get("type") in ("insertion", "deletion")
                 and v.get("confidence") != "low"
                 and v["cross_read_weak"][0].get("core_min_q", 0) >= CROSS_CHECK_MIN_Q):
+            v["confidence"] = "low"
+        if v.get("adjacent_indel_discordance") and v.get("confidence") != "low":
             v["confidence"] = "low"
         # v3.5：单 read 差异落在该 read 的单通道染料团区（±1 位）→ 不得确证
         if (src is not None and (v.get("support_reads") or 1) < 2
@@ -2491,6 +2498,19 @@ def analyze(
             "detail": d["detail"],
             "consensus_base": d["consensus"],
         })
+    _disc_seen = {(int(u.get("ref_pos") or 0), u.get("kind")) for u in unresolved_sites}
+    for v in variants:
+        if v.get("adjacent_indel_discordance") and v.get("status") == "unresolved":
+            rp_v = int(v.get("ref_pos") or 0)
+            if rp_v and (rp_v, "overlap_discordance") not in _disc_seen:
+                _disc_seen.add((rp_v, "overlap_discordance"))
+                rds = [v.get("read", "")] + [h["read"] for h in v["adjacent_indel_discordance"]]
+                unresolved_sites.append({
+                    "ref_pos": rp_v,
+                    "kind": "overlap_discordance",
+                    "reads": list(dict.fromkeys(r for r in rds if r)),
+                    "detail": v.get("low_reason") or "重叠区相邻单 read indel 分歧",
+                })
     # 结构化判定先于结论文本（goal T2/T5）：verdict.status 驱动结论头符号
     mixed_profiles = {r["filename"]: r["mixed_profile"] for r in read_results if r["mixed_profile"]["count"] > 0}
     cds_reports = _cds_reports_safe(

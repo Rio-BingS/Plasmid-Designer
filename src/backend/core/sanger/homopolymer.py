@@ -327,7 +327,8 @@ def _aligned_run_window(aln: Dict, cs: int, ce: int,
 def _clean_cover_reads(v: Dict, read_results: List[Dict],
                        ref2call_by_read: Dict[str, Dict[int, Dict]],
                        keys_by_read: Dict[str, set],
-                       weak: Optional[List[Dict]] = None) -> List[Dict]:
+                       weak: Optional[List[Dict]] = None,
+                       discordant: Optional[List[Dict]] = None) -> List[Dict]:
     """跨 read 干净覆盖反证：哪些其他 read 完整跨过该 indel 的 junction
     （且在质量可靠区内）却未报该 indel。
 
@@ -357,14 +358,32 @@ def _clean_cover_reads(v: Dict, read_results: List[Dict],
         # 环状参考：原点两侧（L 与 1）相邻，junction 坐标按环折回
         junctions = [(fold_pos(a, L), fold_pos(b, L)) for a, b in junctions]
     hits: List[Dict] = []
+    src_keys = keys_by_read.get(v.get("read", ""), set())
     for fname, r2c in ref2call_by_read.items():
         if fname == v.get("read"):
             continue
-        # 验证 read 自己在该区域报了任何差异：区域不干净，不作反证
-        if any(win[0] - CROSS_CLEAN_HALF <= k[0] <= win[1] + CROSS_CLEAN_HALF
-               for k in keys_by_read.get(fname, ())):
-            continue
         vzone = by_name[fname].get("reliable_zone")
+        # 验证 read 自己在该区域报了任何差异：区域不干净，不作反证；
+        # 若该差异与源 read 不一致，且验证 read 在本 indel 接合位点以可靠区域质量连续读过，
+        # 记录为重叠区邻近分歧（xr1b：既不能排除为参考一致，也不能让双方单 read indel 双双确证）
+        nearby = [k for k in keys_by_read.get(fname, ())
+                  if win[0] - CROSS_CLEAN_HALF <= k[0] <= win[1] + CROSS_CLEAN_HALF]
+        if nearby:
+            unshared = [k for k in nearby if k not in src_keys]
+            if discordant is not None and unshared:
+                for a, b in junctions:
+                    c0, c1 = r2c.get(a), r2c.get(b)
+                    if not c0 or not c1 or abs(c0["read_pos"] - c1["read_pos"]) != 1:
+                        continue
+                    rq = _cross_region_quality(r2c, min(win), max(win), L, vzone)
+                    if _region_ok(rq):
+                        discordant.append({
+                            "read": fname,
+                            "nearby_pos": sorted({int(k[0]) for k in unshared}),
+                            **rq,
+                        })
+                        break
+            continue
         for a, b in junctions:
             c0, c1 = r2c.get(a), r2c.get(b)
             if not c0 or not c1 or abs(c0["read_pos"] - c1["read_pos"]) != 1:

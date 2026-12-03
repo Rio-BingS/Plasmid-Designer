@@ -17,12 +17,34 @@ PRE_COMMIT = REPO / "githooks" / "pre-commit"
 PRE_PUSH = REPO / "githooks" / "pre-push"
 
 
+def _resolve_sh() -> tuple[str, str]:
+    sh = shutil.which("sh")
+    if sh:
+        return sh, ""
+    git_exe = shutil.which("git")
+    if git_exe:
+        git_root = Path(git_exe).resolve().parents[1]
+        for sub in ("usr/bin/sh.exe", "bin/sh.exe"):
+            cand = git_root / sub
+            if cand.exists():
+                return str(cand), str(cand.parent)
+    return "sh", ""
+
+
 def run(cwd: Path, *args: str, env=None, stdin=None) -> subprocess.CompletedProcess:
     # Windows 的 text=True 会先把 \n 转为 \r\n，破坏 pre-push 的 SHA 字段；
     # 显式以 bytes 喂 Git 的 stdin 协议，跨平台保持真实行为。
+    actual_args = list(args)
+    actual_env = env
+    if actual_args and actual_args[0] == "sh":
+        sh_bin, sh_dir = _resolve_sh()
+        actual_args[0] = sh_bin
+        if sh_dir:
+            actual_env = dict(os.environ if env is None else env)
+            actual_env["PATH"] = sh_dir + os.pathsep + actual_env.get("PATH", "")
     data = stdin.encode("ascii") if stdin is not None else None
     r = subprocess.run(
-        args, cwd=cwd, input=data, capture_output=True, env=env,
+        actual_args, cwd=cwd, input=data, capture_output=True, env=actual_env,
     )
     return subprocess.CompletedProcess(
         r.args, r.returncode, r.stdout.decode("utf-8", "replace"),
