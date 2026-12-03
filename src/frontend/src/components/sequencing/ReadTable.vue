@@ -56,7 +56,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div>
+  <div class="table-scroll">
     <table class="seq-table" v-if="reads.length">
       <thead>
         <tr><th>文件</th><th>方向</th><th>比对区间</th><th>修剪后</th><th>可信区</th><th>平均Q</th><th>质量</th><th>一致性</th><th v-if="relations">目的CDS</th><th>证据查看</th></tr>
@@ -99,9 +99,10 @@ const emit = defineEmits<{
 
 <style scoped>
 /* read 摘要表样式：随模板从 SequencingPanel.vue 迁入 */
-.seq-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-.seq-table th, .seq-table td { padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--border-color, #eee); text-align: left; }
-.seq-table th { background: var(--bg-secondary, #f7f7f7); }
+.table-scroll { width: 100%; overflow-x: auto; }
+.seq-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.seq-table th, .seq-table td { padding: 0.42rem 0.52rem; border-bottom: 1px solid var(--border-color, #eee); text-align: left; white-space: nowrap; }
+.seq-table th { background: #F8FAFC; color: #475569; font-weight: 600; }
 .grade-chip { display: inline-block; min-width: 20px; text-align: center; font-weight: 700; border-radius: 6px; padding: 1px 7px; font-size: 0.8rem; }
 .grade-A { background: #E5F5E9; color: #227A36; }
 .grade-B { background: #FCF3DC; color: #9A6D00; }

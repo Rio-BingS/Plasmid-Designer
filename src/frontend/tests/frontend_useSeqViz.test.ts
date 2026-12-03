@@ -16,7 +16,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, ref, nextTick } from 'vue'
-import { useSeqViz } from '@/composables/useSeqViz'
+import { useSeqViz, resolveTraceChannel } from '@/composables/useSeqViz'
 import type { SequencingAnalysis, AlignmentView, ReadTrace, SequencingVariant } from '@/api'
 
 vi.mock('@/api', () => ({
@@ -607,5 +607,173 @@ describe('useSeqViz 切换分析时的峰图时序', () => {
     await viz.loadSeqTrace(0)
     expect(getReadTrace).toHaveBeenLastCalledWith('B', 0)
     expect(viz.traceCache.value[0]?.filename).toBe('B.ab1')
+  })
+
+  it('有 CDS 特征时自动开启翻译轨道（+16px），关闭翻译恢复原高', () => {
+    const { analysis, viz } = mountViz()
+    analysis.value = mkAnalysis([mkRead()], {
+      features: [{ name: 'GeneA', type: 'CDS', start: 101, end: 400, strand: '+' }],
+    })
+    expect(viz.cdsFeatures.value).toHaveLength(1)
+    expect(viz.seqWrapH.value).toBe(102 + 16)
+    viz.showTranslation.value = false
+    expect(viz.seqWrapH.value).toBe(102)
+  })
+
+  it('悬停任意列实时刷新 activeSeqInfo（含 CDS 坐标），移出恢复点击态', () => {
+    const { analysis, viz } = mountWithAligned({ wrap: fakeWrap(1000) })
+    analysis.value = {
+      ...analysis.value!,
+      features: [{ name: 'GeneA', type: 'CDS', start: 101, end: 400, strand: '+' }],
+    }
+    viz.visibleReads.value = [0]
+    // col 5 → 参考位置 106（GeneA c.6, aa 2）
+    viz.onSeqMouseMove({ clientX: Math.round(105.5 * 12), clientY: 120 } as MouseEvent)
+    expect(viz.hoverRefPos.value).toBe(106)
+    expect(viz.activeSeqInfo.value).toContain('参考位置 106')
+    expect(viz.activeSeqInfo.value).toContain('GeneA c.6 (aa 2)')
+    viz.onSeqMouseLeave()
+    expect(viz.hoverRefPos.value).toBeNull()
+    expect(viz.activeSeqInfo.value).toBe('')
+  })
+
+  it('jumpToVariant 自动叠加覆盖该位点的全部双链 read', async () => {
+    vi.mocked(getReadTrace).mockResolvedValue(mockTrace)
+    const { viz } = mountWithAligned({ wrap: fakeWrap(1000) })
+    const v = { ref_pos: 320, type: 'substitution', ref_base: 'A', alt_base: 'G', read: 'r2.ab1' } as unknown as SequencingVariant
+    await viz.jumpToVariant(v)
+    // r1 (100-580) 与 r2 (300-700) 均覆盖 320 → 两条均自动加入显示集
+    expect(viz.visibleReads.value).toContain(0)
+    expect(viz.visibleReads.value).toContain(1)
+  })
+
+  it('toggleAllReads 一键切换全部叠加与仅保留单条', async () => {
+    vi.mocked(getReadTrace).mockResolvedValue(mockTrace)
+    const { viz } = mountWithAligned({ wrap: fakeWrap(1000) })
+    viz.visibleReads.value = [0]
+    viz.selectedReadIdx.value = 0
+    await viz.toggleAllReads()
+    expect(viz.allAlignedShown.value).toBe(true)
+    expect(viz.visibleReads.value).toEqual([0, 1])
+    await viz.toggleAllReads()
+    expect(viz.allAlignedShown.value).toBe(false)
+    expect(viz.visibleReads.value).toEqual([0])
+  })
+
+  it('seqViewportRange 输出当前峰图 1-based 视野区间供 MatchMap 蓝框联动', () => {
+    const { viz } = mountWithAligned({ wrap: fakeWrap(1200) })
+    viz.seqScrollX.value = 1200  // 1200 / 12 = 100 → 101..200
+    expect(viz.seqViewportRange.value).toEqual([101, 200])
+  })
+
+  it('resolveTraceChannel 对反向链自动执行 A↔T、C↔G 通道互补映射', () => {
+    expect(resolveTraceChannel('A', false)).toBe('A')
+    expect(resolveTraceChannel('C', false)).toBe('C')
+    expect(resolveTraceChannel('A', true)).toBe('T')
+    expect(resolveTraceChannel('T', true)).toBe('A')
+    expect(resolveTraceChannel('C', true)).toBe('G')
+    expect(resolveTraceChannel('G', true)).toBe('C')
+  })
+
+  it('反向链双峰次碱基在检视数据与文本摘要中自动折算为参考链方向', () => {
+    const { analysis, viz } = mountViz()
+    const av = makeAlignmentView()
+    analysis.value = mkAnalysis([
+      mkRead({
+        index: 0, filename: 'rev.ab1', direction: '-', trimmed_length: 100,
+        alignment_view: av,
+        // col 5 (refPos 106) 在反向 read 中 origIdx = 100 - 1 - 5 = 94 → 1-based pos = 95
+        mixed_detail: [{ pos: 95, ratio: 0.5, secondary_base: 'T' }],
+        reliable_zone: { start: 10, end: 80, raw_start: 15, raw_end: 85 },
+      }),
+    ])
+    viz.visibleReads.value = [0]
+    viz.jumpInput.value = '106'
+    viz.jumpToRefPos()
+    // 原始次峰 T 在反向链折回参考链应为 A（占比 0.5/1.5 = 33%），且 pos 95 > end 80 → 尾端区外
+    expect(viz.seqInfo.value).toContain('次峰 A 占 33%')
+    expect(viz.activeInspector.value?.reads[0].secondaryBase).toBe('A')
+    expect(viz.activeInspector.value?.reads[0].secondaryPct).toBe(33)
+    expect(viz.activeInspector.value?.reads[0].zone).toBe('tail')
+  })
+
+  it('traceGain 支持 0.5×–3.0× 步进调节并在 resetSeqViz 复位', () => {
+    const { viz } = mountViz()
+    expect(viz.traceGain.value).toBe(1)
+    viz.stepTraceGain(0.5)
+    expect(viz.traceGain.value).toBe(1.5)
+    viz.stepTraceGain(5)
+    expect(viz.traceGain.value).toBe(3)
+    viz.stepTraceGain(-5)
+    expect(viz.traceGain.value).toBe(0.5)
+    viz.resetSeqViz()
+    expect(viz.traceGain.value).toBe(1)
+  })
+
+  it('全景导航条支持左键拖拽蓝框平滑扫览参考视野', () => {
+    const wrap = fakeWrap(1000)
+    const { viz } = mountWithAligned({ wrap })
+    viz.seqColW.value = 18
+    // 在全景条内按下（y=15 < ovH）并向右拖动 300px → 视口按全景域线性滚动
+    viz.onSeqMouseDown({ button: 0, clientX: 200, clientY: 15 } as MouseEvent)
+    expect(viz.isDragging.value).toBe(true)
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 500, clientY: 15 }))
+    expect(viz.seqScrollX.value).toBeGreaterThan(0)
+    window.dispatchEvent(new MouseEvent('mouseup'))
+    expect(viz.isDragging.value).toBe(false)
+  })
+
+  it('workbench 模式启用加高轨道（110px/122px）并输出 seqHeaderMetrics 对齐外置标牌', async () => {
+    const analysis = ref<SequencingAnalysis | null>(null)
+    const errorMsg = ref('')
+    let viz!: Viz
+    const w2 = mount(defineComponent({
+      setup() {
+        viz = useSeqViz({ analysis, errorMsg, workbench: true })
+        return () => null
+      },
+    }))
+    analysis.value = mkAnalysis([mkRead({ alignment_view: makeAlignmentView() })])
+    viz.visibleReads.value = [0]
+    expect(viz.seqHeaderMetrics.value.ovTotalH).toBe(47)
+    expect(viz.rowLayouts()[0].rowTotalH).toBe(110)
+    viz.selectedReadIdx.value = 0
+    expect(viz.rowLayouts()[0].rowTotalH).toBe(122)
+
+    // 声明验证范围（含接合区）与特征后，全景导航条在 Reads 下方展开 26px「元件 / 范围」独立轨，并计算精确边界钉标
+    analysis.value = mkAnalysis([mkRead({ alignment_view: makeAlignmentView() })], {
+      features: [
+        { name: 'RBS_1', type: 'RBS', start: 120, end: 140, strand: '+' },
+        { name: 'GeneA', type: 'CDS', start: 150, end: 500, strand: '+' },
+      ],
+      verdict: {
+        status: 'pending', blocking: [], info: [], reads: { total: 1, analyzed: 1, failed: [] },
+        scope: {
+          declared: true, source: 'cds_target', elements: ['GeneA'],
+          ranges: [[150, 500]], junctions: [[120, 149]],
+        },
+      },
+    })
+    expect(viz.ovScopeInfo.value.summary).toBe('GeneA 150–500')
+    expect(viz.ovScopeInfo.value.hasSubScope).toBe(true)
+    expect(viz.ovScopeInfo.value.boundaries.map((b) => b.bp)).toEqual([150, 500])
+    expect(viz.ovFeatures.value.map((f) => f.name)).toContain('RBS_1')
+    expect(viz.ovFeatures.value.map((f) => f.name)).toContain('GeneA')
+    expect(viz.seqHeaderMetrics.value.ovFeatH).toBe(26)
+    expect(viz.seqHeaderMetrics.value.ovTotalH).toBe(
+      viz.seqHeaderMetrics.value.ovReadsCovH
+      + viz.seqHeaderMetrics.value.ovFeatH
+      + viz.seqHeaderMetrics.value.ovAxisTotalH,
+    )
+
+    // 点击第 3 层「元件 / 范围」轨上的 GeneA 元件 → 直接跳转到其起点 150
+    const wrap = fakeWrap(1000)
+    viz.seqBox.value = wrap
+    const featY = viz.seqHeaderMetrics.value.ovReadsCovH + 10
+    const { lo, hi } = viz.ovDomain.value
+    const geneX = Math.round(((300 - lo) / (hi - lo)) * 1000)
+    await viz.onSeqClick({ clientX: geneX, clientY: featY } as MouseEvent)
+    expect(viz.selRefPos.value).toBe(150)
+    w2.unmount()
   })
 })

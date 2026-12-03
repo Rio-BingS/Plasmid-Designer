@@ -13,7 +13,7 @@ import os
 import secrets
 import time
 from datetime import datetime
-from typing import List, Optional
+from typing import Dict, List, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -695,14 +695,80 @@ async def get_evidence_pack(analysis_id: str, request: Request,
         )
     return pack
 
+class BatchDeleteAnalysesRequest(BaseModel):
+    ids: List[str]
+    tokens: Optional[Dict[str, str]] = None
+
+
+def _check_delete_access(analysis_id: str, user: Optional[User],
+                         access_token: Optional[str]) -> str:
+    """删除专用轻量鉴权：仅查内存或 DB payload 元数据，不解压峰图、不进并发闸。
+    返回 'ok' | 'not_found' | 'forbidden'。"""
+    with _STORE_LOCK:
+        record = _ANALYSES.get(analysis_id)
+    if record is None:
+        record = sequencing_store.load_record_meta(analysis_id)
+    if record is None:
+        return "not_found"
+    if not _can_access(record, user, access_token):
+        return "forbidden"
+    return "ok"
+
+
 @router.delete("/sequencing/analyses/{analysis_id}")
 async def delete_analysis(analysis_id: str, request: Request,
                           user: Optional[User] = Depends(get_current_user)):
-    await _aget_analysis(analysis_id, user, _request_access_token(request))
+    _sweep_expired()
+    status_code = await run_in_threadpool(
+        _check_delete_access, analysis_id, user, _request_access_token(request))
+    if status_code == "not_found":
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    if status_code == "forbidden":
+        raise HTTPException(status_code=403, detail="无权访问该分析记录")
     with _STORE_LOCK:  # 终审 C-07
         _ANALYSES.pop(analysis_id, None)
     await run_in_threadpool(sequencing_store.delete_record, analysis_id)
     return {"deleted": True, "analysis_id": analysis_id}
+
+
+@router.post("/sequencing/analyses/batch-delete")
+async def batch_delete_analyses(body: BatchDeleteAnalysesRequest, request: Request,
+                                user: Optional[User] = Depends(get_current_user)):
+    """批量删除历史分析记录：轻量 meta 鉴权 + 单事务批量删除，不解压峰图、不占重型并发闸。"""
+    ids = [aid.strip() for aid in dict.fromkeys(body.ids or []) if isinstance(aid, str) and aid.strip()]
+    if not ids:
+        return {"deleted_ids": [], "deleted_count": 0, "failed": []}
+    if len(ids) > 200:
+        raise HTTPException(status_code=422, detail="单次最多批量删除 200 条记录")
+    _sweep_expired()
+    header_tok = _request_access_token(request)
+    token_map = body.tokens or {}
+
+    def _run_batch():
+        allowed: List[str] = []
+        failed: List[Dict[str, str]] = []
+        for aid in ids:
+            tok = token_map.get(aid) or header_tok
+            res = _check_delete_access(aid, user, tok)
+            if res == "ok":
+                allowed.append(aid)
+            elif res == "forbidden":
+                failed.append({"analysis_id": aid, "reason": "无权删除该记录"})
+            else:
+                failed.append({"analysis_id": aid, "reason": "记录不存在或已过期"})
+        if allowed:
+            with _STORE_LOCK:
+                for aid in allowed:
+                    _ANALYSES.pop(aid, None)
+            sequencing_store.delete_records(allowed)
+        return allowed, failed
+
+    deleted_ids, failed = await run_in_threadpool(_run_batch)
+    return {
+        "deleted_ids": deleted_ids,
+        "deleted_count": len(deleted_ids),
+        "failed": failed,
+    }
 
 
 @router.delete("/sequencing/scope-memory")

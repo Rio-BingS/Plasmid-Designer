@@ -36,7 +36,9 @@ const props = withDefaults(defineProps<{
   focusShare?: number
   /** 分层底色与层名（测序简图：read 层在上、参考层在下，用户 2026-11-19 设计稿 v6） */
   lanes?: { reads?: string; reference?: string } | null
-}>(), { tracks: () => [], interactive: true, showEnzymes: true, focus: () => [], focusShare: 0.6, lanes: null })
+  /** 外部峰图当前水平视野（1-based 闭区间），在图谱上绘制实时蓝色视野框 */
+  viewportLens?: [number, number] | null
+}>(), { tracks: () => [], interactive: true, showEnzymes: true, focus: () => [], focusShare: 0.6, lanes: null, viewportLens: null })
 
 /** 本实例 SVG defs id 前缀（多图并存时 pattern/clipPath 不串） */
 const uid = `lm${useId().replace(/[^\w-]/g, '')}`
@@ -557,6 +559,13 @@ const selRects = computed(() => {
   if (!s) return []
   return visSegs(s).map((v, i) => ({ k: i, x: v.x1, w: Math.max(1.5, v.x2 - v.x1) }))
 })
+const lensRects = computed(() => {
+  const lv = props.viewportLens
+  if (!lv || lv[1] < lv[0]) return []
+  return visSegs({ start: lv[0], end: lv[1] }).map((v, i) => ({
+    k: i, x: v.x1, w: Math.max(6, v.x2 - v.x1),
+  }))
+})
 const caretX = computed(() => {
   const c = store.caret.value
   if (store.selection.value || c === null || c < vp.value.from || c > vp.value.to) return null
@@ -747,6 +756,11 @@ defineExpose({ svgEl, zoomBy, zoomStep, fitAll, setViewport, warp })
 
       <!-- 刻度网格 -->
       <line v-for="t in tickGeoms" :key="'g' + t.p" :x1="t.x" :x2="t.x" y1="0" :y2="H" stroke="#eceef0" stroke-dasharray="3 4" />
+
+      <!-- 外部峰图当前视野蓝框（实时联动） -->
+      <rect v-for="lv in lensRects" :key="'vl' + lv.k" :x="lv.x" y="2" :width="lv.w" :height="Math.max(12, H - 4)"
+            rx="3" fill="rgba(37, 99, 235, 0.11)" stroke="#2563EB" stroke-width="1.3" stroke-opacity="0.75"
+            class="lmap-viewport-lens" pointer-events="none" />
 
       <!-- 酶切标签 + 引线 -->
       <g v-for="l in enzLabels.placed" :key="l.id" :data-hit="l.id" class="lmap-enz-label">

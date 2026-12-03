@@ -110,7 +110,7 @@ const hasFilled = computed(() => !!measured.value && measured.value.includes(0))
 
 <style scoped>
 /* 共识卡样式：随模板从 SequencingPanel.vue 迁入 */
-.consensus-box { background: #fff; border: 1px solid var(--border-color, #eee); border-radius: 10px; padding: 0.75rem 1rem; }
+.consensus-box { background: transparent; border: none; border-radius: 0; padding: 0; }
 .trace-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.35rem; }
 .section-title { font-size: 0.95rem; margin: 0 0 0.5rem; }
 .hint { color: #999; font-size: 0.85rem; }

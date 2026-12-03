@@ -273,20 +273,31 @@ def migrate_plaintext_tokens() -> int:
 
 
 def delete_record(analysis_id: str) -> None:
-    if not db_enabled():
-        return
+    delete_records([analysis_id])
+
+
+def delete_records(analysis_ids: List[str]) -> int:
+    """单事务批量删除持久化记录（用于历史批量清理，避免逐条开事务锁库）"""
+    ids = [aid for aid in dict.fromkeys(analysis_ids) if aid]
+    if not ids or not db_enabled():
+        return 0
     from app.database import SessionLocal
     from app.database.models import SequencingAnalysisDB
 
     _ensure_table()
     db = SessionLocal()
     try:
-        row = db.get(SequencingAnalysisDB, analysis_id)
-        if row is not None:
-            db.delete(row)
-            db.commit()
+        removed = (
+            db.query(SequencingAnalysisDB)
+            .filter(SequencingAnalysisDB.id.in_(ids))
+            .delete(synchronize_session=False)
+        )
+        db.commit()
+        return int(removed or 0)
     except Exception:
         db.rollback()
+        logger.warning("批量删除测序分析记录失败（%s 条）", len(ids), exc_info=True)
+        return 0
     finally:
         db.close()
 

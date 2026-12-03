@@ -6,7 +6,7 @@
  */
 import { ref, computed, watch, nextTick } from 'vue'
 import {
-  analyzeSequencingFiles, confirmReview, exportConsensus, formatApiError,
+  analyzeSequencingFiles, confirmReview, downloadEvidencePack, exportConsensus, formatApiError,
   deleteScopeMemory, parseSequencingReference, recomputeVerdict, rejudgePolyThresholds,
   type SequencingAnalysis, type SequencingReferenceParse
 } from '@/api'
@@ -272,6 +272,49 @@ async function applyScope(text: string) {
   }
 }
 
+/** 结果页顶栏范围预设：新分析直接用 parse-reference 返回的预设；
+ *  历史回看（无 referenceFile）时从分析结果中的 CDS / 声明元件自动派生，保证随时可切换范围 */
+const effectiveScopePresets = computed(() => {
+  if (scopePresets.value.length) return scopePresets.value
+  const a = analysis.value
+  if (!a) return []
+  const out: { value: string; label: string; reason: string }[] = []
+  const seen = new Set<string>()
+  const addCds = (name: string, reason: string) => {
+    if (!name || seen.has(name)) return
+    seen.add(name)
+    out.push({ value: name, label: `${name} (CDS)`, reason })
+  }
+  for (const el of a.verdict?.scope?.elements ?? []) {
+    if (el && el !== '全质粒') addCds(el, '已声明目标元件')
+  }
+  const coveredCds = (a.cds_reports ?? []).filter((c) => c.coverage_status !== 'uncovered')
+  for (const c of coveredCds) addCds(c.name, '覆盖中的编码区（目的基因模式）')
+  if (!out.length) {
+    for (const f of a.features ?? []) {
+      const t = (f.type || '').toLowerCase()
+      if ((t === 'cds' || t === 'gene') && f.name) addCds(f.name, '参考标注编码区')
+      if (out.length >= 2) break
+    }
+  }
+  out.push({ value: '全质粒', label: '全质粒', reason: '整条参考序列都在需测范围' })
+  return out.slice(0, 4)
+})
+
+const evidenceDownloading = ref(false)
+async function exportEvidenceMd() {
+  const a = analysis.value
+  if (!a?.analysis_id || evidenceDownloading.value) return
+  evidenceDownloading.value = true
+  try {
+    await downloadEvidencePack(a.analysis_id, a.sample_name || '')
+  } catch (e: any) {
+    errorMsg.value = formatApiError(e, '证据包导出失败')
+  } finally {
+    evidenceDownloading.value = false
+  }
+}
+
 /** 预设按钮是否命中当前 verdict.scope（高亮用；元件名精确匹配） */
 function scopeMatchesVerdict(value: string): boolean {
   const sc = analysis.value?.verdict?.scope
@@ -372,6 +415,47 @@ function addScopeRange([s, e]: [number, number]) {
   applyScope(parts.join('; '))
 }
 
+/** 初始化峰图视口：带 verdict 的真实分析自动以 18px 舒展列宽聚焦到最高优先异常位点并叠加覆盖该位的全部双链 read；
+ *  旧无 verdict 记录保持首条 read + 默认列宽（100% 兼容历史单测断言） */
+function initWorkbenchSeqViz(a: SequencingAnalysis) {
+  resetSeqViz()
+  if (!a.reads.length) return
+  const firstMixed = a.mixed_variants?.[0]?.ref_pos
+  const firstBlocking = a.verdict?.blocking?.find((b) => b.ref_start)?.ref_start
+  const firstVar = a.variants.find((v) => !v.cross_read_resolved && v.status !== 'rejected')?.ref_pos
+  const focusPos = a.verdict ? (firstMixed || firstBlocking || firstVar || null) : null
+
+  if (a.verdict) {
+    // 真实分析：舒展列宽 18px/bp，默认展开覆盖焦点（或全部已比对）的双链 reads
+    seqColW.value = 18
+    const targetPos = focusPos ?? a.reads[0].ref_start
+    const covering = targetPos
+      ? a.reads.filter((r) => r.ref_end > 0 && r.ref_start <= targetPos && r.ref_end >= targetPos)
+      : []
+    const picks = covering.length ? covering : a.reads.filter((r) => r.ref_end > 0).slice(0, 4)
+    const idxs = picks.length ? picks.map((r) => r.index) : [a.reads[0].index]
+    visibleReads.value = idxs
+    selectedReadIdx.value = idxs[0]
+    for (const ri of idxs) void loadSeqTrace(ri)
+    nextTick(() => {
+      if (focusPos) {
+        jumpToRefPosDirect(focusPos)
+      } else if (a.reads[0]?.ref_start) {
+        scrollToRefPos(a.reads[0].ref_start)
+      }
+    })
+    return
+  }
+
+  visibleReads.value = [a.reads[0].index]
+  selectedReadIdx.value = 0
+  loadSeqTrace(a.reads[0].index)
+  nextTick(() => {
+    const r0 = a.reads[0]
+    if (r0?.ref_start) scrollToRefPos(r0.ref_start)
+  })
+}
+
 async function runAnalysis() {
   if (!referenceFile.value || !reads.value.length) return
   analyzing.value = true
@@ -384,17 +468,7 @@ async function runAnalysis() {
       { mode: cdsMode.value, name: cdsMode.value ? scopePreset.value : undefined },
       scopeKind.value === 'custom' ? customScope.value.trim() : ''
     )
-    resetSeqViz()
-    if (analysis.value.reads.length) {
-      visibleReads.value = [analysis.value.reads[0].index]
-      selectedReadIdx.value = 0
-      loadSeqTrace(analysis.value.reads[0].index)
-      // 行按视野过滤：把视口带到首条 read 的起点，避免初始面板没行
-      nextTick(() => {
-        const r0 = analysis.value?.reads[0]
-        if (r0?.ref_start) scrollToRefPos(r0.ref_start)
-      })
-    }
+    initWorkbenchSeqViz(analysis.value)
     emit('analyzed', analysis.value)
   } catch (e: any) {
     errorMsg.value = formatApiError(e, '分析失败')
@@ -407,18 +481,22 @@ async function runAnalysis() {
 // 状态/交互/绘制全量迁入 composables/useSeqViz.ts（composable 接收
 // analysis/errorMsg 两个 ref）；组件侧解构后模板绑定与 wrapper.vm 访问
 // 路径与拆分前一致。声明须在下方 preset 的 immediate watch 之前。
-const seqviz = useSeqViz({ analysis, errorMsg })
+const seqviz = useSeqViz({ analysis, errorMsg, workbench: true })
 const {
-  seqBox, seqCanvas, visibleReads, seqTraceLoading,
-  seqInfo, jumpInput, seqWrapH, seqSpacerW,
-  selectedReadIdx, readColor, loadSeqTrace, isReadVisible, toggleRead,
-  seqZoom, seqFit, jumpToRefPos, rowLayouts, jumpToVariant,
-  openReadInSeqviz, onSeqScroll, onSeqWheel, onSeqClick, resetSeqViz,
+  seqBox, seqCanvas, seqColW, traceGain, visibleReads, seqTraceLoading,
+  seqInfo, activeSeqInfo, activeInspector, jumpInput, seqWrapH, seqSpacerW,
+  seqViewportRange, seqHeaderMetrics, selectedReadIdx, ovDomain, ovHoverInfo, visibleRowLayouts,
+  showTranslation, cdsFeatures, allAlignedShown, isDragging,
+  readColor, loadSeqTrace, isReadVisible, toggleRead, toggleAllReads,
+  seqZoom, seqFit, stepTraceGain, jumpToRefPos, rowLayouts, jumpToVariant,
+  openReadInSeqviz, selectRead, onSeqScroll, onSeqWheel, onSeqClick,
+  onSeqMouseDown, onSeqMouseMove, onSeqMouseLeave, resetSeqViz,
   scrollToRefPos,
 } = seqviz
-// rowLayouts 仅测试经 wrapper.vm 调用（视野过滤断言）；seqColW/traceCache/
+// rowLayouts/seqInfo 供测试经 wrapper.vm 访问；seqColW/traceCache/
 // selRefPos/seqScrollX 亦由 composable 返回、wrapper.vm 可访问
 void rowLayouts
+void seqInfo
 
 // 覆盖率条带/缺口摘要/结论分组/CDS 覆盖标签/SO 词表已迁入
 // sequencing/ConclusionCards.vue（低置信折叠态经 defineModel 共享）
@@ -445,17 +523,7 @@ watch(() => props.preset, (p) => {
   if (p) {
     analysis.value = p
     errorMsg.value = ''
-    resetSeqViz()
-    visibleReads.value = p.reads.length ? [0] : []
-    if (p.reads.length) {
-      selectedReadIdx.value = 0
-      loadSeqTrace(0)
-      // 行按视野过滤：初始视口在参考开头，若首条 read 不在此处面板会没行
-      nextTick(() => {
-        const r0 = p.reads[0]
-        if (r0?.ref_start) scrollToRefPos(r0.ref_start)
-      })
-    }
+    initWorkbenchSeqViz(p)
   } else {
     // 退出历史回看：清空上次注入的分析状态，避免面板残留旧结果造成误读
     analysis.value = null
@@ -467,16 +535,116 @@ watch(() => props.preset, (p) => {
 }, { immediate: true })
 
 // 低置信/差异明细过滤与置信度徽章悬停说明已迁入
-// 证据包面板（goal T22）：点击差异行跳峰图并同位出图（多 read 堆叠）
+// 证据包面板（goal T22）：点击差异表「证据包」或复核队列「证据」打开多 read 堆叠小图；
+// 点击差异行本身直接平滑定位主峰图，避免全屏遮罩打断峰图浏览
 const packFocus = ref<number | null>(null)
 const packOpen = ref(false)
 function onVariantJump(v: { ref_pos: number }) {
   jumpToVariant(v as never)
-  if (v.ref_pos) {
-    packFocus.value = v.ref_pos
-    packOpen.value = true
-  }
 }
+function openEvidenceAt(pos: number) {
+  if (!pos) return
+  packFocus.value = pos
+  packOpen.value = true
+}
+function jumpToRefPosDirect(pos: number) {
+  if (!pos) return
+  jumpToVariant({ ref_pos: pos } as never)
+}
+
+// 有分析结果时默认折叠上传区（v-show 保持 DOM 挂载，随时一键展开换文件）
+const uploadExpanded = ref(false)
+// 底部二级工程明细抽屉（v-show 保持 DOM 挂载与所有单测兼容，平时只展开当前选中项，消除长瀑布流）
+type DrawerKey = 'variants' | 'reads' | 'poly' | 'consensus' | 'alleles' | null
+const activeDrawer = ref<DrawerKey>(null)
+function toggleDrawer(key: Exclude<DrawerKey, null>) {
+  activeDrawer.value = activeDrawer.value === key ? null : key
+}
+
+watch(analysis, (val) => {
+  if (val) {
+    uploadExpanded.value = false
+    const hasDiffs = (val.variants?.length ?? 0) > 0
+      || (val.unresolved_sites?.length ?? 0) > 0
+      || (val.mixed_variants?.length ?? 0) > 0
+    activeDrawer.value = hasDiffs ? 'variants' : null
+  }
+}, { immediate: true })
+
+// 工作台顶部验收条所需结构化摘要
+const STATUS_LABELS: Record<string, string> = {
+  pass: '通过', fail: '失败', pending: '待定', mixed: '疑似混合',
+  partial: '部分验证', insufficient: '证据不足', failed_reads: '读取失败',
+}
+const heroStatus = computed(() => {
+  const a = analysis.value
+  if (!a) return { kind: 'warn', label: '', rawStatus: '', headline: '', actionHint: '', focusPos: null as number | null }
+  const first = (a.conclusion ?? '').split('\n')[0] ?? ''
+  const st = a.verdict?.status ?? ''
+  const kind = st === 'pass' ? 'ok' : st === 'fail' ? 'fail' : st ? 'warn'
+    : first.startsWith('✓') ? 'ok' : first.startsWith('✗') ? 'fail' : 'warn'
+  const label = st ? (STATUS_LABELS[st] ?? st) : (kind === 'ok' ? '通过' : kind === 'fail' ? '失败' : '需核对')
+  // 提炼更符合实验验收直觉的副行建议与首个焦点坐标
+  const topBlock = [...(a.verdict?.blocking ?? [])]
+    .sort((x, y) => Number(!!y.fail_impact) - Number(!!x.fail_impact))[0]
+  const focusPos = a.mixed_variants?.[0]?.ref_pos ?? topBlock?.ref_start ?? null
+  const actionHint = topBlock
+    ? `首要关注：${topBlock.detail}${topBlock.action ? ' → ' + topBlock.action : ''}`
+    : (a.verdict?.scope?.reason || `引擎：${a.engine}`)
+  return { kind, label, rawStatus: st, headline: first, actionHint, focusPos }
+})
+const heroCdsStats = computed(() => {
+  const list = (analysis.value?.cds_reports ?? []).filter((c) => c.coverage_status !== 'uncovered')
+  if (!list.length) return null
+  const ok = list.filter((c) => c.protein_identical === true).length
+  return { total: list.length, ok }
+})
+const heroCoveredRange = computed(() => {
+  const rs = analysis.value?.coverage_ranges ?? []
+  if (!rs.length) return ''
+  if (rs.length === 1) return `${rs[0][0]}–${rs[0][1]}`
+  return `${rs[0][0]}–${rs[rs.length - 1][1]} (${rs.length}段)`
+})
+const meanReadQ = computed(() => {
+  const rs = analysis.value?.reads ?? []
+  if (!rs.length) return null
+  const avg = rs.reduce((s, r) => s + (r.mean_q || 0), 0) / rs.length
+  return avg.toFixed(1)
+})
+const variantBadgeCount = computed(() => {
+  const a = analysis.value
+  if (!a) return 0
+  const posSet = new Set<number>()
+  for (const v of a.variants ?? []) {
+    if (!v.cross_read_resolved && v.status !== 'rejected') posSet.add(v.ref_pos)
+  }
+  for (const s of a.unresolved_sites ?? []) if (s.ref_pos) posSet.add(s.ref_pos)
+  for (const m of a.mixed_variants ?? []) if (m.ref_pos) posSet.add(m.ref_pos)
+  return posSet.size
+})
+const quickJumpSites = computed(() => {
+  const a = analysis.value
+  if (!a) return [] as { pos: number; label: string; kind: 'mixed' | 'site' | 'variant' }[]
+  const seen = new Set<number>()
+  const out: { pos: number; label: string; kind: 'mixed' | 'site' | 'variant' }[] = []
+  for (const m of a.mixed_variants ?? []) {
+    if (!m.ref_pos || seen.has(m.ref_pos)) continue
+    seen.add(m.ref_pos)
+    out.push({ pos: m.ref_pos, label: `${m.ref_pos} 双峰`, kind: 'mixed' })
+  }
+  for (const s of a.unresolved_sites ?? []) {
+    if (!s.ref_pos || seen.has(s.ref_pos)) continue
+    seen.add(s.ref_pos)
+    out.push({ pos: s.ref_pos, label: `${s.ref_pos} 未决`, kind: 'site' })
+  }
+  for (const v of a.variants ?? []) {
+    if (!v.ref_pos || v.cross_read_resolved || v.status === 'rejected' || seen.has(v.ref_pos)) continue
+    seen.add(v.ref_pos)
+    const chg = v.type === 'substitution' ? `${v.ref_base}>${v.alt_base}` : v.type === 'insertion' ? 'ins' : 'del'
+    out.push({ pos: v.ref_pos, label: `${v.ref_pos} ${chg}`, kind: 'variant' })
+  }
+  return out.slice(0, 6)
+})
 
 // sequencing/VariantTable.vue（showLowConf 经 defineModel 共享）
 
@@ -498,8 +666,72 @@ async function downloadConsensus(format: string) {
 
 <template>
   <div class="seq-panel">
-    <!-- 上传区 -->
+    <!-- 结果已就绪时：紧凑工作台顶栏（样品信息 + 范围切换 + poly 阈值 + 快速导出 + 导入切换） -->
+    <div v-if="analysis" class="workbench-topbar">
+      <div class="wtb-left">
+        <span class="wtb-dot" :class="heroStatus.kind"></span>
+        <span class="wtb-sample">{{ analysis.sample_name || '当前分析结果' }}</span>
+        <span class="wtb-chip mono">{{ analysis.reference_length.toLocaleString() }} bp · {{ analysis.circular === false ? '线性' : '环状' }}</span>
+        <button type="button" class="wtb-btn" @click="uploadExpanded = !uploadExpanded">
+          {{ uploadExpanded ? '▾ 收起导入区' : '▸ 导入新文件 / 调参数' }}
+        </button>
+      </div>
+
+      <div class="wtb-right">
+        <div v-if="analysis.verdict" class="scope-bar">
+          <span class="scope-bar-label">范围:</span>
+          <div class="scope-seg-group">
+            <button type="button" class="scope-seg-btn" :disabled="scopeBusy"
+                    :class="{ active: !(analysis.verdict?.scope?.declared) }"
+                    title="不声明范围：结论只对已测区段负责（范围外未评估）"
+                    @click="applyScope('')">按实测</button>
+            <button v-for="p in effectiveScopePresets" :key="p.value" type="button"
+                    class="scope-seg-btn"
+                    :class="{ active: analysis.verdict?.scope?.declared
+                      && analysis.verdict.scope.source !== 'measured'
+                      && scopeMatchesVerdict(p.value) }"
+                    :title="p.reason" :disabled="scopeBusy"
+                    @click="applyScope(p.value)">{{ p.label }}</button>
+          </div>
+          <span v-if="analysis.verdict.scope?.declared && analysis.verdict.scope.remembered" class="scope-bar-note">
+            已记忆
+            <button type="button" class="scope-btn sm" :disabled="scopeBusy"
+                    title="清除这条参考上的范围记忆，之后分析回到未声明口径"
+                    @click="clearScopeMemory">清除</button>
+          </span>
+          <span v-if="scopeBusy" class="stage-note">重算中…</span>
+          <span v-else-if="scopeBarError" class="error-msg">{{ scopeBarError }}</span>
+        </div>
+
+        <details v-if="analysis.verdict && analysis.analysis_id" class="poly-th-result">
+          <summary>poly 阈值
+            <template v-if="analysis.verdict.poly_thresholds">（{{
+              [analysis.verdict.poly_thresholds.count_enabled ? `≥${analysis.verdict.poly_thresholds.count}` : '',
+               analysis.verdict.poly_thresholds.pct_enabled ? `≥${analysis.verdict.poly_thresholds.pct}%` : '']
+                .filter(Boolean).join('/') || '关' }}）</template>
+          </summary>
+          <div class="poly-th-pop">
+            <PolyThresholdInputs :analysis-id="analysis.analysis_id" :busy="polyBusy"
+                                 :applied="analysis.verdict.poly_thresholds ?? null"
+                                 @rejudge="onPolyRejudge" />
+            <p v-if="polyError" class="error-msg">{{ polyError }}</p>
+          </div>
+        </details>
+
+        <div class="wtb-exports">
+          <button type="button" class="wtb-btn" @click="downloadConsensus('fasta')">导出 FASTA</button>
+          <button type="button" class="wtb-btn" @click="downloadConsensus('genbank')">GenBank</button>
+          <button v-if="analysis.analysis_id" type="button" class="wtb-btn"
+                  :disabled="evidenceDownloading"
+                  title="下载单样品完整 Markdown 证据包（含异常位点峰图矢量图与逐 read 判定表）"
+                  @click="exportEvidenceMd">{{ evidenceDownloading ? '生成中…' : '证据包 MD' }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 上传区（有结果且未展开时用 v-show 收起，既省空间又保持组件状态完整） -->
     <div
+      v-show="!analysis || uploadExpanded"
       class="upload-area"
       :class="{ drag: dragOver }"
       @dragover.prevent="dragOver = true"
@@ -591,139 +823,489 @@ async function downloadConsensus(format: string) {
     </div>
 
     <template v-if="analysis">
-      <!-- 匹配简图置顶（用户 2026-11-18：先看 read 覆盖全貌；子组件，点击 read/变异红块回传给峰图联动） -->
-      <MatchMap v-if="analysis.reads.length"
-                :reads="analysis.reads" :variants="analysis.variants"
-                :features="analysis.features" :coverage-ranges="analysis.coverage_ranges"
-                :reference-length="analysis.reference_length" :circular="analysis.circular"
-                :scope="analysis.verdict?.scope ?? null"
-                :expected-ranges="analysis.coverage?.expected_ranges ?? []"
-                :verified-ranges="analysis.coverage?.verified_ranges ?? []"
-                :coverage-gaps="analysis.coverage_gaps ?? []"
-                :verdict="analysis.verdict ?? null"
-                :unresolved-sites="analysis.unresolved_sites ?? []"
-                @open-read="openReadInSeqviz" @jump-variant="jumpToVariant"
-                @jump-site="(s) => jumpToVariant(s as never)"
-                @toggle-feature-scope="toggleFeatureScope"
-                @add-scope-range="addScopeRange" />
+      <!-- 1. 全宽实验验收条（Hero Lab Sign-Off Ribbon：状态徽标 + 核心一句话结论 + 4 项仪器遥测） -->
+      <section class="hero-signoff" :class="heroStatus.kind">
+        <div class="hero-left">
+          <span class="hero-badge" :class="heroStatus.kind">{{ heroStatus.label }}</span>
+          <div class="hero-text">
+            <div class="hero-headline">
+              {{ heroStatus.headline }}
+              <button v-if="heroStatus.focusPos" type="button" class="hero-pos-link mono"
+                      @click="jumpToRefPosDirect(heroStatus.focusPos)">
+                定位 pos {{ heroStatus.focusPos }} →
+              </button>
+            </div>
+            <div class="hero-sub">{{ heroStatus.actionHint }}</div>
+          </div>
+        </div>
+        <div class="hero-telemetry">
+          <div class="ht-item">
+            <span class="ht-label">实测覆盖</span>
+            <span class="ht-val mono">{{ analysis.consensus.coverage_percent }}% <small v-if="heroCoveredRange">({{ heroCoveredRange }})</small></span>
+          </div>
+          <div class="ht-item">
+            <span class="ht-label">Reads 质量</span>
+            <span class="ht-val mono ok">{{ analysis.reads.length }} 条<small v-if="meanReadQ"> · Q{{ meanReadQ }}</small></span>
+          </div>
+          <div class="ht-item" v-if="heroCdsStats">
+            <span class="ht-label">已覆盖 CDS</span>
+            <span class="ht-val mono">{{ heroCdsStats.ok }}/{{ heroCdsStats.total }} <small>蛋白一致</small></span>
+          </div>
+          <div class="ht-item">
+            <span class="ht-label">{{ reviewQueue.length || reviewedCount ? '人工复核' : '检出差异' }}</span>
+            <span class="ht-val mono" :class="(reviewQueue.length || analysis.variants.length) ? 'warn' : 'ok'">
+              <template v-if="reviewQueue.length || reviewedCount">{{ reviewedCount }}/{{ reviewQueue.length + reviewedCount }} 已确认</template>
+              <template v-else>{{ analysis.variants.length }} 处</template>
+            </span>
+          </div>
+        </div>
+      </section>
 
-      <!-- 范围条（goal v3 W13）：改范围 → W11 重算端点（不重跑比对） -->
-      <div v-if="analysis.verdict" class="scope-bar">
-        <span class="scope-bar-label">验证范围</span>
-        <button v-for="p in scopePresets" :key="p.value" type="button"
-                class="scope-btn sm"
-                :class="{ active: analysis.verdict?.scope?.declared
-                  && analysis.verdict.scope.source !== 'measured'
-                  && scopeMatchesVerdict(p.value) }"
-                :title="p.reason" :disabled="scopeBusy"
-                @click="applyScope(p.value)">{{ p.label }}</button>
-        <button type="button" class="scope-btn sm" :disabled="scopeBusy"
-                :class="{ active: !(analysis.verdict?.scope?.declared) }"
-                title="不声明范围：结论只对已测区段负责（范围外未评估）"
-                @click="applyScope('')">不声明</button>
-        <span v-if="analysis.verdict.scope?.declared" class="scope-bar-note">
-          <!-- goal v3.1 X5：沿用上次范围时必须能一键清除，否则用户无法
-               回到未声明口径（记忆会一直跟着这条参考） -->
-          <template v-if="analysis.verdict.scope.remembered">
-            沿用上次范围（{{ analysis.verdict.scope.elements?.join('、') || '已声明范围' }}）
-            <button type="button" class="scope-btn sm" :disabled="scopeBusy"
-                    title="清除这条参考上的范围记忆，之后分析回到未声明口径"
-                    @click="clearScopeMemory">清除</button>
-          </template>
-          <template v-else>
-            {{ analysis.verdict.scope.elements?.join('、') || '' }}
-            <template v-if="analysis.verdict.scope.reason">（{{ analysis.verdict.scope.reason }}）</template>
-          </template>
-        </span>
-        <span v-if="scopeBusy" class="stage-note">重算中…（等待期间展示当前结果）</span>
-        <span v-else-if="scopeBarError" class="error-msg">{{ scopeBarError }}</span>
+      <!-- 2. 宽屏双栏科研阅片工作台：左主画布（图谱 + 真实峰图 + 单行二级抽屉）| 右常驻验收栏（元件红绿灯 + 行动清单 + 复核队列） -->
+      <div class="workbench-grid">
+        <div class="workbench-main">
+          <!-- 匹配简图置顶（铺满左栏宽屏，带蓝色实时峰图视野框；点击 read/标记实时联动下方峰图） -->
+          <MatchMap v-if="analysis.reads.length"
+                    :reads="analysis.reads" :variants="analysis.variants"
+                    :features="analysis.features" :coverage-ranges="analysis.coverage_ranges"
+                    :reference-length="analysis.reference_length" :circular="analysis.circular"
+                    :scope="analysis.verdict?.scope ?? null"
+                    :expected-ranges="analysis.coverage?.expected_ranges ?? []"
+                    :verified-ranges="analysis.coverage?.verified_ranges ?? []"
+                    :coverage-gaps="analysis.coverage_gaps ?? []"
+                    :verdict="analysis.verdict ?? null"
+                    :unresolved-sites="analysis.unresolved_sites ?? []"
+                    :viewport-lens="seqViewportRange"
+                    :hide-problems-list="true"
+                    @open-read="openReadInSeqviz" @jump-variant="jumpToVariant"
+                    @jump-site="(s) => jumpToVariant(s as never)"
+                    @toggle-feature-scope="toggleFeatureScope"
+                    @add-scope-range="addScopeRange" />
+
+          <!-- 比对峰图紧贴图谱下方：顶部实测域可拖拽蓝框全景 + 左侧独立轨道标牌 + 右侧四通道真实波形 -->
+          <div class="seqviz-box" v-if="analysis.reads.length">
+            <div class="trace-toolbar">
+              <div class="trace-head-left">
+                <h4 class="section-title">比对峰图</h4>
+                <div v-if="quickJumpSites.length" class="quick-jumps">
+                  <button v-for="s in quickJumpSites" :key="`${s.kind}-${s.pos}`"
+                          type="button" class="jump-pill" :class="s.kind"
+                          @click="jumpToRefPosDirect(s.pos)">
+                    ● {{ s.label }}
+                  </button>
+                </div>
+              </div>
+              <div class="seqviz-controls">
+                <div class="ctrl-group" title="横向碱基密度缩放（也可 Ctrl+滚轮）">
+                  <span class="ctrl-tag">X</span>
+                  <button type="button" class="ctrl-btn" title="缩小" @click="seqZoom(0.8)">−</button>
+                  <span class="zoom-readout mono">{{ Math.round(seqColW) }}px</span>
+                  <button type="button" class="ctrl-btn" title="放大" @click="seqZoom(1.25)">＋</button>
+                  <button type="button" class="ctrl-btn" title="适应全宽" @click="seqFit">适应</button>
+                </div>
+                <div class="ctrl-group" title="纵向峰高增益（放大观察低比例双峰次峰）">
+                  <span class="ctrl-tag">峰高</span>
+                  <button type="button" class="ctrl-btn" title="降低峰高" :disabled="traceGain <= 0.5" @click="stepTraceGain(-0.25)">−</button>
+                  <span class="zoom-readout mono">{{ traceGain.toFixed(1) }}×</span>
+                  <button type="button" class="ctrl-btn" title="提高峰高" :disabled="traceGain >= 3" @click="stepTraceGain(0.25)">＋</button>
+                </div>
+                <label v-if="cdsFeatures.length" class="ctrl-toggle" title="在参考序列上方显示 CDS 氨基酸翻译框">
+                  <input type="checkbox" v-model="showTranslation" />翻译
+                </label>
+                <button v-if="analysis.reads.length > 1" type="button" class="mini-btn"
+                        :title="allAlignedShown ? '收起为仅显示当前选中 read' : '叠加显示全部已比对 read（双链峰图同列对照）'"
+                        @click="toggleAllReads">
+                  {{ allAlignedShown ? '仅单条' : '全部叠加' }}
+                </button>
+                <input class="seqviz-jump mono" v-model="jumpInput" placeholder="坐标 bp" @keydown.enter="jumpToRefPos" />
+                <button type="button" class="mini-btn" @click="jumpToRefPos">跳转</button>
+                <details class="seqviz-help">
+                  <summary title="查看峰图操作说明">?</summary>
+                  <p class="seqviz-help-body">
+                    拖拽顶部全景条蓝框快速定位，左键按住峰图拖动平移，滚轮左右滑动，Ctrl+滚轮缩放，调节「峰高」放大低比例次峰；反向链已自动反向互补为参考方向（峰色与碱基一致）。
+                  </p>
+                </details>
+              </div>
+            </div>
+
+            <!-- Read 显隐药丸条（独立紧凑一行，避免撑爆主控栏） -->
+            <div class="trace-reads-bar">
+              <div class="seqviz-picks">
+                <label v-for="r in analysis.reads" :key="r.index" class="seqviz-pick"
+                       :class="{ active: isReadVisible(r.index), selected: selectedReadIdx === r.index }"
+                       :style="{ '--rc': readColor(r.index) }">
+                  <input type="checkbox" :checked="isReadVisible(r.index)" @change="toggleRead(r.index)" />
+                  <span class="rp-dot" :style="{ background: readColor(r.index) }"></span>
+                  <span class="rp-dir">{{ r.direction === '-' ? '←' : '→' }}</span>
+                  <span class="rp-name">{{ shortName(r.filename) }}</span>
+                  <span v-if="r.grade" class="rp-meta mono">{{ r.grade }}·Q{{ r.mean_q }}</span>
+                </label>
+              </div>
+              <span v-if="seqTraceLoading" class="trace-loading-pill">加载峰图…</span>
+            </div>
+
+            <!-- 峰图主舞台：左侧独立固定轨道标牌列 + 右侧可滚动 Canvas（4 层全景导航 + 零遮挡波形） -->
+            <div class="seqviz-stage">
+              <div class="seqviz-gutter">
+                <div class="gt-slot gt-ov-reads" :style="{ height: seqHeaderMetrics.ovReadsCovH + 'px' }">
+                  <span class="gt-title">测序 Reads</span>
+                  <span class="gt-sub mono">{{ ovDomain.lo }}–{{ ovDomain.hi }}</span>
+                </div>
+                <div v-if="seqHeaderMetrics.ovFeatH" class="gt-slot gt-ov-feat" :style="{ height: seqHeaderMetrics.ovFeatH + 'px' }">
+                  <span class="gt-feat-title">元件 / 范围</span>
+                </div>
+                <div class="gt-slot gt-ov-axis" :style="{ height: seqHeaderMetrics.ovAxisTotalH + 'px' }">
+                  <span>刻度 / 边界</span>
+                </div>
+                <div class="gt-slot gt-axis" :style="{ height: seqHeaderMetrics.rulerH + 'px' }">参考坐标</div>
+                <div v-if="seqHeaderMetrics.aaH" class="gt-slot gt-aa" :style="{ height: seqHeaderMetrics.aaH + 'px' }">CDS 翻译</div>
+                <div class="gt-slot gt-ref" :style="{ height: seqHeaderMetrics.refH + 'px' }">参考序列</div>
+                <div v-for="L in visibleRowLayouts" :key="L.ri"
+                     class="gt-track"
+                     :class="{ selected: selectedReadIdx === L.ri }"
+                     :style="{ height: L.rowTotalH + 'px', '--rc': readColor(L.ri) }"
+                     :title="`${analysis.reads[L.ri]?.filename}（${analysis.reads[L.ri]?.direction === '-' ? '反向互补' : '正向链'} ${analysis.reads[L.ri]?.ref_start}–${analysis.reads[L.ri]?.ref_end} bp）`"
+                     @click="selectRead(L.ri)">
+                  <div class="gt-tr-head">
+                    <span class="gt-dir" :class="analysis.reads[L.ri]?.direction === '-' ? 'rev' : 'fwd'">
+                      {{ analysis.reads[L.ri]?.direction === '-' ? '←' : '→' }}
+                    </span>
+                    <span class="gt-rname">{{ shortName(analysis.reads[L.ri]?.filename || '') }}</span>
+                    <button type="button" class="gt-hide" title="隐藏此条峰图" @click.stop="toggleRead(L.ri)">×</button>
+                  </div>
+                  <div class="gt-tr-meta mono">
+                    <span v-if="analysis.reads[L.ri]?.grade" class="gt-grade" :class="'g-' + analysis.reads[L.ri]?.grade">
+                      {{ analysis.reads[L.ri]?.grade }}
+                    </span>
+                    <span>Q{{ analysis.reads[L.ri]?.mean_q ?? '-' }}</span>
+                  </div>
+                  <div class="gt-tr-strand">
+                    {{ analysis.reads[L.ri]?.direction === '-' ? '反向互补' : '正向链' }}
+                  </div>
+                  <div class="gt-tr-span mono">
+                    {{ analysis.reads[L.ri]?.ref_start }}–{{ analysis.reads[L.ri]?.ref_end }}
+                  </div>
+                </div>
+                <div class="gt-bottom-pad"></div>
+              </div>
+
+              <div class="seqviz-canvas-col">
+                <div ref="seqBox" class="seqviz-wrap" :class="{ dragging: isDragging }" :style="{ height: seqWrapH + 'px' }"
+                     @scroll="onSeqScroll" @wheel="onSeqWheel" @click="onSeqClick"
+                     @mousedown="onSeqMouseDown" @mousemove="onSeqMouseMove" @mouseleave="onSeqMouseLeave">
+                  <div class="seqviz-spacer" :style="{ width: seqSpacerW + 'px' }"></div>
+                  <canvas ref="seqCanvas" class="seqviz-canvas"></canvas>
+                </div>
+                <div v-if="ovHoverInfo" class="ov-hover-tip"
+                     :style="{ left: Math.max(8, Math.min((seqBox?.clientWidth ?? 600) - 230, ovHoverInfo.x + 14)) + 'px', top: Math.max(4, ovHoverInfo.y + 12) + 'px' }">
+                  <div class="ov-tip-head"><b class="mono">{{ ovHoverInfo.bp }} bp</b> · {{ ovHoverInfo.zone }}</div>
+                  <div v-if="ovHoverInfo.feature" class="ov-tip-line">元件：{{ ovHoverInfo.feature }}</div>
+                  <div class="ov-tip-line">覆盖：{{ ovHoverInfo.reads.length ? ovHoverInfo.reads.join(' + ') : '无' }}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 结构化底部仪器读数栏 -->
+            <div class="seqviz-footer">
+              <div v-if="activeSeqInfo" class="seqviz-info">
+                <template v-if="activeInspector && !activeSeqInfo.startsWith('已选中')">
+                  <span class="ins-pos mono">参考位置 {{ activeInspector.refPos }}</span>
+                  <span v-if="activeInspector.refBase" class="ins-ref mono" :class="'b-' + activeInspector.refBase.toUpperCase()">
+                    参考 {{ activeInspector.refBase }}
+                  </span>
+                  <span v-if="activeInspector.cds" class="ins-cds mono">
+                    {{ activeInspector.cds.name }} c.{{ activeInspector.cds.cPos }} · aa {{ activeInspector.cds.aaIdx }}
+                  </span>
+                  <span v-for="ir in activeInspector.reads" :key="ir.ri" class="ins-read"
+                        :class="{ 'is-mm': ir.mismatch, 'is-mixed': !!ir.secondaryBase }">
+                    <span class="ins-dot" :style="{ background: ir.color }"></span>
+                    <template v-if="ir.calledBase">
+                      <span class="mono">{{ ir.short }} <b :class="'b-' + ir.calledBase.toUpperCase()">{{ ir.calledBase }}</b>（Q{{ ir.q ?? '?' }}）</span>
+                      <span v-if="ir.secondaryBase" class="ins-sec mono">双峰 {{ ir.secondaryBase }} {{ ir.secondaryPct }}%</span>
+                      <span v-if="ir.readPos != null" class="ins-rpos mono">@{{ ir.readPos }}</span>
+                      <span v-if="ir.zone === 'front'" class="ins-zone out">首端区外</span>
+                      <span v-else-if="ir.zone === 'tail'" class="ins-zone out">尾端区外</span>
+                      <span v-else-if="ir.zone === 'in'" class="ins-zone in">区内</span>
+                    </template>
+                    <template v-else>
+                      <span class="ins-uncov">{{ ir.short }} 未覆盖{{ ir.insertionNearby ? '（邻近插入）' : '' }}</span>
+                    </template>
+                  </span>
+                  <span v-if="activeInspector.variantText" class="ins-var">差异：{{ activeInspector.variantText }}</span>
+                </template>
+                <template v-else>{{ activeSeqInfo }}</template>
+              </div>
+              <p v-else class="hint compact-hint">点任意列查看各 read 在该位的碱基/质量/双峰证据；左键拖拽平移，拖拽顶部蓝框快速定位，Ctrl+滚轮缩放</p>
+            </div>
+          </div>
+
+          <!-- 底部紧凑二级工程明细抽屉（单行切换条，v-show 按需展开，彻底告别垂直瀑布流） -->
+          <section class="drawer-shell">
+            <div class="drawer-bar">
+              <div class="drawer-tabs">
+                <span class="drawer-label">明细抽屉</span>
+                <button v-if="analysis.variants.length || analysis.unresolved_sites?.length || analysis.mixed_variants?.length"
+                        type="button" class="drawer-tab" :class="{ active: activeDrawer === 'variants' }"
+                        @click="toggleDrawer('variants')">
+                  差异与位点 <span class="dt-cnt mono">{{ variantBadgeCount }}</span>
+                </button>
+                <button v-if="analysis.reads.length || analysis.errors.length"
+                        type="button" class="drawer-tab" :class="{ active: activeDrawer === 'reads' }"
+                        @click="toggleDrawer('reads')">
+                  Reads 质控 <span class="dt-cnt mono">{{ analysis.reads.length }}</span>
+                </button>
+                <button v-if="analysis.homopolymers?.length"
+                        type="button" class="drawer-tab" :class="{ active: activeDrawer === 'poly' }"
+                        @click="toggleDrawer('poly')">
+                  Poly / 重复区 <span class="dt-cnt mono">{{ analysis.homopolymers.length }}</span>
+                </button>
+                <button v-if="analysis.decomposed_alleles"
+                        type="button" class="drawer-tab" :class="{ active: activeDrawer === 'alleles' }"
+                        @click="toggleDrawer('alleles')">
+                  解卷积等位
+                </button>
+                <button type="button" class="drawer-tab" :class="{ active: activeDrawer === 'consensus' }"
+                        @click="toggleDrawer('consensus')">
+                  共识序列与导出
+                </button>
+              </div>
+              <span class="drawer-tip">{{ activeDrawer ? '再次点击当前标签收起' : '点击标签展开明细' }}</span>
+            </div>
+
+            <div v-show="activeDrawer === 'variants'" class="drawer-pane">
+              <VariantTable :variants="analysis.variants"
+                            :unresolved-sites="analysis.unresolved_sites"
+                            :mixed-variants="analysis.mixed_variants"
+                            :reads="analysis.reads"
+                            :features="analysis.features"
+                            :reference-length="analysis.reference_length"
+                            :scope="analysis.verdict?.scope ?? null"
+                            :blocking="analysis.verdict?.blocking ?? []"
+                            :review-decisions="analysis.review_decisions ?? []"
+                            @jump="onVariantJump"
+                            @open-evidence="openEvidenceAt" />
+            </div>
+
+            <div v-show="activeDrawer === 'reads'" class="drawer-pane">
+              <p v-if="cdsTargetFeature" class="cds-coverage-line">
+                🎯 {{ cdsCoverageLine }}；未覆盖的 read 不参与目的 CDS 结论
+              </p>
+              <ReadTable v-if="analysis.reads.length || analysis.errors.length"
+                         :reads="analysis.reads" :errors="analysis.errors"
+                         :cds-feature="cdsTargetFeature"
+                         @view="openReadInSeqviz" />
+            </div>
+
+            <div v-show="activeDrawer === 'poly'" class="drawer-pane">
+              <PolyCard :homopolymers="analysis.homopolymers ?? []" />
+            </div>
+
+            <div v-if="analysis.decomposed_alleles" v-show="activeDrawer === 'alleles'" class="drawer-pane">
+              <AlleleCard :decomposed-alleles="analysis.decomposed_alleles" />
+            </div>
+
+            <div v-show="activeDrawer === 'consensus'" class="drawer-pane">
+              <ConsensusCard v-model:covered-only="coveredOnly"
+                             :analysis="analysis" @download="downloadConsensus" />
+            </div>
+          </section>
+        </div>
+
+        <!-- 右侧常驻实验验收栏：元件红绿灯 + CDS + 去重行动清单 + 复核队列 -->
+        <aside class="workbench-rail">
+          <ConclusionCards v-model:show-low-conf="showLowConf"
+                           :analysis="analysis"
+                           :compact-rail="true"
+                           @jump-pos="jumpToRefPosDirect"
+                           @open-evidence="openEvidenceAt" />
+
+          <ReviewQueuePanel :queue="reviewQueue" :reviewed-count="reviewedCount"
+                            :busy="reviewBusy"
+                            @confirm="onReviewConfirm"
+                            @open-evidence="onReviewEvidence"
+                            @jump-pos="jumpToRefPosDirect" />
+          <p v-if="reviewError" class="stage-note">{{ reviewError }}</p>
+        </aside>
       </div>
-      <details v-if="analysis.verdict && analysis.analysis_id" class="poly-th-result">
-        <summary>poly 大量缺失阈值
-          <template v-if="analysis.verdict.poly_thresholds">（本次：{{
-            [analysis.verdict.poly_thresholds.count_enabled ? `≥${analysis.verdict.poly_thresholds.count} 个` : '',
-             analysis.verdict.poly_thresholds.pct_enabled ? `≥${analysis.verdict.poly_thresholds.pct}%` : '']
-              .filter(Boolean).join(' 或 ') || '不报警' }}）</template>
-        </summary>
-        <PolyThresholdInputs :analysis-id="analysis.analysis_id" :busy="polyBusy"
-                             :applied="analysis.verdict.poly_thresholds ?? null"
-                             @rejudge="onPolyRejudge" />
-        <p v-if="polyError" class="error-msg">{{ polyError }}</p>
-      </details>
 
-      <!-- 结论总览 + CDS 结论卡（子组件；低置信折叠态与突变表共享） -->
-      <ConclusionCards v-model:show-low-conf="showLowConf" :analysis="analysis" />
-
-      <!-- 复核队列（goal v3 W14）：待人工条目 + 一键确认留痕；「证据」复用
-           证据包面板（±10bp 峰图 + 逐 read 调用/Q/次峰比） -->
-      <ReviewQueuePanel :queue="reviewQueue" :reviewed-count="reviewedCount"
-                        :busy="reviewBusy"
-                        @confirm="onReviewConfirm" @open-evidence="onReviewEvidence" />
-      <p v-if="reviewError" class="stage-note">{{ reviewError }}</p>
-
-      <!-- poly 同聚物/重复结构（子组件，含阈值筛选与逐 read 判读） -->
-      <PolyCard :homopolymers="analysis.homopolymers ?? []" />
-
-      <!-- Read 摘要（子组件；查看按钮回传给峰图联动）。
-           目的基因模式下额外展示 read↔CDS 覆盖关系（匹配引物） -->
-      <p v-if="cdsTargetFeature" class="cds-coverage-line">
-        🎯 {{ cdsCoverageLine }}；未覆盖的 read 不参与目的 CDS 结论
-      </p>
-      <ReadTable v-if="analysis.reads.length"
-                 :reads="analysis.reads" :errors="analysis.errors"
-                 :cds-feature="cdsTargetFeature"
-                 @view="openReadInSeqviz" />
-
-      <!-- 突变表（子组件；点击行跳峰图。T15：只折叠 exclude，低置信未决行
-           常显——待办工作不再折叠；结论文本的低置信折叠仍在结论卡） -->
-      <VariantTable :variants="analysis.variants"
-                    :unresolved-sites="analysis.unresolved_sites"
-                    :mixed-variants="analysis.mixed_variants"
-                    @jump="onVariantJump" />
       <EvidencePackPanel v-if="packOpen" :analysis-id="analysis.analysis_id"
                          :sample-name="analysis.sample_name || ''"
                          :focus-ref-pos="packFocus" @close="packOpen = false" />
-
-      <!-- 比对峰图：参考行 + 各 read 碱基行 + 四通道峰图画在同一参考坐标轴上
-           （差异证据一屏看完：参考碱基/read 碱基/Q/峰形/次级峰占比） -->
-      <div class="seqviz-box" v-if="analysis.reads.length">
-        <div class="trace-toolbar">
-          <h4 class="section-title">比对峰图<span class="map-sub">（顶部覆盖简图按引物覆盖区缩放：每引物一条箭头按泳道排布、独立配色、无覆盖区不占位，蓝框 = 当前视野，视野内引物着重，点击箭头选中该引物并跳到其起点（峰图保持可读密度），点击空白跳到该位置；橙点 = 双峰位点，两端浅色 = 末端约 20bp 不可信区，黄刻度 = 低置信差异；主区参考行 + 视野内各 read 的字母行与其峰图条带交接排布（只显示覆盖当前视野的引物，行随横向滚动自动增减；选中者加高），点字母行或条带选中该 read，Ctrl+滚轮缩放）</span></h4>
-          <div class="seqviz-controls">
-            <label v-for="r in analysis.reads" :key="r.index" class="seqviz-pick"
-                   :style="{ color: readColor(r.index) }">
-              <input type="checkbox" :checked="isReadVisible(r.index)" @change="toggleRead(r.index)" />{{ r.direction === '-' ? '←' : '→' }} {{ shortName(r.filename) }}
-            </label>
-            <button class="mini-btn" title="放大" @click="seqZoom(1.25)">＋</button>
-            <button class="mini-btn" title="缩小" @click="seqZoom(0.8)">−</button>
-            <button class="mini-btn" @click="seqFit">适应全宽</button>
-            <input class="seqviz-jump" v-model="jumpInput" placeholder="参考位置" @keydown.enter="jumpToRefPos" />
-            <button class="mini-btn" @click="jumpToRefPos">跳转</button>
-          </div>
-        </div>
-        <p v-if="seqTraceLoading" class="hint">加载峰图…</p>
-        <div ref="seqBox" class="seqviz-wrap" :style="{ height: seqWrapH + 'px' }"
-             @scroll="onSeqScroll" @wheel="onSeqWheel" @click="onSeqClick">
-          <div class="seqviz-spacer" :style="{ width: seqSpacerW + 'px' }"></div>
-          <canvas ref="seqCanvas" class="seqviz-canvas"></canvas>
-        </div>
-        <p v-if="seqInfo" class="seqviz-info">{{ seqInfo }}</p>
-        <p v-else class="hint">点击简图箭头选中引物并放大到其覆盖区，点简图空白跳到对应位置；只显示覆盖当前视野的引物（字母行下方直接衔接其峰图，随滚动自动增减），点字母行或条带选中它；点任意列查看各 read 在该位的碱基/质量/双峰证据；差异明细行与红块可跳到对应位置</p>
-      </div>
-
-      <!-- 解卷积结果（子组件） -->
-      <AlleleCard v-if="analysis.decomposed_alleles"
-                  :decomposed-alleles="analysis.decomposed_alleles" />
-
-      <!-- 共识序列（子组件；coveredOnly 共享，导出动作回传父组件调 API） -->
-      <ConsensusCard v-model:covered-only="coveredOnly"
-                     :analysis="analysis" @download="downloadConsensus" />
     </template>
   </div>
 </template>
 
 <style scoped>
-.seq-panel { display: flex; flex-direction: column; gap: 1.25rem; }
+.seq-panel { display: flex; flex-direction: column; gap: 0.75rem; }
+.mono { font-family: Consolas, monospace; font-variant-numeric: tabular-nums; }
+
+/* 顶部工作台工具条 */
+.workbench-topbar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem 0.9rem;
+  padding: 0.5rem 0.85rem; background: #FFF; border: 1px solid #E2E8F0; border-radius: 10px;
+}
+.wtb-left, .wtb-right { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
+.wtb-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #94A3B8; }
+.wtb-dot.ok { background: #16A34A; }
+.wtb-dot.fail { background: #DC2626; }
+.wtb-dot.warn { background: #D97706; }
+.wtb-sample { font-weight: 700; font-size: 0.92rem; color: #0F172A; }
+.wtb-chip {
+  font-size: 0.74rem; color: #64748B; background: #F8FAFC; border: 1px solid #E2E8F0;
+  border-radius: 6px; padding: 0.12rem 0.5rem;
+}
+.wtb-btn {
+  border: 1px solid #CBD5E1; background: #F8FAFC; color: #334155; border-radius: 6px;
+  font-size: 0.76rem; padding: 0.2rem 0.55rem; cursor: pointer; transition: background 0.12s, border-color 0.12s;
+}
+.wtb-btn:hover { background: #FFF; border-color: #94A3B8; color: #0F172A; }
+.wtb-exports { display: inline-flex; gap: 0.3rem; padding-left: 0.45rem; border-left: 1px solid #E2E8F0; }
+
+.scope-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 0.3rem 0.45rem; font-size: 0.78rem; }
+.scope-bar-label { font-weight: 500; color: #64748B; }
+.scope-seg-group {
+  display: inline-flex; align-items: center; padding: 2px;
+  background: #F1F5F9; border: 1px solid #CBD5E1; border-radius: 7px; gap: 2px;
+}
+.scope-seg-btn {
+  border: none; background: transparent; color: #64748B; border-radius: 5px;
+  padding: 0.18rem 0.6rem; font-size: 0.76rem; font-weight: 500; cursor: pointer;
+  white-space: nowrap; transition: background 0.12s, color 0.12s, box-shadow 0.12s;
+}
+.scope-seg-btn:hover:not(:disabled):not(.active) { color: #0F172A; }
+.scope-seg-btn.active {
+  background: #FFF; color: #0F172A; font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.scope-seg-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.scope-bar-note { font-size: 0.74rem; color: #64748B; display: inline-flex; align-items: center; gap: 0.25rem; }
+.poly-th-result { position: relative; font-size: 0.76rem; color: #475569; }
+.poly-th-result summary {
+  cursor: pointer; list-style: none; padding: 0.2rem 0.55rem; border-radius: 6px;
+  background: #F8FAFC; border: 1px solid #CBD5E1; user-select: none;
+}
+.poly-th-result summary:hover { background: #FFF; border-color: #94A3B8; }
+.poly-th-pop {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 25; min-width: 300px;
+  padding: 0.65rem 0.75rem; background: #FFF; border: 1px solid #CBD5E1; border-radius: 8px;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.12);
+}
+
+/* 全宽 Hero 实验验收条（对标科研工作台预览） */
+.hero-signoff {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem 1.25rem;
+  padding: 0.7rem 1rem; background: #FFF; border: 1px solid #E2E8F0; border-left: 4px solid #D97706;
+  border-radius: 10px;
+}
+.hero-signoff.ok { border-left-color: #16A34A; background: #F7FCF8; border-color: #C6EBD0; }
+.hero-signoff.fail { border-left-color: #DC2626; background: #FEF8F8; border-color: #F5CACA; }
+.hero-signoff.warn { border-left-color: #D97706; background: #FFFDF7; border-color: #F5DFB0; }
+.hero-left { display: flex; align-items: center; gap: 0.75rem; flex: 1 1 360px; min-width: 0; }
+.hero-badge {
+  flex: none; padding: 0.28rem 0.7rem; border-radius: 6px; font-size: 0.78rem; font-weight: 700;
+  background: #FEF3C7; color: #92400E; border: 1px solid #FDE68A; white-space: nowrap;
+}
+.hero-badge.ok { background: #DCFCE7; color: #166534; border-color: #BBF7D0; }
+.hero-badge.fail { background: #FEE2E2; color: #991B1B; border-color: #FECACA; }
+.hero-text { min-width: 0; }
+.hero-headline { font-size: 0.92rem; font-weight: 700; color: #0F172A; line-height: 1.35; display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
+.hero-pos-link {
+  border: 1px solid #FECACA; background: #FEF2F2; color: #B91C1C; border-radius: 999px;
+  font-size: 0.72rem; font-weight: 600; padding: 1px 8px; cursor: pointer;
+}
+.hero-pos-link:hover { background: #FEE2E2; }
+.hero-sub { font-size: 0.77rem; color: #475569; margin-top: 2px; line-height: 1.4; }
+.hero-telemetry {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem 1.25rem;
+  padding-left: 1rem; border-left: 1px solid #E2E8F0;
+}
+.ht-item { display: flex; flex-direction: column; gap: 1px; }
+.ht-label { font-size: 0.7rem; color: #64748B; }
+.ht-val { font-size: 0.84rem; font-weight: 700; color: #0F172A; white-space: nowrap; }
+.ht-val small { font-weight: 400; color: #64748B; font-size: 0.74rem; }
+.ht-val.ok { color: #15803D; }
+.ht-val.warn { color: #B45309; }
+
+/* 宽屏双栏科研阅片工作台 */
+.workbench-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.85rem;
+  align-items: start;
+}
+@media (min-width: 1180px) {
+  .workbench-grid {
+    grid-template-columns: minmax(0, 1fr) 410px;
+  }
+  .workbench-rail {
+    position: sticky;
+    top: 0.75rem;
+    max-height: calc(100vh - 1.5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: #CBD5E1 transparent;
+    padding-right: 4px;
+    padding-bottom: 0.5rem;
+  }
+  .workbench-rail::-webkit-scrollbar { width: 6px; }
+  .workbench-rail::-webkit-scrollbar-track { background: transparent; }
+  .workbench-rail::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 999px; }
+  .workbench-rail::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+}
+.workbench-main { display: flex; flex-direction: column; gap: 0.8rem; min-width: 0; }
+.workbench-rail { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
+/* 关键：防止 flex 列在 max-height 容器内把子卡片压扁裁切，确保右侧栏完整展示且可独立滚动 */
+.workbench-rail > :deep(*) { flex: 0 0 auto; }
+
+/* 底部二级工程明细单行抽屉 */
+.drawer-shell {
+  background: #FFF; border: 1px solid #E2E8F0; border-radius: 10px; overflow: hidden;
+}
+.drawer-bar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+  padding: 0.5rem 0.85rem; background: #F8FAFC; border-bottom: 1px solid #E2E8F0;
+}
+.drawer-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; }
+.drawer-label { font-size: 0.76rem; color: #64748B; font-weight: 600; margin-right: 0.2rem; }
+.drawer-tab {
+  border: 1px solid #CBD5E1; background: #FFF; color: #334155; border-radius: 6px;
+  padding: 0.24rem 0.65rem; font-size: 0.78rem; cursor: pointer; transition: all 0.12s;
+}
+.drawer-tab:hover { border-color: #3B82F6; color: #1D4ED8; }
+.drawer-tab.active { background: #1D4ED8; border-color: #1D4ED8; color: #FFF; font-weight: 600; }
+.drawer-tab.active .dt-cnt { background: rgba(255,255,255,0.22); color: #FFF; }
+.dt-cnt {
+  display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 999px;
+  background: #F1F5F9; color: #475569; font-size: 0.7rem;
+}
+.drawer-tip { font-size: 0.74rem; color: #94A3B8; }
+.drawer-pane { padding: 0.75rem 0.9rem; }
+
+.trace-head-left { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.6rem; }
+.trace-head-left .section-title { margin: 0; font-size: 0.88rem; color: #0F172A; }
+.quick-jumps { display: flex; align-items: center; flex-wrap: wrap; gap: 0.3rem; }
+.jump-pill {
+  border-radius: 999px; font-size: 0.72rem; padding: 0.12rem 0.55rem; cursor: pointer;
+  font-family: Consolas, monospace; border: 1px solid #E2E8F0; background: #FFF; color: #334155;
+  transition: background 0.12s, border-color 0.12s;
+}
+.jump-pill.mixed { background: #FEF2F2; border-color: #FECACA; color: #B91C1C; font-weight: 600; }
+.jump-pill.site { background: #FFFBEB; border-color: #FDE68A; color: #92400E; font-weight: 600; }
+.jump-pill.variant { background: #EFF6FF; border-color: #BFDBFE; color: #1D4ED8; }
+.jump-pill:hover { filter: brightness(0.95); }
+.seqviz-help { position: relative; font-size: 0.72rem; color: #64748B; }
+.seqviz-help summary { cursor: pointer; list-style: none; padding: 0.1rem 0.45rem; border-radius: 4px; border: 1px solid #CBD5E1; background: #FFF; }
+.seqviz-help-body {
+  position: absolute; left: 0; top: calc(100% + 4px); z-index: 25; width: min(460px, 85vw);
+  margin: 0; padding: 0.6rem 0.75rem; background: #FFF; border: 1px solid #CBD5E1; border-radius: 8px;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.12); color: #475569; line-height: 1.5;
+}
+.seqviz-footer {
+  padding: 0.45rem 0.85rem; background: #F8FAFC; border-top: 1px solid #E2E8F0;
+}
+.compact-hint { margin: 0; font-size: 0.76rem; color: #64748B; }
 
 .upload-area {
   border: 2px dashed var(--border-color, #ddd);
@@ -790,34 +1372,174 @@ async function downloadConsensus(format: string) {
 
 .section-title { font-size: 0.95rem; margin: 0 0 0.5rem; }
 
-.seqviz-box { background: #fff; border: 1px solid var(--border-color, #eee); border-radius: 10px; padding: 0.75rem 1rem; }
-.trace-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.35rem; }
+.seqviz-box { background: #fff; border: 1px solid #E2E8F0; border-radius: 10px; overflow: hidden; }
+.trace-toolbar {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.6rem;
+  padding: 0.5rem 0.85rem; background: #F8FAFC; border-bottom: 1px solid #E2E8F0;
+}
 .hint { color: #999; font-size: 0.85rem; }
 
 .mini-btn {
-  border: 1px solid var(--border-color, #ddd); background: #fff; border-radius: 4px;
-  font-size: 0.78rem; padding: 0.2rem 0.6rem; cursor: pointer; margin-left: 0.25rem;
+  border: 1px solid #CBD5E1; background: #fff; border-radius: 4px;
+  font-size: 0.76rem; padding: 0.16rem 0.52rem; cursor: pointer; margin-left: 0.2rem;
 }
-.mini-btn:hover { background: var(--bg-secondary, #f5f5f5); }
+.mini-btn:hover { background: #F1F5F9; }
 
-/* ==================== 比对峰图融合视图 ==================== */
-.seqviz-controls { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; justify-content: flex-end; }
+/* ==================== 比对峰图融合视图（左侧固定轨道槽 + 右侧波形画布） ==================== */
+.seqviz-controls { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; justify-content: flex-end; }
+.ctrl-group {
+  display: inline-flex; align-items: center; background: #FFF; border: 1px solid #CBD5E1;
+  border-radius: 6px; padding: 1px 2px; gap: 1px;
+}
+.ctrl-tag { font-size: 0.7rem; font-weight: 600; color: #64748B; padding: 0 4px; user-select: none; }
+.ctrl-btn {
+  border: none; background: transparent; color: #334155; font-size: 0.74rem;
+  padding: 1px 5px; border-radius: 4px; cursor: pointer; line-height: 1.3;
+}
+.ctrl-btn:hover:not(:disabled) { background: #F1F5F9; color: #0F172A; }
+.ctrl-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.ctrl-toggle {
+  display: inline-flex; align-items: center; gap: 3px; font-size: 0.75rem; color: #334155;
+  padding: 0.14rem 0.48rem; background: #FFF; border: 1px solid #CBD5E1; border-radius: 6px;
+  cursor: pointer; user-select: none;
+}
+.ctrl-toggle input { margin: 0; }
+.trace-reads-bar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.4rem;
+  padding: 0.36rem 0.85rem; background: #FFF; border-bottom: 1px solid #E2E8F0;
+}
+.seqviz-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
 .seqviz-pick {
-  font-size: 0.78rem; color: #444; white-space: nowrap;
-  user-select: none; cursor: pointer; margin-right: 0.35rem;
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 0.74rem; color: #475569; white-space: nowrap; user-select: none; cursor: pointer;
+  padding: 2px 8px; border-radius: 999px; border: 1px solid #E2E8F0; background: #F8FAFC;
+  transition: all 0.12s;
 }
-.seqviz-pick input { vertical-align: middle; margin: 0 2px 0 0; }
+.seqviz-pick input { margin: 0; width: 12px; height: 12px; accent-color: var(--rc, #2563EB); }
+.seqviz-pick.active { background: #FFF; border-color: color-mix(in srgb, var(--rc, #2563EB) 55%, #CBD5E1); color: #0F172A; }
+.seqviz-pick.selected { box-shadow: 0 0 0 1.5px var(--rc, #2563EB); font-weight: 600; }
+.rp-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.rp-dir { font-weight: 700; font-size: 0.75rem; }
+.rp-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.rp-meta { font-size: 0.68rem; color: #64748B; }
+.trace-loading-pill { font-size: 0.72rem; color: #2563EB; background: #EFF6FF; padding: 1px 8px; border-radius: 999px; }
+
 .seqviz-jump {
-  width: 70px; padding: 0.15rem 0.4rem; font-size: 0.78rem;
-  border: 1px solid var(--border-color, #ddd); border-radius: 4px;
+  width: 68px; padding: 0.16rem 0.42rem; font-size: 0.75rem;
+  border: 1px solid #CBD5E1; border-radius: 6px; background: #FFF;
 }
+.seqviz-help summary {
+  cursor: pointer; list-style: none; padding: 0.12rem 0.46rem; border-radius: 6px;
+  border: 1px solid #CBD5E1; background: #FFF; font-weight: 700; color: #64748B;
+}
+.seqviz-help-body { left: auto; right: 0; }
+
+/* 主舞台：左轨道标牌槽 + 右峰图画布 */
+.seqviz-stage { display: flex; align-items: stretch; background: #FFF; }
+.seqviz-gutter {
+  width: 126px; flex: none; background: #F8FAFC; border-right: 1px solid #CBD5E1;
+  display: flex; flex-direction: column; user-select: none;
+}
+.gt-slot {
+  box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; justify-content: flex-end;
+  font-size: 0.7rem; font-weight: 600; color: #64748B; border-bottom: 1px solid #E2E8F0;
+}
+.gt-slot.gt-ov-reads {
+  flex-direction: column; align-items: flex-end; justify-content: center; gap: 1px;
+  background: #FAFBFC; border-bottom: 1px solid #E2E8F0;
+}
+.gt-slot.gt-ov-feat {
+  background: #F8FAFC; color: #312E81; border-bottom: 1px solid #E2E8F0;
+}
+.gt-slot.gt-ov-axis {
+  background: #F8FAFC; color: #64748B; font-size: 0.65rem;
+  border-bottom: 5px solid #E2E8F0;
+}
+.gt-title { font-size: 0.71rem; font-weight: 700; color: #334155; }
+.gt-feat-title { font-size: 0.7rem; font-weight: 700; color: #3730A3; }
+.gt-sub { font-size: 0.64rem; color: #64748B; }
+.seqviz-canvas-col { flex: 1; min-width: 0; position: relative; }
+.ov-hover-tip {
+  position: absolute; pointer-events: none; z-index: 15;
+  background: rgba(15, 23, 42, 0.92); color: #F8FAFC;
+  font-size: 0.72rem; line-height: 1.45; padding: 5px 9px; border-radius: 7px;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.22); white-space: nowrap;
+}
+.ov-tip-head { color: #FFF; }
+.ov-tip-line { color: #CBD5E1; font-size: 0.69rem; }
+.gt-slot.gt-axis { background: #FFF; border-bottom: none; }
+.gt-slot.gt-aa { background: #F8FAFC; border-bottom: none; color: #475569; }
+.gt-slot.gt-ref { background: #F8FAFC; color: #0F172A; font-weight: 700; border-bottom-color: #CBD5E1; }
+
+.gt-track {
+  box-sizing: border-box; padding: 7px 7px 6px 9px; border-bottom: 1px solid #E2E8F0;
+  border-left: 3px solid var(--rc, #6366F1); background: #F8FAFC;
+  display: flex; flex-direction: column; justify-content: center; gap: 3px; cursor: pointer;
+  transition: background 0.12s;
+}
+.gt-track:hover { background: #F1F5F9; }
+.gt-track.selected { background: #EFF6FF; }
+.gt-tr-head { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.gt-dir { font-weight: 700; font-size: 0.76rem; flex: none; }
+.gt-dir.fwd { color: #2563EB; }
+.gt-dir.rev { color: #7C3AED; }
+.gt-rname {
+  font-size: 0.73rem; font-weight: 700; color: #0F172A; flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.gt-hide {
+  border: none; background: transparent; color: #94A3B8; cursor: pointer; font-size: 0.85rem;
+  line-height: 1; padding: 0 2px; opacity: 0; transition: opacity 0.12s;
+}
+.gt-track:hover .gt-hide { opacity: 1; }
+.gt-hide:hover { color: #DC2626; }
+.gt-tr-meta { display: flex; align-items: center; gap: 5px; font-size: 0.7rem; color: #475569; }
+.gt-grade {
+  display: inline-block; padding: 0 5px; border-radius: 4px; font-weight: 700; font-size: 0.66rem;
+}
+.gt-grade.g-A { background: #DCFCE7; color: #166534; }
+.gt-grade.g-B { background: #FEF3C7; color: #92400E; }
+.gt-grade.g-C { background: #FEE2E2; color: #B91C1C; }
+.gt-tr-strand { font-size: 0.67rem; color: #64748B; }
+.gt-tr-span { font-size: 0.66rem; color: #94A3B8; }
+.gt-bottom-pad { flex: 1; min-height: 26px; background: #F8FAFC; }
+
 .seqviz-wrap {
+  flex: 1; min-width: 0;
   position: relative; overflow-x: auto; overflow-y: hidden;
-  border: 1px solid #E5E8EC; border-radius: 6px; background: #fff; cursor: crosshair;
+  border: none; border-radius: 0; background: #fff; cursor: grab; user-select: none;
 }
+.seqviz-wrap.dragging { cursor: grabbing; }
+.zoom-readout { font-size: 0.71rem; color: #334155; padding: 0 3px; min-width: 30px; text-align: center; }
 .seqviz-spacer { position: absolute; top: 0; left: 0; height: 1px; pointer-events: none; }
 .seqviz-canvas { position: sticky; left: 0; top: 0; display: block; }
-.seqviz-info { font-size: 0.8rem; color: #555; margin: 0.4rem 0 0; font-family: Consolas, monospace; }
+
+/* 结构化底部仪器读数条 */
+.seqviz-info {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0.38rem 0.55rem;
+  font-size: 0.76rem; color: #334155; margin: 0;
+}
+.ins-pos { font-weight: 700; color: #0F172A; background: #E2E8F0; padding: 1px 7px; border-radius: 5px; }
+.ins-ref { font-weight: 700; background: #FFF; border: 1px solid #CBD5E1; padding: 1px 7px; border-radius: 5px; }
+.ins-cds { color: #1D4ED8; background: #EFF6FF; border: 1px solid #DBEAFE; padding: 1px 7px; border-radius: 5px; font-weight: 600; }
+.ins-read {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 5px;
+  background: #FFF; border: 1px solid #E2E8F0;
+}
+.ins-read.is-mm { border-color: #FECACA; background: #FEF2F2; }
+.ins-read.is-mixed { border-color: #FDE68A; background: #FFFBEB; }
+.ins-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.ins-sec { color: #B45309; font-weight: 700; background: #FEF3C7; padding: 0 5px; border-radius: 4px; font-size: 0.71rem; }
+.ins-rpos { color: #64748B; font-size: 0.7rem; }
+.ins-zone { font-size: 0.67rem; font-weight: 600; padding: 0 4px; border-radius: 3px; }
+.ins-zone.in { background: #DCFCE7; color: #166534; }
+.ins-zone.out { background: #FEF3C7; color: #92400E; }
+.ins-uncov { color: #94A3B8; font-size: 0.73rem; }
+.ins-var { color: #B91C1C; background: #FEE2E2; padding: 1px 7px; border-radius: 5px; font-weight: 600; }
+.b-A { color: #15803D; }
+.b-C { color: #1D4ED8; }
+.b-G { color: #1E293B; }
+.b-T { color: #DC2626; }
 
 /* ==================== 匹配简图样式 → sequencing/MatchMap.vue ==================== */
 .map-sub { font-size: 0.75rem; color: #999; font-weight: 400; }   /* 峰图工具栏说明文字仍用 */

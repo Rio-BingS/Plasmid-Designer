@@ -209,6 +209,10 @@ async function runBatch() {
       reliableZone: reliableZoneFormValue(reliableZone.value),
       onProgress: (p) => { progress.value = p }
     })
+    uploadOpen.value = false
+    filterCls.value = 'all'
+    searchQuery.value = ''
+    selectedIdx.value = 0
   } catch (e: any) {
     errorMsg.value = e instanceof UploadCancelledError ? '已取消上传，服务器上的暂存文件已删除' : formatApiError(e, '批量分析失败')
   } finally {
@@ -253,6 +257,31 @@ const reviewSummary = computed(() => {
 const cloneMode = computed(() => (result.value?.items ?? []).some((it) => !!it.clone))
 const plasmidCount = computed(() => new Set((result.value?.items ?? []).map((it) => it.plasmid)).size)
 
+// 宽屏筛选、搜索与快速预检状态
+const uploadOpen = ref(true)
+const filterCls = ref<'all' | 'ok' | 'bad' | 'warn'>('all')
+const searchQuery = ref('')
+const selectedIdx = ref(0)
+
+const filteredItems = computed(() => {
+  const items = result.value?.items ?? []
+  const q = searchQuery.value.trim().toLowerCase()
+  return items.filter((it) => {
+    if (filterCls.value !== 'all' && itemBadge(it).cls !== filterCls.value) return false
+    if (!q) return true
+    return (it.plasmid || '').toLowerCase().includes(q)
+      || (it.clone || '').toLowerCase().includes(q)
+      || (it.conclusion || '').toLowerCase().includes(q)
+      || (it.reference_name || '').toLowerCase().includes(q)
+  })
+})
+
+const selectedItem = computed(() => filteredItems.value[selectedIdx.value] ?? filteredItems.value[0] ?? null)
+
+function selectRow(idx: number) {
+  selectedIdx.value = idx
+}
+
 function viewDetail(it: SequencingBatchItem) {
   if (!it.analysis_id) return
   router.push({ path: '/sequencing', query: { history: it.analysis_id } })
@@ -285,12 +314,16 @@ async function downloadReport() {
       </p>
     </div>
 
-    <!-- ① 上传 -->
+    <!-- ① 上传（有结果后可一键收起，将首屏留给批量验收工作台） -->
     <div class="panel-card">
       <div class="ref-header">
         <span class="step-no">①</span>
         <h2>导入测序结果文件夹</h2>
+        <button v-if="result" type="button" class="toggle-upload-btn" @click="uploadOpen = !uploadOpen">
+          {{ uploadOpen ? '▾ 收起上传区' : '▸ 重新上传 / 调整参数' }}
+        </button>
       </div>
+      <div v-show="!result || uploadOpen">
       <div
         class="upload-area"
         :class="{ drag: dragOver }"
@@ -358,9 +391,10 @@ async function downloadReport() {
         <span class="progress-text">{{ progressText }}</span>
         <button v-if="progress.phase === 'uploading'" class="clear-btn cancel-btn" @click="cancelUpload">取消上传</button>
       </div>
+      </div>
     </div>
 
-    <!-- ② 结果 -->
+    <!-- ② 结果（宽屏主从验收工作台：左高密度扫描表 + 右快速预检侧栏） -->
     <template v-if="result">
       <div class="panel-card">
         <div class="ref-header">
@@ -370,15 +404,35 @@ async function downloadReport() {
             {{ result.clone_mode ? '信息表 · 克隆模式' : result.excel_mode ? '按信息表归组' : '按文件名归组' }}
           </span>
         </div>
-        <p class="summary-line">
-          <template v-if="cloneMode">
-            共 {{ plasmidCount }} 个质粒 / {{ result.items.length }} 个克隆：
-          </template>
-          <template v-else>共 {{ result.items.length }} 个质粒：</template>
-          <span class="count ok">合格 {{ summary.ok }}</span> ·
-          <span class="count bad">不合格/失败 {{ summary.bad }}</span> ·
-          <span class="count warn">待补 {{ summary.warn }}</span>
-        </p>
+
+        <div class="batch-toolbar">
+          <div class="batch-toolbar-left">
+            <p class="summary-line">
+              <template v-if="cloneMode">
+                共 {{ plasmidCount }} 个质粒 / {{ result.items.length }} 个克隆：
+              </template>
+              <template v-else>共 {{ result.items.length }} 个质粒：</template>
+              <span class="count ok">合格 {{ summary.ok }}</span> ·
+              <span class="count bad">不合格/失败 {{ summary.bad }}</span> ·
+              <span class="count warn">待补 {{ summary.warn }}</span>
+            </p>
+            <div class="filter-pills">
+              <button type="button" class="filter-pill" :class="{ active: filterCls === 'all' }" @click="filterCls = 'all'; selectedIdx = 0">全部 {{ result.items.length }}</button>
+              <button type="button" class="filter-pill ok" :class="{ active: filterCls === 'ok' }" @click="filterCls = 'ok'; selectedIdx = 0">合格 {{ summary.ok }}</button>
+              <button type="button" class="filter-pill bad" :class="{ active: filterCls === 'bad' }" @click="filterCls = 'bad'; selectedIdx = 0">不合格/失败 {{ summary.bad }}</button>
+              <button type="button" class="filter-pill warn" :class="{ active: filterCls === 'warn' }" @click="filterCls = 'warn'; selectedIdx = 0">待补 {{ summary.warn }}</button>
+              <input v-model="searchQuery" type="text" class="batch-search" placeholder="筛选质粒 / 克隆 / 结论…" @input="selectedIdx = 0" />
+            </div>
+          </div>
+
+          <div class="report-row">
+            <button v-if="result.report_ready" class="report-btn" :disabled="downloading" @click="downloadReport">
+              {{ downloading ? '整理包准备中…' : '⬇ 下载整理包（按质粒归档 + 分析报告 + 回填信息表）' }}
+            </button>
+            <span class="report-note">整理包内是原始文件副本（未改动）+ 各组分析报告 + 整理清单；与分析记录一样 15 分钟后自动清理</span>
+          </div>
+        </div>
+
         <!-- 复核汇总（goal v3 W14，PL F4）：按 fail > 缺口 > pending 排序 -->
         <p v-if="reviewSummary.samples" class="summary-line review-line">
           需复核 {{ reviewSummary.samples }} 个样品、{{ reviewSummary.sites }} 个位点：
@@ -390,38 +444,84 @@ async function downloadReport() {
             （{{ it.review_count }}）
           </span>
         </p>
-        <p class="report-row">
-          <button v-if="result.report_ready" class="report-btn" :disabled="downloading" @click="downloadReport">
-            {{ downloading ? '整理包准备中…' : '⬇ 下载整理包（按质粒归档 + 分析报告 + 回填信息表）' }}
-          </button>
-          <span class="report-note">整理包内是原始文件副本（未改动）+ 各组分析报告 + 整理清单；与分析记录一样 15 分钟后自动清理</span>
-        </p>
-        <table class="seq-table" v-if="result.items.length">
-          <thead>
-            <tr><th>质粒</th><th v-if="cloneMode">克隆</th><th>图谱</th><th>reads</th><th>覆盖</th><th>确证差异</th><th>一句话结论</th><th>操作</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="(it, i) in result.items" :key="i">
-              <td class="plasmid-cell">
-                <span class="badge" :class="itemBadge(it).cls">{{ itemBadge(it).label }}</span>
-                {{ it.plasmid }}
-              </td>
-              <td v-if="cloneMode" class="mono">{{ it.clone }}</td>
-              <td class="mono">{{ it.reference_name || '—' }}</td>
-              <td>{{ it.read_count }}</td>
-              <td>{{ it.coverage_percent != null ? it.coverage_percent + '%' : '—' }}</td>
-              <td>
-                {{ it.variant_count }}
-                <span v-if="it.pending_count" class="pending-note" title="低置信（疑似测序噪声）未计入结论">+{{ it.pending_count }} 待复核</span>
-              </td>
-              <td class="conclusion-cell">{{ it.conclusion }}</td>
-              <td>
-                <button v-if="it.analysis_id" class="mini-btn" @click="viewDetail(it)">查看详情</button>
-                <span v-else>—</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+
+        <div class="batch-workspace" v-if="result.items.length">
+          <div class="batch-table-wrap">
+            <table class="seq-table">
+              <thead>
+                <tr><th>质粒</th><th v-if="cloneMode">克隆</th><th>图谱</th><th>reads</th><th>覆盖</th><th>确证差异</th><th>一句话结论</th><th>操作</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="(it, i) in filteredItems" :key="`${it.plasmid}-${it.clone || ''}-${i}`"
+                    :class="{ 'row-selected': selectedItem === it }"
+                    @click="selectRow(i)">
+                  <td class="plasmid-cell">
+                    <span class="badge" :class="itemBadge(it).cls">{{ itemBadge(it).label }}</span>
+                    {{ it.plasmid }}
+                  </td>
+                  <td v-if="cloneMode" class="mono">{{ it.clone }}</td>
+                  <td class="mono">{{ it.reference_name || '—' }}</td>
+                  <td class="mono">{{ it.read_count }}</td>
+                  <td class="cov-cell">
+                    <template v-if="it.coverage_percent != null">
+                      <span class="cov-bar"><span class="cov-fill" :style="{ width: Math.min(100, it.coverage_percent) + '%' }"></span></span>
+                      <span class="mono">{{ it.coverage_percent }}%</span>
+                    </template>
+                    <span v-else>—</span>
+                  </td>
+                  <td class="mono">
+                    {{ it.variant_count }}
+                    <span v-if="it.pending_count" class="pending-note" title="低置信（疑似测序噪声）未计入结论">+{{ it.pending_count }} 待复核</span>
+                  </td>
+                  <td class="conclusion-cell">{{ it.conclusion }}</td>
+                  <td>
+                    <button v-if="it.analysis_id" class="mini-btn" @click.stop="viewDetail(it)">查看详情</button>
+                    <span v-else>—</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- 右侧快速预检侧栏（不离页查看完整结论与覆盖概况） -->
+          <aside v-if="selectedItem" class="batch-preview-card">
+            <div class="bp-head">
+              <div>
+                <div class="bp-sub">快速预检</div>
+                <div class="bp-title mono">
+                  {{ selectedItem.plasmid }}<template v-if="selectedItem.clone"> · {{ selectedItem.clone }}</template>
+                </div>
+              </div>
+              <span class="badge" :class="itemBadge(selectedItem).cls">{{ itemBadge(selectedItem).label }}</span>
+            </div>
+            <div class="bp-metrics">
+              <div class="bp-metric">
+                <span class="bp-label">参考图谱</span>
+                <span class="bp-val mono">{{ selectedItem.reference_name || '缺失' }}</span>
+              </div>
+              <div class="bp-metric">
+                <span class="bp-label">Reads / 覆盖</span>
+                <span class="bp-val mono">{{ selectedItem.read_count }} 条 · {{ selectedItem.coverage_percent != null ? selectedItem.coverage_percent + '%' : '—' }}</span>
+              </div>
+              <div class="bp-metric">
+                <span class="bp-label">确证差异</span>
+                <span class="bp-val mono">{{ selectedItem.variant_count }} 处</span>
+              </div>
+              <div class="bp-metric">
+                <span class="bp-label">待复核位点</span>
+                <span class="bp-val mono">{{ selectedItem.review_count ?? selectedItem.pending_count ?? 0 }} 处</span>
+              </div>
+            </div>
+            <div class="bp-conclusion">
+              <div class="bp-label">诊断结论</div>
+              <p class="bp-conclusion-text">{{ selectedItem.conclusion }}</p>
+            </div>
+            <button v-if="selectedItem.analysis_id" type="button" class="preview-open-btn" @click="viewDetail(selectedItem)">
+              进入单样品阅片工作台 →
+            </button>
+            <p v-else class="bp-disabled-note">该条目缺少完整比对结果，无法打开单样品峰图视图</p>
+          </aside>
+        </div>
 
         <div v-if="result.unmatched.length" class="note-box">
           <p class="note-title">未匹配文件（{{ result.unmatched.length }} 个，未参与分析）</p>
@@ -443,31 +543,96 @@ async function downloadReport() {
 
 <style scoped>
 .batch-seq-page {
-  max-width: 1100px;
+  width: 100%;
+  max-width: 100%;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 0.9rem;
 }
 
-.page-header h1 { font-size: 1.5rem; margin-bottom: 0.25rem; }
-.subtitle { color: var(--text-secondary, #888); font-size: 0.9rem; }
+.page-header h1 { font-size: 1.3rem; margin-bottom: 0.2rem; }
+.subtitle { color: var(--text-secondary, #6b7280); font-size: 0.85rem; }
 .inline-link { color: var(--primary-color, #4E79C7); }
 
 .panel-card {
   background: #fff;
   border: 1px solid var(--border-color, #E5E7EB);
-  border-radius: 12px;
-  padding: 1.25rem 1.5rem;
+  border-radius: 10px;
+  padding: 0.95rem 1.15rem;
 }
 
-.ref-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 1rem; }
-.ref-header h2 { font-size: 1.05rem; margin: 0; }
+.ref-header { display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.75rem; }
+.ref-header h2 { font-size: 1rem; margin: 0; }
 .step-no { color: var(--primary-color, #4E79C7); font-weight: 700; }
+.toggle-upload-btn {
+  margin-left: auto; border: 1px solid #CBD5E1; background: #F8FAFC; color: #334155;
+  border-radius: 6px; padding: 0.22rem 0.65rem; font-size: 0.78rem; cursor: pointer;
+}
+.toggle-upload-btn:hover { background: #F1F5F9; }
 .mode-chip {
   margin-left: auto; font-size: 0.75rem; padding: 2px 10px; border-radius: 999px;
   background: #EDF2EE; color: #5E7A64;
 }
+
+.batch-toolbar {
+  display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap;
+  gap: 0.6rem 1rem; margin-bottom: 0.7rem; padding: 0.65rem 0.8rem;
+  background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px;
+}
+.batch-toolbar-left { display: flex; flex-direction: column; gap: 0.45rem; }
+.filter-pills { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; }
+.filter-pill {
+  border: 1px solid #CBD5E1; background: #FFF; color: #334155; border-radius: 6px;
+  padding: 0.2rem 0.6rem; font-size: 0.78rem; cursor: pointer;
+}
+.filter-pill.active { background: #1D4ED8; border-color: #1D4ED8; color: #FFF; font-weight: 600; }
+.filter-pill.ok.active { background: #15803D; border-color: #15803D; }
+.filter-pill.bad.active { background: #B91C1C; border-color: #B91C1C; }
+.filter-pill.warn.active { background: #B45309; border-color: #B45309; }
+.batch-search {
+  border: 1px solid #CBD5E1; background: #FFF; border-radius: 6px;
+  padding: 0.2rem 0.55rem; font-size: 0.78rem; width: 190px;
+}
+.batch-search:focus { outline: none; border-color: #3B82F6; }
+
+.batch-workspace {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; align-items: start;
+}
+@media (min-width: 1180px) {
+  .batch-workspace { grid-template-columns: minmax(0, 1fr) 360px; }
+  .batch-preview-card { position: sticky; top: 0.75rem; }
+}
+.batch-table-wrap { width: 100%; overflow-x: auto; border: 1px solid #E5E7EB; border-radius: 8px; }
+.seq-table tbody tr { cursor: pointer; transition: background 0.1s; }
+.seq-table tbody tr:hover { background: #F8FAFC; }
+.seq-table tbody tr.row-selected { background: #EFF6FF; }
+.cov-cell { white-space: nowrap; }
+.cov-bar {
+  display: inline-block; width: 44px; height: 6px; border-radius: 999px;
+  background: #E2E8F0; overflow: hidden; vertical-align: middle; margin-right: 5px;
+}
+.cov-fill { display: block; height: 100%; background: #2E9E44; border-radius: 999px; }
+
+.batch-preview-card {
+  background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;
+  padding: 0.9rem 1rem; display: flex; flex-direction: column; gap: 0.75rem;
+}
+.bp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; border-bottom: 1px solid #E2E8F0; padding-bottom: 0.6rem; }
+.bp-sub { font-size: 0.72rem; color: #64748B; }
+.bp-title { font-size: 0.95rem; font-weight: 700; color: #0F172A; word-break: break-all; }
+.bp-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.45rem; }
+.bp-metric { background: #FFF; border: 1px solid #E2E8F0; border-radius: 6px; padding: 0.4rem 0.55rem; display: flex; flex-direction: column; gap: 2px; }
+.bp-label { font-size: 0.72rem; color: #64748B; }
+.bp-val { font-size: 0.8rem; font-weight: 600; color: #1E293B; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-conclusion { background: #FFF; border: 1px solid #E2E8F0; border-radius: 6px; padding: 0.55rem 0.65rem; }
+.bp-conclusion-text { margin: 0.25rem 0 0; font-size: 0.82rem; color: #334155; line-height: 1.5; white-space: pre-wrap; }
+.preview-open-btn {
+  width: 100%; padding: 0.5rem 0.8rem; border: none; border-radius: 6px;
+  background: #1D4ED8; color: #FFF; font-size: 0.84rem; font-weight: 600; cursor: pointer;
+}
+.preview-open-btn:hover { background: #1E40AF; }
+.bp-disabled-note { margin: 0; font-size: 0.76rem; color: #94A3B8; text-align: center; }
 
 .upload-area {
   border: 2px dashed var(--border-color, #ddd);

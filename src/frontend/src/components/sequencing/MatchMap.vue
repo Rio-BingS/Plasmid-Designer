@@ -42,7 +42,11 @@ const props = withDefaults(defineProps<{
   verdict?: Verdict | null
   /** 未决位点（无法互检双峰、N 调用等）：按 read 画到 read 箭头上 */
   unresolvedSites?: NonNullable<SequencingAnalysis['unresolved_sites']>
-}>(), { circular: undefined, scope: null, expectedRanges: () => [], verifiedRanges: () => [], coverageGaps: () => [], verdict: null, unresolvedSites: () => [] })
+  /** 下方峰图当前水平视野区间（1-based），用于渲染蓝色视野框联动 */
+  viewportLens?: [number, number] | null
+  /** 工作台模式下右侧验收栏已结构化展示全部问题，可隐藏图谱下方重复文字列表 */
+  hideProblemsList?: boolean
+}>(), { circular: undefined, scope: null, expectedRanges: () => [], verifiedRanges: () => [], coverageGaps: () => [], verdict: null, unresolvedSites: () => [], viewportLens: null, hideProblemsList: false })
 
 const emit = defineEmits<{
   (e: 'open-read', index: number): void
@@ -640,17 +644,25 @@ defineExpose({ tracks, doc })
 
 <template>
   <div class="map-box">
-    <h4 class="section-title">匹配简图<span class="map-sub">（read 落位与参考特征一览；点击 read 或红块在比对峰图中查看，点击元件加入/移出验证范围，沿坐标轴拖拽框选区间；Ctrl+滚轮缩放）</span>
-      <label class="map-dedup-toggle"
-             title="图谱文件里同名且位置重叠或相邻（≤50bp）的重复注释合并为一条显示（如成对的 5 UTR、邻接的 miscellaneous），方向不敏感；相距远的同名特征不受影响；默认按文件原样显示">
-        <input v-model="dedupMapFeats" type="checkbox" /> 特征去重
-      </label>
-      <span v-if="dedupMergedCount > 0" class="map-sub">已合并 {{ dedupMergedCount }} 条重复注释</span>
-      <label class="map-dedup-toggle"
-             title="read 覆盖区及其两侧元件放大显示（约占图宽 60%），其余区段按比例压缩但保留，主轴上以断裂符标出；关闭则全长等比例显示">
-        <input v-model="focusReads" type="checkbox" /> 突出 read 覆盖
-      </label>
-    </h4>
+    <div class="map-head">
+      <div class="map-head-left">
+        <h4 class="section-title">匹配简图</h4>
+        <span class="map-sub" title="点击 read 或红块在比对峰图中查看，点击元件加入/移出验证范围，沿坐标轴拖拽框选区间；Ctrl+滚轮缩放">点击 read/标记定位峰图 · 点击元件调范围 · 拖拽框选区间</span>
+      </div>
+      <div class="map-head-right">
+        <span v-if="viewportLens" class="map-lens-chip mono">峰图视野 {{ viewportLens[0] }}–{{ viewportLens[1] }} bp</span>
+        <label class="map-dedup-toggle"
+               title="图谱文件里同名且位置重叠或相邻（≤50bp）的重复注释合并为一条显示（如成对的 5 UTR、邻接的 miscellaneous），方向不敏感；相距远的同名特征不受影响；默认按文件原样显示">
+          <input v-model="dedupMapFeats" type="checkbox" /> 特征去重
+        </label>
+        <span v-if="dedupMergedCount > 0" class="map-sub">已合并 {{ dedupMergedCount }} 条重复注释</span>
+        <label class="map-dedup-toggle"
+               title="read 覆盖区及其两侧元件放大显示（约占图宽 60%），其余区段按比例压缩但保留，主轴上以断裂符标出；关闭则全长等比例显示">
+          <input v-model="focusReads" type="checkbox" /> 突出 read 覆盖
+        </label>
+      </div>
+    </div>
+    <div class="map-body">
     <p v-if="selectionText" class="scope-selection-bar">
       {{ selectionText }}
       <button type="button" class="scope-btn sm" @click="addSelectionToScope">加入验证范围</button>
@@ -658,34 +670,46 @@ defineExpose({ tracks, doc })
     </p>
     <LinearMap :doc="doc" :tracks="tracks" :show-enzymes="false"
                :focus="focusRanges" :focus-share="FOCUS_SHARE"
+               :viewport-lens="viewportLens"
                :lanes="{ reads: '测序 read', reference: '参考序列' }"
                @track-click="onTrackClick" @feature-click="onFeatureClick"
                @range-select="onRangeSelect" />
-    <p class="map-legend hint lg-reads">
-      <b>read</b>
-      <span class="lg-sw" :style="{ background: READ_FWD }"></span>正向
-      <span class="lg-sw" :style="{ background: READ_REV }"></span>反向（颜色越浅质量越低，两端最浅为可信区外，不参与判定）
-      <span class="lg-dot">○</span> 错配
-      <span class="lg-tick" style="background:#f59e0b"></span>双峰
-      <span class="lg-tick" style="background:#111827"></span>插入/缺失 ·
-      <b>测序确认</b>
-      <span class="lg-sw" style="background:#15803d"></span>双向
-      <span class="lg-sw" style="background:#86efac"></span>单向
-      <span class="lg-sw" style="background:#fcd34d"></span>低质量
-      <span class="lg-sw" style="background:#dc2626"></span>有情况
-    </p>
-    <p class="map-legend hint">
-      <span class="lg-req">▬ 需测范围</span> ·
-      <span class="lg-exp">▬ 引物理论覆盖</span> ·
-      <span class="lg-cov">▬ 验证覆盖</span> ·
-      <span class="lg-gap">▮ 缺口</span>（橙=引物够不到、红=应测未测、紫=不明）
-      <template v-if="focusRanges.length"> · ⫽ 压缩显示的区段</template>
-      <template v-if="unalignedCount"> · {{ unalignedCount }} 条 read 未比对到参考（见下方 read 表）</template>
-      <template v-if="legendTypes.length"> · 特征
-        <span v-for="t in legendTypes" :key="t.type" class="lg-type"><i :style="{ background: t.color }"></i>{{ t.type }}</span>
-      </template>
-    </p>
-    <div v-if="problems.length || hints.length" class="map-problems">
+    <div class="map-legend-row">
+      <span class="map-legend hint lg-reads">
+        <b>read</b>
+        <span class="lg-sw" :style="{ background: READ_FWD }"></span>正向
+        <span class="lg-sw" :style="{ background: READ_REV }"></span>反向
+        <span class="lg-dot">○</span>错配
+        <span class="lg-tick" style="background:#f59e0b"></span>双峰
+        <span class="lg-tick" style="background:#111827"></span>indel ·
+        <span class="lg-cov">▬ 验证覆盖</span> ·
+        <span class="lg-gap">▮ 缺口</span>
+        <template v-if="viewportLens"> · <span class="lg-lens">▭ 峰图视野</span></template>
+      </span>
+      <details class="legend-more">
+        <summary>完整图例</summary>
+        <div class="legend-more-pop">
+          <p class="map-legend hint"><b>read 浅色</b>=质量较低/可信区外；<b>确认</b>
+            <span class="lg-sw" style="background:#15803d"></span>双向
+            <span class="lg-sw" style="background:#86efac"></span>单向
+            <span class="lg-sw" style="background:#fcd34d"></span>低质
+            <span class="lg-sw" style="background:#dc2626"></span>异常
+          </p>
+          <p class="map-legend hint">
+            <span class="lg-req">▬ 需测范围</span> ·
+            <span class="lg-exp">▬ 引物理论覆盖</span> ·
+            <span class="lg-cov">▬ 验证覆盖</span> ·
+            <span class="lg-gap">▮ 缺口</span>（橙=引物够不到、红=应测未测、紫=不明）
+            <template v-if="focusRanges.length"> · ⫽ 压缩显示的区段</template>
+            <template v-if="unalignedCount"> · {{ unalignedCount }} 条 read 未比对到参考</template>
+            <template v-if="legendTypes.length"> · 特征
+              <span v-for="t in legendTypes" :key="t.type" class="lg-type"><i :style="{ background: t.color }"></i>{{ t.type }}</span>
+            </template>
+          </p>
+        </div>
+      </details>
+    </div>
+    <div v-if="!hideProblemsList && (problems.length || hints.length)" class="map-problems">
       <p v-if="problems.length" class="mp-head">需处理 {{ problemCount }} 处<template v-if="annotationCount"> · 参考注释 {{ annotationCount }} 处</template></p>
       <ol class="mp-list">
         <li v-for="p in problems" :key="p.no + p.mark.start" :class="['mp-row', { 'mp-ann': p.annotation }]" @click="jumpTo(p.mark)">
@@ -701,16 +725,41 @@ defineExpose({ tracks, doc })
         <li v-for="m in hints" :key="m.start + '-' + m.end" class="mp-hint-row" @click="jumpTo(m)">{{ m.label }} · {{ m.lines[0] }}</li>
       </ul>
     </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.map-box { background: var(--bg-primary, #fff); border: 1px solid var(--border-color, #eee); border-radius: 10px; padding: 0.75rem 1rem; }
-.section-title { font-size: 0.95rem; margin: 0 0 0.5rem; }
-.hint { color: #999; font-size: 0.85rem; }
-.map-sub { font-size: 0.75rem; color: #999; font-weight: 400; }
+.map-box { background: var(--bg-primary, #fff); border: 1px solid #E2E8F0; border-radius: 10px; overflow: hidden; }
+.map-head {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.4rem 0.75rem;
+  padding: 0.5rem 0.85rem; background: #F8FAFC; border-bottom: 1px solid #E2E8F0;
+}
+.map-head-left, .map-head-right { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
+.map-body { padding: 0.6rem 0.85rem 0.65rem; }
+.section-title { font-size: 0.88rem; font-weight: 700; color: #0F172A; margin: 0; }
+.hint { color: #64748B; font-size: 0.75rem; }
+.map-sub { font-size: 0.74rem; color: #64748B; font-weight: 400; }
+.map-lens-chip {
+  font-size: 0.72rem; color: #1D4ED8; background: #EFF6FF; border: 1px solid #BFDBFE;
+  border-radius: 999px; padding: 1px 8px; font-weight: 600;
+}
+.mono { font-family: Consolas, monospace; font-variant-numeric: tabular-nums; }
+.map-legend-row {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.35rem 0.75rem;
+  margin-top: 0.35rem; padding-top: 0.35rem; border-top: 1px solid #F1F5F9;
+}
+.lg-lens { color: #2563EB; font-weight: 600; }
+.legend-more { position: relative; font-size: 0.72rem; color: #64748B; }
+.legend-more summary { cursor: pointer; list-style: none; padding: 1px 6px; border: 1px solid #E2E8F0; border-radius: 4px; background: #F8FAFC; }
+.legend-more-pop {
+  position: absolute; right: 0; bottom: calc(100% + 4px); z-index: 25; width: min(560px, 88vw);
+  padding: 0.55rem 0.7rem; background: #FFF; border: 1px solid #CBD5E1; border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12); display: flex; flex-direction: column; gap: 4px;
+}
+.legend-more-pop p { margin: 0; }
 .map-dedup-toggle {
-  font-size: 0.75rem; color: #555; font-weight: 400; margin-left: 0.75rem;
+  font-size: 0.75rem; color: #475569; font-weight: 500;
   display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; user-select: none;
 }
 .lg-read { color: #b03a2e; font-weight: 600; }

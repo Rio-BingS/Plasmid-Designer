@@ -20,6 +20,7 @@ const DEFAULT_VISIBLE = 10
 const emit = defineEmits<{
   (e: 'confirm', refPos: number, decision: 'artifact' | 'mutation'): void
   (e: 'open-evidence', refPos: number): void
+  (e: 'jump-pos', refPos: number): void
 }>()
 
 const expanded = ref(true)
@@ -90,7 +91,9 @@ function posText(item: ReviewQueueItem): string {
       <li v-for="(it, i) in visibleQueue" :key="`${it.kind}-${it.ref_start}-${i}`" class="rq-item">
         <span class="rq-badge" :class="prioBadge(it).cls">{{ prioBadge(it).label }}</span>
         <span class="rq-level">{{ levelBadge(it) }}</span>
-        <span class="mono rq-pos">位置 {{ posText(it) }}</span>
+        <button v-if="it.ref_start != null" type="button" class="mono rq-pos rq-pos-btn"
+                title="点击定位左侧峰图" @click="emit('jump-pos', it.ref_start)">位置 {{ posText(it) }}</button>
+        <span v-else class="mono rq-pos">位置 {{ posText(it) }}</span>
         <span v-if="it.element" class="rq-element">{{ it.element }}</span>
         <span class="rq-detail" :title="it.detail">{{ it.detail }}</span>
         <span v-if="it.action" class="rq-action" :title="it.action">建议：{{ it.action }}</span>
@@ -117,25 +120,40 @@ function posText(item: ReviewQueueItem): string {
 </template>
 
 <style scoped>
-.rq-card { border: 1px solid var(--border, #e2e2e2); border-radius: 8px; padding: 10px 14px; margin-top: 14px; }
-.rq-head { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
-.rq-count { font-size: 0.8rem; color: var(--text-2, #666); font-weight: normal; margin-left: 6px; }
-.rq-reviewed { font-size: 0.8rem; color: #2563eb; margin-left: 8px; }
-.rq-fold { border: none; background: transparent; color: var(--text-3, #888); cursor: pointer; font-size: 0.8rem; }
-.rq-note { font-size: 0.78rem; color: var(--text-3, #888); margin: 4px 0 8px; }
-.rq-list { list-style: none; margin: 0; padding: 0; }
-.rq-item { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; padding: 7px 0; border-top: 1px dashed var(--border, #eee); }
-.rq-badge { font-size: 0.72rem; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
-.rq-badge.bad { background: #fdecea; color: #c0392b; }
-.rq-badge.gap { background: #fff3e0; color: #e67e22; }
-.rq-badge.warn { background: #fff8e1; color: #b26a00; }
-.rq-level { font-size: 0.72rem; color: var(--text-3, #888); }
-.rq-more { padding: 8px 0 2px; border-top: 1px dashed var(--border, #eee); text-align: center; }
-.rq-pos { font-size: 0.8rem; }
-.rq-element { font-size: 0.8rem; color: #2563eb; }
-.rq-detail { font-size: 0.82rem; color: var(--text-2, #555); flex: 1 1 260px; min-width: 200px; }
-.rq-action { font-size: 0.78rem; color: var(--text-3, #888); }
-.rq-ops { display: flex; gap: 6px; margin-left: auto; }
-.rq-empty { font-size: 0.82rem; color: var(--text-3, #888); margin: 6px 0 0; }
-.mini-btn.bad { color: #c0392b; }
+.rq-card { flex: 0 0 auto; background: #fff; border: 1px solid #E2E8F0; border-radius: 10px; overflow: hidden; margin-top: 0; }
+.rq-head {
+  display: flex; align-items: center; justify-content: space-between; cursor: pointer;
+  padding: 0.5rem 0.85rem; background: #F8FAFC; border-bottom: 1px solid #E2E8F0;
+}
+.rq-head .section-title { font-size: 0.85rem; font-weight: 700; color: #0F172A; margin: 0; }
+.rq-count { font-size: 0.72rem; color: #92400E; background: #FEF3C7; border-radius: 999px; padding: 1px 7px; font-weight: 600; margin-left: 6px; }
+.rq-reviewed { font-size: 0.72rem; color: #1D4ED8; margin-left: 6px; }
+.rq-fold { border: none; background: transparent; color: #64748B; cursor: pointer; font-size: 0.75rem; }
+.rq-note { font-size: 0.74rem; color: #64748B; margin: 0; padding: 0.45rem 0.85rem 0; }
+.rq-list { list-style: none; margin: 0; padding: 0.5rem 0.85rem 0.65rem; display: flex; flex-direction: column; gap: 0.45rem; }
+.rq-item {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.45rem;
+  padding: 0.55rem 0.65rem; border: 1px solid #E2E8F0; border-radius: 8px; background: #FAFBFC;
+}
+.rq-badge { font-size: 0.7rem; font-weight: 600; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.rq-badge.bad { background: #FEE2E2; color: #B91C1C; }
+.rq-badge.gap { background: #FFEDD5; color: #C2410C; }
+.rq-badge.warn { background: #FEF3C7; color: #92400E; }
+.rq-level { font-size: 0.7rem; color: #64748B; }
+.rq-more { padding: 4px 0 0; text-align: center; }
+.rq-pos { font-size: 0.76rem; font-weight: 600; }
+.rq-pos-btn { border: none; background: none; padding: 0; color: #2563EB; cursor: pointer; text-decoration: underline dotted; }
+.rq-pos-btn:hover { color: #1D4ED8; }
+.rq-element { font-size: 0.75rem; color: #2563EB; font-weight: 600; }
+.rq-detail { font-size: 0.78rem; color: #334155; flex: 1 1 100%; line-height: 1.45; }
+.rq-action { font-size: 0.74rem; color: #64748B; flex: 1 1 100%; }
+.rq-ops { display: flex; gap: 0.35rem; width: 100%; padding-top: 0.2rem; }
+.rq-empty { font-size: 0.78rem; color: #64748B; margin: 0; padding: 0.55rem 0.85rem; }
+.mini-btn {
+  border: 1px solid #CBD5E1; background: #FFF; border-radius: 5px;
+  font-size: 0.74rem; padding: 0.18rem 0.55rem; cursor: pointer; color: #334155;
+}
+.mini-btn:hover { background: #F1F5F9; border-color: #94A3B8; }
+.mini-btn.bad { color: #B91C1C; border-color: #FECACA; background: #FEF2F2; }
+.mini-btn.bad:hover { background: #FEE2E2; }
 </style>

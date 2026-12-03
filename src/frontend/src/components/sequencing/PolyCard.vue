@@ -205,9 +205,9 @@ function readVerdictLine(rc: NonNullable<Hp['read_counts']>[number]): string {
    （Vue scoped 样式不会穿透到子组件内部节点，父级规则管不到这里）。
    卡片底座 .conclusion-card/.cds-* 与 ConclusionCards.vue 保持同款 */
 .conclusion-card {
-  background: #FDF3F3; border: 1px solid #F2C6C6; border-radius: 10px; padding: 1rem 1.25rem;
+  background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 0.7rem 0.85rem;
 }
-.cds-card { margin-top: 0.75rem; }
+.cds-card { margin-top: 0; }
 .cds-row { display: flex; gap: 0.6rem; padding: 0.5rem 0; border-top: 1px dashed #E8E8E8; }
 .cds-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; flex: none; }
 .cds-dot.pass { background: #2E9E44; }

@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { RouterView } from 'vue-router'
+import { computed, ref } from 'vue'
+import { RouterView, useRoute } from 'vue-router'
 import NavBar from './components/NavBar.vue'
 import DisclaimerModal from './components/DisclaimerModal.vue'
 
+const route = useRoute()
+const isWidePage = computed(() => Boolean(route.meta?.wide))
 const disclaimerRef = ref<InstanceType<typeof DisclaimerModal> | null>(null)
 </script>
 
 <template>
   <div class="app">
     <NavBar />
-    <main class="main-content">
+    <main class="main-content" :class="{ 'main-content--wide': isWidePage }">
       <RouterView />
     </main>
     <footer class="app-footer">
@@ -35,6 +37,12 @@ const disclaimerRef = ref<InstanceType<typeof DisclaimerModal> | null>(null)
   max-width: 1400px;
   margin: 0 auto;
   width: 100%;
+}
+
+/* 宽屏科研工作台页面（测序分析 / 批量测序）：释放两侧空白，提升图谱、峰图与验收表空间利用率 */
+.main-content--wide {
+  max-width: min(1760px, 98vw);
+  padding: 1rem 1.25rem 1.5rem;
 }
 
 .app-footer {

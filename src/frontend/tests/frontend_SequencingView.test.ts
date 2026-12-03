@@ -12,9 +12,13 @@ vi.mock('@/api', () => ({
   listSequencingAnalyses: vi.fn().mockResolvedValue([]),
   getSequencingAnalysis: vi.fn(),
   deleteSequencingAnalysis: vi.fn(),
+  batchDeleteSequencingAnalyses: vi.fn(),
 }))
 
-import { fetchDesignGenbankFile, fetchVectorGenbankFile } from '@/api'
+import {
+  fetchDesignGenbankFile, fetchVectorGenbankFile,
+  listSequencingAnalyses, deleteSequencingAnalysis, batchDeleteSequencingAnalyses,
+} from '@/api'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -149,5 +153,58 @@ describe('SequencingView', () => {
     expect(wrapper.findComponent(SequencingPanel).exists()).toBe(false)
     expect(wrapper.text()).toContain('未对当前账户开放')
     expect(wrapper.find('.history-card').exists()).toBe(true)
+  })
+
+  it('历史分析支持勾选部分记录、全选与批量删除', async () => {
+    const rows = [
+      {
+        analysis_id: 'seq_h1', sample_name: 'SampleA', created_at: '2026-12-01T10:00:00',
+        engine: 'internal', conclusion: '通过', read_count: 2, variant_count: 0,
+        coverage_percent: 100, reference_length: 3000,
+      },
+      {
+        analysis_id: 'seq_h2', sample_name: 'SampleB', created_at: '2026-12-01T11:00:00',
+        engine: 'internal', conclusion: '待核对', read_count: 2, variant_count: 1,
+        coverage_percent: 98, reference_length: 3000,
+      },
+      {
+        analysis_id: 'seq_h3', sample_name: 'SampleC', created_at: '2026-12-01T12:00:00',
+        engine: 'internal', conclusion: '通过', read_count: 1, variant_count: 0,
+        coverage_percent: 80, reference_length: 3000,
+      },
+    ]
+    vi.mocked(listSequencingAnalyses).mockResolvedValueOnce(rows).mockResolvedValueOnce([rows[2]])
+    vi.mocked(batchDeleteSequencingAnalyses).mockResolvedValueOnce({
+      deleted_ids: ['seq_h1', 'seq_h2'], deleted_count: 2, failed: [],
+    })
+    vi.stubGlobal('confirm', vi.fn(() => true))
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    // 勾选前两条并点击批量删除 → 优先走单次轻量批量接口
+    const rowChecks = wrapper.findAll('.history-table tbody input[type="checkbox"]')
+    expect(rowChecks).toHaveLength(3)
+    await rowChecks[0].trigger('change')
+    await rowChecks[1].trigger('change')
+    expect(wrapper.find('.batch-del-btn').text()).toContain('批量删除 (2)')
+
+    await wrapper.find('.batch-del-btn').trigger('click')
+    await flushPromises()
+
+    expect(batchDeleteSequencingAnalyses).toHaveBeenCalledWith(['seq_h1', 'seq_h2'])
+    expect(deleteSequencingAnalysis).not.toHaveBeenCalled()
+    expect(wrapper.findAll('.history-table tbody tr')).toHaveLength(1)
+
+    // 全选剩余一条；若后端尚未重启返回 404 → 自动降级串行删除
+    vi.mocked(batchDeleteSequencingAnalyses).mockRejectedValueOnce({ response: { status: 404 } })
+    vi.mocked(deleteSequencingAnalysis).mockResolvedValueOnce(undefined)
+    vi.mocked(listSequencingAnalyses).mockResolvedValueOnce([])
+    await wrapper.find('.history-table thead input[type="checkbox"]').trigger('change')
+    expect(wrapper.find('.batch-del-btn').text()).toContain('批量删除 (1)')
+    await wrapper.find('.batch-del-btn').trigger('click')
+    await flushPromises()
+    expect(deleteSequencingAnalysis).toHaveBeenCalledWith('seq_h3')
+    vi.unstubAllGlobals()
   })
 })

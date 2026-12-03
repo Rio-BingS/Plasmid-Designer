@@ -16,6 +16,13 @@ import type { CdsReport, SequencingAnalysis, VerdictItem } from '@/api'
 
 const props = defineProps<{
   analysis: SequencingAnalysis
+  /** 工作台右侧栏模式：隐藏与顶部 Hero 验收条及 MatchMap 重复的头行/覆盖条/引擎元数据 */
+  compactRail?: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'jump-pos', refPos: number): void
+  (e: 'open-evidence', refPos: number): void
 }>()
 
 // 低置信/双峰折叠态与父组件共享：拆分前是同一个 ref
@@ -207,6 +214,25 @@ function cdsCoverageLabel(c: { coverage_status: string; covered_percent: number 
 const judgedCdsReports = computed(() =>
   (props.analysis.cds_reports ?? []).filter((c) => c.coverage_status !== 'uncovered'))
 
+/** 元件名+起点 → 对应 CDS 蛋白判读（工作台右侧栏合并渲染，消除 CDS 与元件重复列两遍） */
+const cdsByKey = computed(() => {
+  const m = new Map<string, CdsReport>()
+  for (const c of judgedCdsReports.value) {
+    m.set(`${c.name}:${c.start}`, c)
+    if (!m.has(c.name)) m.set(c.name, c)
+  }
+  return m
+})
+function matchedCds(e: { name: string; start: number }): CdsReport | undefined {
+  return cdsByKey.value.get(`${e.name}:${e.start}`) ?? cdsByKey.value.get(e.name)
+}
+/** 工作台模式下已被元件验收矩阵吸收的 CDS 不再另起第二张大卡；未被吸收的（如无 element_verdicts 的记录）照常显示 */
+const standaloneCdsReports = computed(() => {
+  if (!props.compactRail || !inScopeElements.value.length) return judgedCdsReports.value
+  const shownNames = new Set(inScopeElements.value.map((e) => e.name))
+  return judgedCdsReports.value.filter((c) => !shownNames.has(c.name))
+})
+
 // SO 标准后果词表 → 中文标签与影响等级（VEP/snpEff 同款分级）
 const SO_LABELS: Record<string, string> = {
   stop_gained: '无义突变',
@@ -228,139 +254,192 @@ function soLevel(t: string): string {
 </script>
 
 <template>
-  <!-- 结论总览：卡片默认中性白底，✓ 只绿在头行文字；红底仅用于失败结论 -->
-  <div class="conclusion-card" :class="{ fail: headLine.kind === 'fail' }">
-    <p class="conclusion-head" :class="headLine.kind">
-      {{ headLine.text }}
-      <span v-if="statusBadge" class="verdict-badge" :class="statusBadge.status">{{ statusBadge.label }}</span>
-    </p>
-    <!-- 解析层告警（PLOC 截短 / 质量值估算 / ab1 结构损坏已自动修复，2026-11-11）：
-         后端早已下发 warnings，前端此前从未渲染——文件修复等事实必须让用户看到 -->
-    <ul v-if="analysis.warnings?.length" class="parse-warnings">
-      <li v-for="(w, i) in analysis.warnings" :key="i" class="parse-warning">⚠ {{ w }}</li>
-    </ul>
-    <!-- 阻断项按 verdict.blocking 结构化列出（goal T2；M13）——文案改写不影响；
-         旧记录无 verdict 时退回纯文本正文 -->
-    <ul v-if="blockingItems.length" class="verdict-blocking">
-      <li v-for="(b, i) in blockingItems" :key="i" class="verdict-blocking-item" :class="b.kind">
-        <span class="vb-kind">{{ KIND_LABELS[b.kind] ?? b.kind }}</span>
-        <span v-if="blockingPos(b)" class="vb-pos">{{ blockingPos(b) }}</span>
-        <span v-if="b.element" class="vb-element">{{ b.element }}</span>
-        <span class="vb-detail">{{ b.detail }}</span>
-        <span class="vb-action">{{ b.action }}</span>
-      </li>
-      <li v-if="blockingOverflow > 0" class="verdict-blocking-more">
-        另 {{ blockingOverflow }} 项未展开<template v-if="queueCount">，复核队列已合并为 {{ queueCount }} 项</template>
-      </li>
-    </ul>
-    <!-- 区间裁决行：优先 resolved_regions 结构化渲染（T2），旧记录退回文本行匹配 -->
-    <div v-if="resolvedRegionList.length || conclusionParts.resolved.length" class="resolved-regions">
-      <div v-for="(r, i) in resolvedRegionList" :key="'sr' + i" class="resolved-region-line"
-           :title="`源 read ${r.source_read}（${r.direction === '-' ? '反向' : '正向'}）报出 ${r.variant_count} 处差异，由 ${r.verifier_reads.join('、') || '其他引物'} 高质量覆盖排除${r.verifier_quality ? '（' + r.verifier_quality + '）' : ''}`">
-        差异区间 {{ r.ref_range }}：{{ r.source_read }}（{{ r.direction === '-' ? '反向' : '正向' }}<template v-if="r.primer_range"> | 引物内坐标 {{ r.primer_range }}</template>）报出 {{ r.variant_count }} 处差异 →
-        已被 {{ r.verifier_reads.join('、') || '其他引物' }} <span class="resolved-verdict">高质量覆盖排除{{ r.verifier_quality ? '，' + r.verifier_quality : '' }}，无需核对</span>
-      </div>
-      <template v-if="!resolvedRegionList.length">
-        <div v-for="(l, i) in conclusionParts.resolved" :key="i" class="resolved-region-line"
-             :title="`旧记录无结构化裁决行，位置与互检证据见变体清单（cross_read_resolved 标注）`">
-          {{ resolvedParts(l).head }}<span class="resolved-verdict">{{ resolvedParts(l).tail }}</span>
-        </div>
-      </template>
+  <!-- 1. 元件与编码区（CDS）红绿灯验收矩阵（工作台模式合并渲染，彻底消除同一基因列两遍） -->
+  <div class="conclusion-card rail-panel elements-card" v-if="inScopeElements.length || outScopeCount">
+    <div class="rail-panel-head">
+      <h4 class="section-title">元件验收矩阵</h4>
+      <span class="map-sub">点击定位峰图</span>
     </div>
-    <p class="conclusion-text">{{ conclusionParts.main }}</p>
-    <div v-if="impactRows.length || impact?.full_ok || impact?.unassessed?.length" class="impact-layer">
-      <p class="impact-title">附带发现（需测范围外，不影响本次判定）</p>
-      <ul v-if="impactRows.length" class="impact-list">
-        <li v-for="r in impactRows" :key="r.key" class="impact-item" :class="{ red: r.red }">
-          <span class="impact-level">{{ r.level }}</span>
-          <span class="impact-name">{{ r.name }}（{{ r.cat }}）</span>
-          <span class="impact-sites">{{ r.sites }}</span>
-          <span v-if="r.note" class="impact-note">{{ r.note }}</span>
-        </li>
-      </ul>
-      <p v-if="impact?.full_ok" class="impact-tail">另有 {{ impact.full_ok }} 个元件完整覆盖，未见异常</p>
-      <p v-if="impact?.unassessed?.length" class="impact-tail">
-        未评估（范围外、未完整覆盖）：{{ impact.unassessed.map((u) => u.name).join('、') }}
+    <div class="rail-panel-body compact-list">
+      <div v-for="e in inScopeElements" :key="e.name + e.start" class="cds-row clickable-row elem-row"
+           :title="`点击定位到 ${e.name}（${e.start}–${e.end}）`"
+           @click="e.start && emit('jump-pos', e.start)">
+        <span class="cds-dot" :class="e.status === 'ok' ? 'pass' : (matchedCds(e)?.protein_identical === true ? 'mid' : 'fail')"></span>
+        <div class="cds-main">
+          <div class="elem-top">
+            <span class="cds-name">{{ e.name }}</span>
+            <span class="cds-cov" :class="e.status === 'ok' ? 'full' : 'partial'">
+              <template v-if="compactRail && matchedCds(e)">
+                {{ matchedCds(e)!.protein_identical === false ? '蛋白改变'
+                   : matchedCds(e)!.pending_low_confidence ? `蛋白一致 · ${matchedCds(e)!.pending_low_confidence} 处待核`
+                   : '蛋白一致' }}
+              </template>
+              <template v-else>{{ ELEMENT_STATUS_LABEL[e.status] ?? e.status }} · {{ e.coverage ?? 0 }}%</template>
+            </span>
+          </div>
+          <div class="elem-meta">
+            <span class="cds-coord">{{ e.start }}–{{ e.end }} · {{ e.type === 'junction' ? '接合区' : e.type }} · {{ e.coverage ?? 0 }}%<template v-if="compactRail && matchedCds(e)?.ref_protein_length"> · {{ matchedCds(e)!.ref_protein_length }} aa</template></span>
+            <span v-for="t in (compactRail ? matchedCds(e)?.consequences ?? [] : [])" :key="t" class="cds-so" :class="soLevel(t)">{{ SO_LABELS[t] ?? t }}</span>
+            <span v-if="e.issues && !(compactRail && matchedCds(e)?.pending_low_confidence)" class="cds-so mid">{{ e.issues }} 处问题</span>
+          </div>
+        </div>
+      </div>
+      <div v-if="outScopeCount" class="out-scope-bar">
+        <button class="out-scope-btn" @click="showOutOfScope = !showOutOfScope">
+          {{ showOutOfScope ? '▾ 收起范围外元件' : `▸ ${outScopeCount} 个范围外元件未评估（声明包含后重算）` }}
+        </button>
+        <div v-if="showOutOfScope" class="out-scope-names">
+          {{ elementRows.filter((e) => !e.in_scope).map((e) => e.name).join(' · ') }}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. CDS 编码区测序结论（仅显示未被元件矩阵吸收的 CDS，避免右侧栏重复刷屏） -->
+  <div class="conclusion-card rail-panel cds-card" v-if="standaloneCdsReports.length">
+    <div class="rail-panel-head">
+      <h4 class="section-title">编码区（CDS）测序结论</h4>
+      <span class="map-sub">{{ standaloneCdsReports.length }} 个已覆盖</span>
+    </div>
+    <div class="rail-panel-body compact-list">
+      <div v-for="c in standaloneCdsReports" :key="c.name + c.start" class="cds-row clickable-row"
+           :title="`点击定位到 ${c.name} 起点 ${c.start}`"
+           @click="c.start && emit('jump-pos', c.start)">
+        <span class="cds-dot" :class="c.protein_identical === null ? 'na' : (c.protein_identical ? 'pass' : 'fail')"></span>
+        <div class="cds-main">
+          <p class="cds-name">
+            {{ c.name }}
+            <span class="cds-coord">{{ cdsSpan(c) }}（{{ c.strand === '-' ? '反向' : '正向' }}）</span>
+            <span class="cds-cov" :class="c.coverage_status">{{ cdsCoverageLabel(c) }}</span>
+            <span v-for="t in c.consequences ?? []" :key="t" class="cds-so" :class="soLevel(t)">{{ SO_LABELS[t] ?? t }}</span>
+            <span v-if="c.pending_low_confidence" class="cds-so mid"
+                  title="未决变异（伪影与低频真实变异均无法排除）未计入本结论，见结论末尾待复核说明">待复核 {{ c.pending_low_confidence }} 处</span>
+          </p>
+          <p class="cds-verdict">{{ c.verdict }}</p>
+          <p class="cds-detail" v-if="c.protein_identical === false">
+            <span v-if="c.premature_stop_aa">无义突变：翻译提前终止于第 {{ c.premature_stop_aa }} aa</span>
+            <span v-if="c.frameshift_count">移码 {{ c.frameshift_count }} 处</span>
+            <span v-if="c.ref_protein_length != null && c.alt_protein_length != null && c.ref_protein_length !== c.alt_protein_length">蛋白长度 {{ c.ref_protein_length }} → {{ c.alt_protein_length }} aa</span>
+            <span v-if="c.aa_changes?.length">氨基酸替换（{{ c.aa_changes.slice(0, 5).join('、') }}{{ c.aa_changes.length > 5 ? '…' : '' }}）</span>
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. 异常行动清单与结论明细卡 -->
+  <div class="conclusion-card rail-panel" :class="{ fail: headLine.kind === 'fail' }">
+    <div class="rail-panel-head">
+      <template v-if="compactRail && blockingItems.length">
+        <h4 class="section-title">
+          异常与行动清单
+          <span class="verdict-badge" :class="statusBadge?.status ?? 'pending'">{{ allBlocking.length }} 项</span>
+        </h4>
+        <span class="map-sub">点击卡片定位峰图</span>
+      </template>
+      <p v-else class="conclusion-head" :class="headLine.kind">
+        {{ headLine.text }}
+        <span v-if="statusBadge" class="verdict-badge" :class="statusBadge.status">{{ statusBadge.label }}</span>
       </p>
     </div>
-    <button v-if="conclusionParts.low.length" class="lowconf-toggle" @click="showLowConf = !showLowConf">
-      {{ showLowConf ? '▾ 收起未决差异' : `▸ ${conclusionParts.low.filter((l) => !l.trimStart().startsWith('↳')).length} 处未决差异已折叠（需人工核对峰图，展开逐条核对）` }}
-    </button>
-    <p v-if="showLowConf && conclusionParts.low.length" class="conclusion-text lowconf-lines">{{ conclusionParts.low.join('\n') }}</p>
-    <button v-if="conclusionParts.mixed.length" class="lowconf-toggle" @click="showMixedDetail = !showMixedDetail">
-      {{ showMixedDetail ? '▾ 收起双峰位点范围' : `▸ ${conclusionParts.mixed.length} 条 read 的双峰位点范围已折叠（read 坐标，展开核对是否落在首尾）` }}
-    </button>
-    <p v-if="showMixedDetail && conclusionParts.mixed.length" class="conclusion-text lowconf-lines">{{ conclusionParts.mixed.join('\n') }}</p>
-    <div class="conclusion-meta">
-      <span>引擎: {{ analysis.engine }}</span>
-      <span>共识覆盖率: {{ analysis.consensus.coverage_percent }}%</span>
-      <span>差异: {{ analysis.variants.length }} 处</span>
-    </div>
-    <!-- 覆盖条带图 -->
-    <div class="coverage-bar">
-      <div
-        v-for="(seg, i) in coverageSegments"
-        :key="i"
-        class="coverage-seg"
-        :style="{ left: seg.left + '%', width: seg.width + '%' }"
-      ></div>
-    </div>
-    <div class="coverage-labels"><span>1</span><span>{{ analysis.reference_length }} bp</span></div>
-    <p class="coverage-gaps" v-if="analysis.coverage_gaps?.length">
-      覆盖缺口 {{ analysis.coverage_gaps.length }} 段（按长度排序）：{{ gapSummary }}（未测区域按设计序列对待）
-    </p>
-  </div>
+    <div class="rail-panel-body">
+      <!-- 解析层告警 -->
+      <ul v-if="analysis.warnings?.length" class="parse-warnings">
+        <li v-for="(w, i) in analysis.warnings" :key="i" class="parse-warning">⚠ {{ w }}</li>
+      </ul>
 
-  <!-- CDS 编码区测序结论：整段编码序列是否与参考一致（未覆盖的不显示） -->
-  <div class="conclusion-card cds-card" v-if="judgedCdsReports.length">
-    <h4 class="section-title">编码区（CDS）测序结论</h4>
-    <div v-for="c in judgedCdsReports" :key="c.name + c.start" class="cds-row">
-      <span class="cds-dot" :class="c.protein_identical === null ? 'na' : (c.protein_identical ? 'pass' : 'fail')"></span>
-      <div class="cds-main">
-        <p class="cds-name">
-          {{ c.name }}
-          <span class="cds-coord">{{ cdsSpan(c) }}（{{ c.strand === '-' ? '反向' : '正向' }}）</span>
-          <span class="cds-cov" :class="c.coverage_status">{{ cdsCoverageLabel(c) }}</span>
-          <span v-for="t in c.consequences ?? []" :key="t" class="cds-so" :class="soLevel(t)">{{ SO_LABELS[t] ?? t }}</span>
-          <span v-if="c.pending_low_confidence" class="cds-so mid"
-                title="未决变异（伪影与低频真实变异均无法排除）未计入本结论，见结论末尾待复核说明">待复核 {{ c.pending_low_confidence }} 处</span>
-        </p>
-        <p class="cds-verdict">{{ c.verdict }}</p>
-        <p class="cds-detail" v-if="c.protein_identical === false">
-          <span v-if="c.premature_stop_aa">无义突变：翻译提前终止于第 {{ c.premature_stop_aa }} aa</span>
-          <span v-if="c.frameshift_count">移码 {{ c.frameshift_count }} 处</span>
-          <span v-if="c.ref_protein_length != null && c.alt_protein_length != null && c.ref_protein_length !== c.alt_protein_length">蛋白长度 {{ c.ref_protein_length }} → {{ c.alt_protein_length }} aa</span>
-          <span v-if="c.aa_changes?.length">氨基酸替换（{{ c.aa_changes.slice(0, 5).join('、') }}{{ c.aa_changes.length > 5 ? '…' : '' }}）</span>
+      <!-- 阻断项按 verdict.blocking 竖排行动卡片化（点击定位左侧峰图） -->
+      <ul v-if="blockingItems.length" class="verdict-blocking">
+        <li v-for="(b, i) in blockingItems" :key="i" class="verdict-blocking-item"
+            :class="[b.kind, { clickable: !!b.ref_start }]"
+            :title="b.ref_start ? `点击定位到参考位置 ${b.ref_start}` : undefined"
+            @click="b.ref_start && emit('jump-pos', b.ref_start)">
+          <div class="vb-top">
+            <span class="vb-kind">{{ KIND_LABELS[b.kind] ?? b.kind }}</span>
+            <span v-if="blockingPos(b)" class="vb-pos">{{ blockingPos(b) }}</span>
+            <span v-if="b.element" class="vb-element">{{ b.element }}</span>
+            <span v-if="b.ref_start" class="vb-ops">
+              <button type="button" class="vb-ev-btn" title="打开该位点 ±10bp 证据包"
+                      @click.stop="emit('open-evidence', b.ref_start!)">证据包</button>
+              <span class="vb-jump">定位 →</span>
+            </span>
+          </div>
+          <div class="vb-detail">{{ b.detail }}</div>
+          <div v-if="b.action" class="vb-action">{{ b.action }}</div>
+        </li>
+        <li v-if="blockingOverflow > 0" class="verdict-blocking-more">
+          另 {{ blockingOverflow }} 项未展开<template v-if="queueCount">，复核队列已合并为 {{ queueCount }} 项</template>
+        </li>
+      </ul>
+
+      <!-- 区间裁决行 -->
+      <div v-if="resolvedRegionList.length || conclusionParts.resolved.length" class="resolved-regions">
+        <div v-for="(r, i) in resolvedRegionList" :key="'sr' + i" class="resolved-region-line"
+             :title="`源 read ${r.source_read}（${r.direction === '-' ? '反向' : '正向'}）报出 ${r.variant_count} 处差异，由 ${r.verifier_reads.join('、') || '其他引物'} 高质量覆盖排除${r.verifier_quality ? '（' + r.verifier_quality + '）' : ''}`">
+          差异区间 {{ r.ref_range }}：{{ r.source_read }}（{{ r.direction === '-' ? '反向' : '正向' }}<template v-if="r.primer_range"> | 引物内坐标 {{ r.primer_range }}</template>）报出 {{ r.variant_count }} 处差异 →
+          已被 {{ r.verifier_reads.join('、') || '其他引物' }} <span class="resolved-verdict">高质量覆盖排除{{ r.verifier_quality ? '，' + r.verifier_quality : '' }}，无需核对</span>
+        </div>
+        <template v-if="!resolvedRegionList.length">
+          <div v-for="(l, i) in conclusionParts.resolved" :key="i" class="resolved-region-line"
+               :title="`旧记录无结构化裁决行，位置与互检证据见变体清单（cross_read_resolved 标注）`">
+            {{ resolvedParts(l).head }}<span class="resolved-verdict">{{ resolvedParts(l).tail }}</span>
+          </div>
+        </template>
+      </div>
+
+      <!-- 范围外附带发现 -->
+      <div v-if="impactRows.length || impact?.full_ok || impact?.unassessed?.length" class="impact-layer">
+        <p class="impact-title">附带发现（需测范围外，不影响本次判定）</p>
+        <ul v-if="impactRows.length" class="impact-list">
+          <li v-for="r in impactRows" :key="r.key" class="impact-item" :class="{ red: r.red }">
+            <span class="impact-level">{{ r.level }}</span>
+            <span class="impact-name">{{ r.name }}（{{ r.cat }}）</span>
+            <span class="impact-sites">{{ r.sites }}</span>
+            <span v-if="r.note" class="impact-note">{{ r.note }}</span>
+          </li>
+        </ul>
+        <p v-if="impact?.full_ok" class="impact-tail">另有 {{ impact.full_ok }} 个元件完整覆盖，未见异常</p>
+        <p v-if="impact?.unassessed?.length" class="impact-tail">
+          未评估（范围外、未完整覆盖）：{{ impact.unassessed.map((u) => u.name).join('、') }}
         </p>
       </div>
-    </div>
-  </div>
 
-  <!-- 元件状态表（goal v3 W13）：范围内元件逐行；范围外折叠成一行 -->
-  <div class="conclusion-card elements-card" v-if="inScopeElements.length || outScopeCount">
-    <h4 class="section-title">元件状态<span class="map-sub">（只评估需测范围内的元件；点击图谱元件可加入/移出范围）</span></h4>
-    <div v-for="e in inScopeElements" :key="e.name + e.start" class="cds-row">
-      <span class="cds-dot" :class="e.status === 'ok' ? 'pass' : 'fail'"></span>
-      <div class="cds-main">
-        <p class="cds-name">
-          {{ e.name }}
-          <span class="cds-coord">{{ e.start }}-{{ e.end }}（{{ e.type === 'junction' ? '接合区' : e.type }}）</span>
-          <span class="cds-cov" :class="e.status === 'ok' ? 'full' : 'partial'">
-            {{ ELEMENT_STATUS_LABEL[e.status] ?? e.status }} · 覆盖 {{ e.coverage ?? 0 }}%
-          </span>
-          <span v-if="e.issues" class="cds-so mid">{{ e.issues }} 处问题</span>
-        </p>
-      </div>
-    </div>
-    <button v-if="outScopeCount" class="lowconf-toggle" @click="showOutOfScope = !showOutOfScope">
-      {{ showOutOfScope ? '▾ 收起范围外元件' : `▸ ${outScopeCount} 个范围外元件未评估（声明包含它们后重算即可评估）` }}
-    </button>
-    <div v-if="showOutOfScope && outScopeCount" class="cds-row">
-      <span class="cds-dot na"></span>
-      <div class="cds-main">
-        <p class="cds-name">
-          <span class="cds-cov">{{ elementRows.filter((e) => !e.in_scope).map((e) => e.name).join('、') }}</span>
-          <span class="cds-cov">未评估</span>
+      <!-- 当已有结构化 blocking 时，原始纯文本结论收入折叠抽屉避免重复刷屏；旧记录直接展示 -->
+      <details v-if="blockingItems.length && conclusionParts.main" class="raw-prose-fold">
+        <summary>▸ 查看算法原始结论全文（审计/复制用）</summary>
+        <p class="conclusion-text raw-prose-body">{{ conclusionParts.main }}</p>
+      </details>
+      <p v-else-if="conclusionParts.main" class="conclusion-text">{{ conclusionParts.main }}</p>
+
+      <button v-if="conclusionParts.low.length" class="lowconf-toggle" @click="showLowConf = !showLowConf">
+        {{ showLowConf ? '▾ 收起未决差异' : `▸ ${conclusionParts.low.filter((l) => !l.trimStart().startsWith('↳')).length} 处未决差异已折叠（需人工核对峰图，展开逐条核对）` }}
+      </button>
+      <p v-if="showLowConf && conclusionParts.low.length" class="conclusion-text lowconf-lines">{{ conclusionParts.low.join('\n') }}</p>
+      <button v-if="conclusionParts.mixed.length" class="lowconf-toggle" @click="showMixedDetail = !showMixedDetail">
+        {{ showMixedDetail ? '▾ 收起双峰位点范围' : `▸ ${conclusionParts.mixed.length} 条 read 的双峰位点范围已折叠（read 坐标，展开核对是否落在首尾）` }}
+      </button>
+      <p v-if="showMixedDetail && conclusionParts.mixed.length" class="conclusion-text lowconf-lines">{{ conclusionParts.mixed.join('\n') }}</p>
+
+      <!-- 紧凑覆盖概览与缺口摘要（工作台右侧栏模式隐藏与 MatchMap/顶栏重复的绿条与引擎行，仅留缺口提醒） -->
+      <div v-if="!compactRail || analysis.coverage_gaps?.length" class="cov-compact">
+        <template v-if="!compactRail">
+          <div class="conclusion-meta">
+            <span>引擎: {{ analysis.engine }}</span>
+            <span>共识覆盖率: {{ analysis.consensus.coverage_percent }}%</span>
+            <span>差异: {{ analysis.variants.length }} 处</span>
+          </div>
+          <div class="coverage-bar">
+            <div
+              v-for="(seg, i) in coverageSegments"
+              :key="i"
+              class="coverage-seg"
+              :style="{ left: seg.left + '%', width: seg.width + '%' }"
+            ></div>
+          </div>
+          <div class="coverage-labels"><span>1</span><span>{{ analysis.reference_length }} bp</span></div>
+        </template>
+        <p class="coverage-gaps" v-if="analysis.coverage_gaps?.length">
+          覆盖缺口 {{ analysis.coverage_gaps.length }} 段（按长度排序）：{{ gapSummary }}（未测区域按设计序列对待）
         </p>
       </div>
     </div>
@@ -368,88 +447,142 @@ function soLevel(t: string): string {
 </template>
 
 <style scoped>
-/* 结论卡/覆盖条带/CDS 卡样式：随模板从 SequencingPanel.vue 迁入
-   （Vue scoped 样式不会穿透到子组件内部节点，父级规则管不到这里） */
+/* 科研仪器风格右侧栏面板 */
 .conclusion-card {
-  background: #FFFFFF; border: 1px solid #E8E8E8; border-radius: 10px; padding: 1rem 1.25rem;
+  flex: 0 0 auto;
+  background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; overflow: hidden;
 }
-.conclusion-card.fail { background: #FDF3F3; border-color: #F2C6C6; }
-.impact-layer { margin: 0.25rem 0 0.6rem; padding: 0.4rem 0.6rem; border-left: 3px solid #D0D4DA; background: #FAFBFC; }
-.impact-title { font-size: 0.85rem; color: #555; margin: 0 0 0.3rem; }
+.conclusion-card.fail { border-color: #F2C6C6; }
+.rail-panel-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+  padding: 0.5rem 0.85rem; background: #F8FAFC; border-bottom: 1px solid #E2E8F0;
+}
+.conclusion-card.fail .rail-panel-head { background: #FEF5F5; border-bottom-color: #F5D0D0; }
+.rail-panel-body { padding: 0.65rem 0.85rem; }
+.rail-panel-body.compact-list { padding: 0.25rem 0.5rem; }
+
+.section-title { font-size: 0.85rem; font-weight: 700; color: #0F172A; margin: 0; }
+.map-sub { font-size: 0.72rem; color: #64748B; font-weight: 400; }
+
+.conclusion-head { font-weight: 700; font-size: 0.86rem; line-height: 1.4; white-space: pre-wrap; margin: 0; }
+.conclusion-head.ok { color: #166534; }
+.conclusion-head.fail { color: #B91C1C; }
+.conclusion-head.warn { color: #92400E; }
+
+.verdict-badge { font-size: 0.7rem; font-weight: 600; padding: 1px 7px; border-radius: 999px; margin-left: 6px; vertical-align: 1px; background: #EEE; color: #777; }
+.verdict-badge.pass { background: #DCFCE7; color: #166534; }
+.verdict-badge.fail { background: #FEE2E2; color: #991B1B; }
+.verdict-badge.pending, .verdict-badge.mixed, .verdict-badge.partial,
+.verdict-badge.insufficient, .verdict-badge.failed_reads { background: #FEF3C7; color: #92400E; }
+
+/* 竖排行动卡片（彻底告别挤在一起的横排杂乱列表） */
+.verdict-blocking { list-style: none; margin: 0 0 0.5rem; padding: 0; display: flex; flex-direction: column; gap: 0.45rem; }
+.verdict-blocking-item {
+  padding: 0.55rem 0.65rem; border: 1px solid #E2E8F0; border-radius: 8px; background: #FAFBFC;
+  display: flex; flex-direction: column; gap: 0.22rem; font-size: 0.78rem; transition: border-color 0.12s, background 0.12s;
+}
+.verdict-blocking-item.clickable { cursor: pointer; }
+.verdict-blocking-item.clickable:hover { border-color: #93C5FD; background: #F8FAFF; }
+.verdict-blocking-item.confirmed_variant, .verdict-blocking-item.mixed_variant { border-left: 3px solid #DC2626; }
+.verdict-blocking-item.unresolved_site, .verdict-blocking-item.unresolved_variant,
+.verdict-blocking-item.critical_element_unverified { border-left: 3px solid #D97706; }
+.vb-top { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; }
+.vb-kind {
+  font-weight: 700; font-size: 0.72rem; padding: 1px 6px; border-radius: 4px;
+  background: #FEF3C7; color: #92400E;
+}
+.verdict-blocking-item.confirmed_variant .vb-kind,
+.verdict-blocking-item.mixed_variant .vb-kind { background: #FEE2E2; color: #B91C1C; }
+.vb-pos { font-family: Consolas, monospace; font-weight: 700; color: #0F172A; font-size: 0.76rem; }
+.vb-element { color: #2563EB; font-weight: 600; font-size: 0.74rem; }
+.vb-ops { margin-left: auto; display: inline-flex; align-items: center; gap: 0.4rem; }
+.vb-ev-btn {
+  border: 1px solid #CBD5E1; background: #FFF; color: #475569; border-radius: 4px;
+  font-size: 0.68rem; padding: 0 5px; line-height: 1.5; cursor: pointer;
+}
+.vb-ev-btn:hover { border-color: #3B82F6; color: #1D4ED8; }
+.vb-jump { color: #2563EB; font-size: 0.72rem; font-weight: 500; }
+.vb-detail { color: #334155; line-height: 1.45; }
+.vb-action { color: #64748B; font-size: 0.74rem; }
+.vb-action::before { content: '→ '; color: #94A3B8; }
+.verdict-blocking-more { padding: 2px 4px; color: #64748B; font-size: 0.75rem; }
+
+/* 元件 & CDS 验收红绿灯行 */
+.cds-card, .elements-card { margin-top: 0; }
+.cds-row { display: flex; gap: 0.55rem; padding: 0.48rem 0.35rem; border-top: 1px solid #F1F5F9; align-items: flex-start; }
+.cds-row:first-child { border-top: none; }
+.clickable-row { cursor: pointer; border-radius: 6px; transition: background 0.12s; }
+.clickable-row:hover { background: #F8FAFC; }
+.cds-dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 4px; flex: none; }
+.cds-dot.pass { background: #16A34A; }
+.cds-dot.fail { background: #DC2626; }
+.cds-dot.na { background: #94A3B8; }
+.cds-dot.mid { background: #D97706; }
+.cds-main { flex: 1; min-width: 0; }
+.elem-top { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; }
+.elem-meta { display: flex; align-items: center; gap: 0.4rem; margin-top: 1px; }
+.cds-name { font-weight: 600; font-size: 0.82rem; color: #0F172A; margin: 0; }
+.cds-coord { font-weight: 400; color: #64748B; font-size: 0.73rem; font-family: Consolas, monospace; }
+.cds-cov { font-size: 0.7rem; font-weight: 600; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.cds-cov.full { background: #DCFCE7; color: #166534; }
+.cds-cov.partial { background: #FEF3C7; color: #92400E; }
+.cds-cov.uncovered { background: #F1F5F9; color: #64748B; }
+.cds-so { font-size: 0.68rem; padding: 1px 6px; border-radius: 999px; margin-left: 4px; }
+.cds-so.high { background: #FEE2E2; color: #991B1B; }
+.cds-so.mid { background: #FEF3C7; color: #92400E; }
+.cds-so.low { background: #EDF2EE; color: #475569; }
+.cds-verdict { margin: 0.18rem 0 0; font-size: 0.78rem; color: #475569; line-height: 1.45; }
+.cds-detail { margin: 0.25rem 0 0; font-size: 0.74rem; color: #B91C1C; display: flex; flex-wrap: wrap; gap: 0.3rem 0.7rem; }
+
+.out-scope-bar { border-top: 1px solid #F1F5F9; padding: 0.45rem 0.35rem 0.3rem; }
+.out-scope-btn { border: none; background: none; padding: 0; color: #64748B; font-size: 0.75rem; cursor: pointer; }
+.out-scope-btn:hover { color: #0F172A; }
+.out-scope-names { margin-top: 0.3rem; font-size: 0.73rem; color: #64748B; line-height: 1.5; }
+
+.raw-prose-fold { margin: 0.4rem 0; border: 1px solid #E2E8F0; border-radius: 6px; background: #F8FAFC; }
+.raw-prose-fold summary { cursor: pointer; list-style: none; padding: 0.35rem 0.6rem; font-size: 0.75rem; color: #64748B; }
+.raw-prose-fold summary:hover { color: #0F172A; }
+.raw-prose-body {
+  margin: 0; padding: 0.45rem 0.6rem; border-top: 1px solid #E2E8F0; background: #FFF;
+  font-weight: 400; font-size: 0.76rem; color: #475569; line-height: 1.5;
+}
+.conclusion-text { font-weight: 500; font-size: 0.8rem; color: #334155; white-space: pre-wrap; margin: 0 0 0.45rem; line-height: 1.5; }
+
+.impact-layer { margin: 0.35rem 0 0.5rem; padding: 0.45rem 0.6rem; border-left: 3px solid #CBD5E1; background: #F8FAFC; border-radius: 0 6px 6px 0; }
+.impact-title { font-size: 0.76rem; font-weight: 600; color: #475569; margin: 0 0 0.25rem; }
 .impact-list { list-style: none; margin: 0; padding: 0; }
-.impact-item { font-size: 0.88rem; margin: 0.15rem 0; color: #333; }
-.impact-item.red { color: #C0392B; font-weight: 600; }
-.impact-level { display: inline-block; min-width: 1.8rem; margin-right: 0.3rem; font-weight: 700; }
-.impact-sites { margin-left: 0.3rem; }
-.impact-note { margin-left: 0.4rem; color: #888; font-weight: 400; }
-.impact-tail { font-size: 0.82rem; color: #777; margin: 0.2rem 0 0; }
-.conclusion-text { font-weight: 600; white-space: pre-wrap; margin-bottom: 0.5rem; }
-.conclusion-head { font-weight: 700; font-size: 1.02rem; white-space: pre-wrap; margin: 0 0 0.5rem; }
-.conclusion-head.ok { color: #1F7A33; }
-.conclusion-head.fail { color: #C0392B; }
-.conclusion-head.warn { color: #9A6D00; }
+.impact-item { font-size: 0.78rem; margin: 0.15rem 0; color: #334155; }
+.impact-item.red { color: #B91C1C; font-weight: 600; }
+.impact-level { display: inline-block; min-width: 1.6rem; margin-right: 0.25rem; font-weight: 700; }
+.impact-sites { margin-left: 0.25rem; }
+.impact-note { margin-left: 0.3rem; color: #64748B; font-weight: 400; }
+.impact-tail { font-size: 0.74rem; color: #64748B; margin: 0.2rem 0 0; }
+
 .parse-warnings { list-style: none; margin: 0 0 0.5rem; padding: 0; }
 .parse-warning {
-  font-size: 0.84rem; color: #7A4F00; background: #FFF8E6;
-  border: 1px solid #F0D9A0; border-left: 3px solid #D99A00;
-  border-radius: 6px; padding: 0.35rem 0.7rem; margin-bottom: 0.3rem;
+  font-size: 0.78rem; color: #7A4F00; background: #FFFBEB;
+  border: 1px solid #FDE68A; border-left: 3px solid #D97706;
+  border-radius: 6px; padding: 0.35rem 0.6rem; margin-bottom: 0.3rem;
 }
-.resolved-regions { margin: 0.35rem 0 0.6rem; }
+.resolved-regions { margin: 0.35rem 0 0.5rem; }
 .resolved-region-line {
-  font-size: 0.84rem; color: #555; background: #F7FBF8;
-  border: 1px solid #D8EEDD; border-left: 3px solid #2E9E44;
-  border-radius: 6px; padding: 0.35rem 0.7rem; margin-bottom: 0.3rem;
+  font-size: 0.78rem; color: #475569; background: #F0FDF4;
+  border: 1px solid #BBF7D0; border-left: 3px solid #16A34A;
+  border-radius: 6px; padding: 0.35rem 0.6rem; margin-bottom: 0.3rem;
 }
-.resolved-verdict { color: #1F7A33; font-weight: 600; }
+.resolved-verdict { color: #166534; font-weight: 600; }
 .lowconf-toggle {
-  display: inline-block; margin: 0.1rem 0 0.4rem; padding: 0.15rem 0.6rem;
-  font-size: 0.78rem; color: #8a6a1f; background: #FBF3DF;
-  border: 1px solid #E8D9A8; border-radius: 12px; cursor: pointer;
+  display: inline-block; margin: 0.15rem 0 0.35rem; padding: 0.18rem 0.55rem;
+  font-size: 0.74rem; color: #92400E; background: #FFFBEB;
+  border: 1px solid #FDE68A; border-radius: 6px; cursor: pointer;
 }
-.lowconf-toggle:hover { background: #F5E9C8; }
-.lowconf-lines { font-weight: 400; font-size: 0.85rem; color: #8a6a1f; }
-.cds-card { margin-top: 0.75rem; }
-.cds-row { display: flex; gap: 0.6rem; padding: 0.5rem 0; border-top: 1px dashed #E8E8E8; }
-.cds-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; flex: none; }
-.cds-dot.pass { background: #2E9E44; }
-.cds-dot.fail { background: #C0392B; }
-.cds-dot.na { background: #BBB; }
-.cds-dot.mid { background: #E6A700; }
-.cds-name { font-weight: 600; margin: 0; }
-.cds-coord { font-weight: 400; color: #888; font-size: 0.78rem; font-family: Consolas, monospace; }
-.cds-cov { font-size: 0.72rem; font-weight: 400; padding: 1px 8px; border-radius: 10px; margin-left: 8px; vertical-align: 1px; }
-.cds-cov.full { background: #E5F5E9; color: #227A36; }
-.cds-cov.partial { background: #FCF3DC; color: #9A6D00; }
-.cds-cov.uncovered { background: #EEE; color: #777; }
-.cds-so { font-size: 0.7rem; padding: 1px 7px; border-radius: 10px; margin-left: 5px; vertical-align: 1px; }
-.cds-so.high { background: #FBEAE8; color: #A03227; }
-.cds-so.mid { background: #FDF2E3; color: #A8641A; }
-.cds-so.low { background: #EDF2EE; color: #5E7A64; }
-.cds-verdict { margin: 0.2rem 0 0; font-size: 0.86rem; }
-.cds-detail { margin: 0.3rem 0 0; font-size: 0.78rem; color: #A03A2E; display: flex; flex-wrap: wrap; gap: 0.35rem 0.9rem; }
-.poly-read-detail { color: #777; }
-.section-title { font-size: 0.95rem; margin: 0 0 0.5rem; }
-.conclusion-meta { display: flex; gap: 1.5rem; font-size: 0.8rem; color: #777; margin-bottom: 0.5rem; }
-.coverage-bar {
-  position: relative; height: 14px; background: #EEE; border-radius: 7px; overflow: hidden;
-}
-.coverage-seg { position: absolute; top: 0; bottom: 0; background: #2E9E44; }
-.coverage-labels { display: flex; justify-content: space-between; font-size: 0.7rem; color: #999; margin-top: 2px; }
-.coverage-gaps { margin: 0.4rem 0 0; font-size: 0.78rem; color: #9A6D00; }
-/* verdict 徽标与阻断项清单（goal T2）：状态机可读化，阻断项逐条给位置/元件/动作 */
-.verdict-badge { font-size: 0.72rem; font-weight: 400; padding: 1px 8px; border-radius: 10px; margin-left: 8px; vertical-align: 1px; background: #EEE; color: #777; }
-.verdict-badge.pass { background: #E5F5E9; color: #227A36; }
-.verdict-badge.fail { background: #FBEAE8; color: #A03227; }
-.verdict-badge.pending, .verdict-badge.mixed, .verdict-badge.partial,
-.verdict-badge.insufficient, .verdict-badge.failed_reads { background: #FCF3DC; color: #9A6D00; }
-.verdict-blocking { list-style: none; margin: 0.4rem 0; padding: 0; font-size: 0.8rem; }
-.verdict-blocking-item { padding: 3px 0; border-bottom: 1px dashed #EEE; display: flex; flex-wrap: wrap; gap: 0.3rem 0.6rem; align-items: baseline; }
-.vb-kind { font-weight: 600; color: #555; }
-.verdict-blocking-item .vb-kind { color: #9A6D00; }
-.verdict-blocking-more { padding: 3px 0; color: #666; font-size: 0.78rem; }
-.vb-pos { font-family: monospace; color: #555; }
-.vb-element { color: #2277A0; }
-.vb-detail { color: #444; }
-.vb-action { color: #999; }
-.vb-action::before { content: '→ '; color: #BBB; }
+.lowconf-toggle:hover { background: #FEF3C7; }
+.lowconf-lines { font-weight: 400; font-size: 0.78rem; color: #92400E; }
+
+.cov-compact { margin-top: 0.55rem; padding-top: 0.5rem; border-top: 1px solid #F1F5F9; }
+.conclusion-meta { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; font-size: 0.73rem; color: #64748B; margin-bottom: 0.35rem; }
+.coverage-bar { position: relative; height: 6px; background: #E2E8F0; border-radius: 999px; overflow: hidden; }
+.coverage-seg { position: absolute; top: 0; bottom: 0; background: #16A34A; }
+.coverage-labels { display: flex; justify-content: space-between; font-size: 0.68rem; color: #94A3B8; margin-top: 2px; font-family: Consolas, monospace; }
+.coverage-gaps { margin: 0.3rem 0 0; font-size: 0.74rem; color: #92400E; line-height: 1.4; }
 </style>

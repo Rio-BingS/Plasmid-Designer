@@ -666,6 +666,28 @@ export async function deleteSequencingAnalysis(analysisId: string): Promise<void
     { headers: analysisTokenHeaders(analysisId) })
 }
 
+export interface BatchDeleteAnalysesResult {
+  deleted_ids: string[]
+  deleted_count: number
+  failed: { analysis_id: string; reason: string }[]
+}
+
+/** 批量删除历史测序分析记录（单次轻量请求；附各匿名记录令牌映射） */
+export async function batchDeleteSequencingAnalyses(
+  analysisIds: string[],
+): Promise<BatchDeleteAnalysesResult> {
+  const tokens: Record<string, string> = {}
+  for (const id of analysisIds) {
+    const hdr = analysisTokenHeaders(id)
+    if (hdr?.['X-Access-Token']) tokens[id] = hdr['X-Access-Token']
+  }
+  const response = await api.post('/sequencing/analyses/batch-delete', {
+    ids: analysisIds,
+    tokens: Object.keys(tokens).length ? tokens : undefined,
+  })
+  return response.data as BatchDeleteAnalysesResult
+}
+
 // ==================== 批量测序分析（独立入口，与单样品 /sequencing/analyze 平级） ====================
 
 export interface SequencingBatchItem {

@@ -10,6 +10,7 @@ import { useRoute } from 'vue-router'
 import {
   fetchDesignGenbankFile, fetchVectorGenbankFile,
   listSequencingAnalyses, getSequencingAnalysis, deleteSequencingAnalysis,
+  batchDeleteSequencingAnalyses,
   type SequencingAnalysis, type SequencingAnalysisSummary
 } from '@/api'
 import SequencingPanel from '@/components/SequencingPanel.vue'
@@ -70,16 +71,41 @@ watch(() => route.query.ref, () => {
   if (route.path === '/sequencing') loadReferenceFromRoute()
 })
 
-// ==================== 历史分析 ====================
+// ==================== 历史分析（支持单删 + 全选/多选批量删除） ====================
 const history = ref<SequencingAnalysisSummary[]>([])
 const historyLoading = ref(false)
+const selectedIds = ref<string[]>([])
+const batchDeleting = ref(false)
+const batchDeleteProgress = ref('')
+
+const allSelected = computed(() =>
+  history.value.length > 0 && selectedIds.value.length === history.value.length)
+const someSelected = computed(() =>
+  selectedIds.value.length > 0 && selectedIds.value.length < history.value.length)
+
+function toggleSelectAll() {
+  if (allSelected.value) {
+    selectedIds.value = []
+  } else {
+    selectedIds.value = history.value.map((h) => h.analysis_id)
+  }
+}
+
+function toggleSelectOne(id: string) {
+  const idx = selectedIds.value.indexOf(id)
+  if (idx >= 0) selectedIds.value.splice(idx, 1)
+  else selectedIds.value.push(id)
+}
 
 async function refreshHistory() {
   historyLoading.value = true
   try {
     history.value = await listSequencingAnalyses()
+    const valid = new Set(history.value.map((h) => h.analysis_id))
+    selectedIds.value = selectedIds.value.filter((id) => valid.has(id))
   } catch {
     history.value = []
+    selectedIds.value = []
   } finally {
     historyLoading.value = false
   }
@@ -100,9 +126,58 @@ async function removeHistory(id: string) {
   if (!confirm('确定删除该分析记录？')) return
   try {
     await deleteSequencingAnalysis(id)
+    selectedIds.value = selectedIds.value.filter((x) => x !== id)
     if (preset.value?.analysis_id === id) stopHistoryView()
     refreshHistory()
   } catch { /* 忽略 */ }
+}
+
+async function removeSelectedHistory() {
+  const ids = [...selectedIds.value]
+  if (!ids.length || batchDeleting.value) return
+  if (!confirm(`确定批量删除选中的 ${ids.length} 条分析记录？删除后不可恢复。`)) return
+  batchDeleting.value = true
+  batchDeleteProgress.value = `删除中 (0/${ids.length})…`
+  try {
+    let deleted = new Set<string>()
+    let failedCount = 0
+    let usedFallback = false
+    try {
+      // 优先走后端单事务轻量批量删除接口（不占重型并发闸、不触发上传限流）
+      const res = await batchDeleteSequencingAnalyses(ids)
+      deleted = new Set(res.deleted_ids ?? [])
+      failedCount = (res.failed ?? []).length
+    } catch (e: any) {
+      const status = e?.response?.status
+      // 后端尚未重启加载新路由时（404/405）平滑降级为串行删除，避免并发撞 503
+      if (status === 404 || status === 405 || !batchDeleteSequencingAnalyses) {
+        usedFallback = true
+        for (let i = 0; i < ids.length; i++) {
+          batchDeleteProgress.value = `删除中 (${i + 1}/${ids.length})…`
+          try {
+            await deleteSequencingAnalysis(ids[i])
+            deleted.add(ids[i])
+          } catch {
+            failedCount++
+          }
+        }
+      } else {
+        alert(e?.response?.data?.detail || '批量删除失败，请稍后重试')
+        return
+      }
+    }
+    if (preset.value?.analysis_id && deleted.has(preset.value.analysis_id)) {
+      stopHistoryView()
+    }
+    selectedIds.value = selectedIds.value.filter((id) => !deleted.has(id))
+    await refreshHistory()
+    if (failedCount > 0) {
+      alert(`已删除 ${deleted.size} 条记录，另有 ${failedCount} 条删除失败${usedFallback ? '（请重启后端以启用轻量批量删除）' : '（可能已过期或无权限）'}`)
+    }
+  } finally {
+    batchDeleting.value = false
+    batchDeleteProgress.value = ''
+  }
 }
 
 // ==================== 面板状态（历史回看 / 新分析切换） ====================
@@ -139,19 +214,17 @@ function formatTime(iso: string): string {
 <template>
   <div class="sequencing-page">
     <div class="page-header">
-      <h1>🔬 Sanger 测序分析</h1>
-      <p class="subtitle">
-        参考序列文件与 .ab1 测序文件放进同一文件夹一起导入，自动完成比对、拼接、突变注释与峰图查看
-      </p>
+      <div class="page-header-main">
+        <h1>🔬 Sanger 测序分析</h1>
+        <p v-if="!viewingHistory" class="subtitle">
+          拖入参考序列与 .ab1 测序文件，一键完成比对、突变判读与双链峰图核对
+        </p>
+      </div>
+      <button v-if="viewingHistory" class="back-analysis-btn" @click="stopHistoryView">← 返回新分析</button>
     </div>
 
     <!-- ① 上传并分析（「测序分析」未开放时隐藏——批量用户仅在此回看详情） -->
-    <div v-if="singleAllowed" class="panel-card">
-      <div class="ref-header">
-        <span class="step-no">①</span>
-        <h2>导入参考序列与测序文件</h2>
-        <button v-if="viewingHistory" class="back-analysis-btn" @click="stopHistoryView">返回新分析</button>
-      </div>
+    <div v-if="singleAllowed" class="panel-card panel-card--frameless">
       <p v-if="staging" class="hint staging-hint">正在带入参考序列…</p>
       <p v-else-if="stageError" class="hint error-hint">{{ stageError }}</p>
       <SequencingPanel
@@ -172,13 +245,29 @@ function formatTime(iso: string): string {
       <div class="ref-header">
         <span class="step-no">②</span>
         <h2>历史分析</h2>
-        <button class="refresh-btn" @click="refreshHistory">↻ 刷新</button>
+        <span v-if="history.length" class="history-count mono">共 {{ history.length }} 条</span>
+        <div class="history-actions">
+          <template v-if="selectedIds.length">
+            <span class="sel-count">已选 {{ selectedIds.length }} 条</span>
+            <button type="button" class="batch-del-btn" :disabled="batchDeleting" @click="removeSelectedHistory">
+              {{ batchDeleting ? (batchDeleteProgress || '删除中…') : `批量删除 (${selectedIds.length})` }}
+            </button>
+            <button type="button" class="refresh-btn" :disabled="batchDeleting" @click="selectedIds = []">取消选择</button>
+          </template>
+          <button v-else-if="history.length" type="button" class="refresh-btn" @click="toggleSelectAll">全选</button>
+          <button type="button" class="refresh-btn" @click="refreshHistory">↻ 刷新</button>
+        </div>
       </div>
       <p v-if="historyLoading" class="hint">加载中…</p>
       <p v-else-if="!history.length" class="hint">暂无分析记录（分析结果会持久保存，可随时回看）</p>
       <table v-else class="history-table">
         <thead>
           <tr>
+            <th class="col-check">
+              <input type="checkbox" aria-label="全选历史记录"
+                     :checked="allSelected" :indeterminate="someSelected"
+                     @change="toggleSelectAll" />
+            </th>
             <th>时间</th>
             <th>样品 / 参考</th>
             <th>reads</th>
@@ -189,7 +278,13 @@ function formatTime(iso: string): string {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="h in history" :key="h.analysis_id">
+          <tr v-for="h in history" :key="h.analysis_id"
+              :class="{ 'row-selected': selectedIds.includes(h.analysis_id) }">
+            <td class="col-check">
+              <input type="checkbox" :aria-label="`选择 ${h.sample_name || h.analysis_id}`"
+                     :checked="selectedIds.includes(h.analysis_id)"
+                     @change="toggleSelectOne(h.analysis_id)" />
+            </td>
             <td class="mono">{{ formatTime(h.created_at) }}</td>
             <td>{{ h.sample_name || h.analysis_id }}</td>
             <td>{{ h.read_count }}</td>
@@ -211,32 +306,64 @@ function formatTime(iso: string): string {
 
 <style scoped>
 .sequencing-page {
-  max-width: 1100px;
+  width: 100%;
+  max-width: 100%;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 0.9rem;
 }
 
-.page-header h1 { font-size: 1.5rem; margin-bottom: 0.25rem; }
-.subtitle { color: var(--text-secondary, #888); font-size: 0.9rem; }
+.page-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+.page-header-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.85rem;
+}
+.page-header h1 { font-size: 1.28rem; margin: 0; letter-spacing: -0.01em; }
+.subtitle { color: var(--text-secondary, #6b7280); font-size: 0.84rem; margin: 0; }
 
 .panel-card, .history-card {
   background: #fff;
   border: 1px solid var(--border-color, #E5E7EB);
-  border-radius: 12px;
-  padding: 1.25rem 1.5rem;
+  border-radius: 10px;
+  padding: 0.9rem 1.1rem;
+}
+.panel-card--frameless {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
 }
 
 .ref-header {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  margin-bottom: 1rem;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
 }
 
-.ref-header h2 { font-size: 1.05rem; margin: 0; }
+.ref-header h2 { font-size: 0.98rem; margin: 0; }
 .step-no { color: var(--primary-color, #4E79C7); font-weight: 700; }
+.history-count { font-size: 0.76rem; color: #64748B; background: #F1F5F9; padding: 1px 7px; border-radius: 999px; }
+.history-actions { margin-left: auto; display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
+.sel-count { font-size: 0.8rem; color: #1D4ED8; font-weight: 600; }
+.batch-del-btn {
+  border: 1px solid #FCA5A5; background: #FEF2F2; color: #B91C1C; border-radius: 6px;
+  padding: 0.3rem 0.8rem; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+}
+.batch-del-btn:hover:not(:disabled) { background: #FEE2E2; border-color: #F87171; }
+.batch-del-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.col-check { width: 32px; text-align: center; }
+.col-check input { cursor: pointer; vertical-align: middle; }
+.history-table tbody tr.row-selected { background: #EFF6FF; }
 
 .hint { color: var(--text-secondary, #999); font-size: 0.85rem; }
 .staging-hint { margin: 0 0 0.5rem; }
@@ -265,7 +392,6 @@ function formatTime(iso: string): string {
 .mini-btn:hover { background: var(--bg-secondary, #F5F5F5); }
 .mini-btn.danger { color: #C0392B; }
 .refresh-btn, .back-analysis-btn {
-  margin-left: auto;
   border: 1px solid var(--border-color, #DDD);
   background: #fff;
   border-radius: 6px;
@@ -273,4 +399,5 @@ function formatTime(iso: string): string {
   font-size: 0.8rem;
   cursor: pointer;
 }
+.back-analysis-btn { margin-left: auto; }
 </style>

@@ -30,8 +30,9 @@ const router = createRouter({
     // 测序分析页是两者共用的详情回看载体（批量结果深链 ?history=<id>），
     // 任一功能开放即可进入，页内未开放的部分自行降级隐藏
     { path: '/sequencing', name: 'sequencing', component: SequencingView,
-      meta: { feature: 'sequencing', anyFeature: ['sequencing', 'sequencing_batch'] } },
-    { path: '/sequencing/batch', name: 'sequencing-batch', component: BatchSequencingView, meta: { feature: 'sequencing_batch' } },
+      meta: { feature: 'sequencing', anyFeature: ['sequencing', 'sequencing_batch'], wide: true } },
+    { path: '/sequencing/batch', name: 'sequencing-batch', component: BatchSequencingView,
+      meta: { feature: 'sequencing_batch', wide: true } },
     { path: '/map', name: 'map', component: MapView, meta: { feature: 'map' } },
     { path: '/cache', name: 'cache', component: CacheView },
     { path: '/admin', name: 'admin', component: AdminView, meta: { adminOnly: true } },
