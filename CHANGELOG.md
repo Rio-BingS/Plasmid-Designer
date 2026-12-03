@@ -8,6 +8,38 @@
 
 ## [Unreleased]
 
+## [2.37.0-alpha.7] - 2026-12-03
+
+> 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.6`。
+> 本版完成全部 10 项历史 Sanger `xfail` 口径差收敛清零（`SANGER_ALGO_VERSION`
+> `v17→v18`）与批量设计页组件化拆分。
+
+### 升级注意
+
+- **`SANGER_ALGO_VERSION` `v17→v18`**：重叠区相邻（`±5 bp`）不一致的单 read
+  indel（验证 read 在本接合位点以可靠质量连续读过，而在邻近位置报出另一非共享差异）
+  不再允许双方双双按单 read 高 Q 确证判 `✗`，改为经 `SiteCall` 硬阻断
+  `UNR_OVERLAP_DISCORDANCE` 降为 `unresolved`（`overlap_discordance` 待核，`△ 待定`）。
+- 测试基线刷新：后端 **2360 passed / 49 skipped / 0 failed / 0 xfailed**，前端
+  Vitest **731 passed**（93 文件）。
+
+### 修复
+
+- **重叠区相邻单读段 indel 分歧修复（`xr1b`）**：`_clean_cover_reads` 识别邻近非共享
+  差异并记录 `adjacent_indel_discordance`，经 `SiteCall`、`evidence` 与 `render_site`
+  三层分工输出结构化未决位点与中文核对提示。
+- **Sanger 历史 `xfail` 全面清零**：将 7 项零散双峰合成用例（含 `truth.yaml` 中 `S14`）
+  对齐二期定案断言（`pending` 待定 + 提示仍可能两克隆混合，同时保留环境变量回退旧口径
+  验证），修正 `CM3` 场景 `r2` 读段 1 bp 偏移与双侧接合区覆盖构造。
+- **Windows PowerShell 钩子测试自适配**：`test_real_data_absence.py` 自动从本机 Git
+  安装目录定位 `sh.exe`，消除裸 PowerShell 未配置 `usr/bin` 时的误报。
+
+### 变更
+
+- **批量设计页组件化重构**：将 `BatchDesignView.vue`（原 1341 行）拆分为
+  `BatchVectorPoolSection`、`BatchSequenceInputSection`、`BatchCommonParamsSection`、
+  `BatchProgressSection` 四个独立子组件（主视图收敛至 617 行），并新增子组件单测。
+
 ## [2.37.0-alpha.6] - 2026-12-03
 
 > 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.5`。
@@ -2248,7 +2280,8 @@
 - 设计/批量/测序分析记录属主校验；验证码防爆破与并发注册竞态。
 - FormData 上传 422；负链 CDS 密码子注释方向；ab1 通道映射。
 
-[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.6...HEAD
+[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.7...HEAD
+[2.37.0-alpha.7]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.6...v2.37.0-alpha.7
 [2.37.0-alpha.6]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.5...v2.37.0-alpha.6
 [2.37.0-alpha.5]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.4...v2.37.0-alpha.5
 [2.37.0-alpha.4]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.3...v2.37.0-alpha.4
