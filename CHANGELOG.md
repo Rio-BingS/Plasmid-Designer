@@ -8,10 +8,21 @@
 
 ## [Unreleased]
 
-> 2026-11-21：真实测序数据（含脱敏件）及其衍生测试信息彻底移出仓库。
+## [2.37.0-alpha.5] - 2026-12-03
+
+> 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.4`。
+> 本版汇总质粒设计子系统全链路审计修复（`PD1–PD22`）、测序比对峰图聚焦交互与
+> 历史记录批量删除、真实测序数据（含脱敏件）彻底出库与四层准入守卫，以及
+> `alpha.4` 之后的 Sanger 分阶段重构与口径调整（见下方「Sanger 分阶段重构与
+> 口径调整」与「Sanger scope v3.1」节）。
 
 ### 升级注意
 
+- **缓存版本常量递增**：`CODON_OPT_ALGO` `v2.3→v2.4`、`ANALYSIS_ENZYMES_VERSION`
+  `v3→v4`、`MAP_ALGO_VERSION` `8→9`，设计结果缓存键前缀升至 `design:v2:`；
+  Sanger 结果口径锚点 `SANGER_ALGO_VERSION="v17"`（见下方分阶段重构节）。
+- **批量设计表格契约收紧**：`RowParams` 启用 `extra="forbid"`，未知参数列
+  显式返回校验错误而不再静默忽略；批量引物订购 Excel 首列新增行号 `#`。
 - **真实测序数据不再入库（含脱敏件）**：`tests/data/real_ab1/`（脱敏真实
   测序子集）已从当前分支与全部 git 历史移除——git filter-repo
   重写 `feat/matchmap-focus` 并 force push（两轮历史改写：第一轮移除数据
@@ -56,10 +67,44 @@
   cds_extract/conclusion_fold/polycall 的真实数据出处描述改为「本机
   基准」级表述；CHANGELOG/HANDOVER/KNOWN_ISSUES/NAMING/
   SANGER_ALGORITHM_REPORT/ALGORITHM_ROADMAP 及 audit 报告同步清洗。
-- **`.gitignore` 恢复 `tests/data/real_ab1/` 规则**，防止真实数据（含
-  脱敏件）再次入库。
+- **`.gitignore` 恢复 `tests/data/real_ab1/` 规则并增补开发临时产物忽略**
+  （`tmp_*`/`debug_*`/`*.tmp`/`*.bak`/`scratch/`），同时守卫脚本新增本机
+  绝对路径与试验目录模式拦截。
 - **仓库内 `plasmid-designer V1.01` 硬编码路径更正为 `plasmid-designer V`**
   （目录 2026-11-18 改名后 5 处断链，本机真实数据回归此前一直静默 skip）。
+
+### 新增
+
+- **质粒设计审计真值回归集**：后端新增 `tests/test_plasmid_design_audit_fixes.py`
+  （`PD1–PD22` 共 23 项分子生物学与契约真值锁定），前端新增
+  `src/frontend/tests/plasmid_design_audit_fixes.test.ts` 回归集。
+- **测序历史记录批量删除与比对聚焦交互**：新增
+  `POST /api/sequencing/analyses/batch-delete`（轻量元数据鉴权 + 单事务批量
+  删除，与单条删除统一归入 `default` 限流档，避免消耗上传配额）；优化比对简图
+  （`MatchMap`）、变体表（`VariantTable`）、结论卡与四通道峰图（`useSeqViz` /
+  `SequencingPanel`）联动定位与展示体验。
+- **标准 SnapGene 二进制 `.dna` 导出与全基因合成 PCA 协议**：构建体导出生成完整
+  TLV 二进制 `.dna`（支持 `parse_file` 往返解析）；`insert_source="gene_synthesis"`
+  生成 PCA 寡核苷酸组装与全长扩增实验步骤。
+
+### 修复
+
+- **质粒设计子系统全链路审计修复（P0×10 / P1×11 / P2×8 / P3×4）**：
+  - 组装与酶切：修复 Golden Gate 内向 `(-,+)` 位点 4-nt 黏端提取与消除 +4 bp
+    接合区重复、环状反向跨原点酶切扫描与切点对计算、`single_site` Gibson 物理
+    切点 `cut_fwd` 对齐、`custom_arms` 半圆折回判据、`cassette_hint` 抗性筛选
+    标记启动子误认及跨原点组装特征保真；
+  - 引物与阅读框：修复双酶切纯基因模板 Gibson 引物剥离酶切残基入 `overhang`、
+    `NcoI`（`CCATGG`）等含 `ATG` 黏端去冗余移码防护与多切点重切门禁、纯基因序列
+    先于侧翼做 ORF 校验、C 端融合标签终止密码子告警、REBASE 完整酶库查询与
+    `<6 bp` 极短模板守卫；
+  - 密码子优化与载体库：自动排除当前限制性/Golden Gate 用酶，修复同基序多处出现
+    时的局部窗口替换、终止密码子 `*` 不计入前导 ramp/CAI、物种名按词边界匹配；
+    校准内置载体库（`pET-28a`/`pET-21a`/`pGEX-6P-1`/`pCDNA3.1`/`pFastBac1`/`pLVX`）
+    特征坐标与阅读框；
+  - 交接、限流与前端：线性拓扑在设计结果、图谱缓存与 Sanger 测序范围推断全链路
+    透传；修正 `parse-spreadsheet` 精确限流优先级与大体积请求体守卫；修复前端酶
+    自动补全退格死锁、DNA 模式 `U→T` 归一、蛋白模式长度单位与预检防抖竞态。
 
 ## [2.37.0-alpha.3] - 2026-11-08
 
@@ -2171,8 +2216,11 @@
 - 设计/批量/测序分析记录属主校验；验证码防爆破与并发注册竞态。
 - FormData 上传 422；负链 CDS 密码子注释方向；ab1 通道映射。
 
-[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.4...HEAD
+[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.5...HEAD
+[2.37.0-alpha.5]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.4...v2.37.0-alpha.5
 [2.37.0-alpha.4]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.3...v2.37.0-alpha.4
+[2.37.0-alpha.3]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.2...v2.37.0-alpha.3
+[2.37.0-alpha.2]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.1...v2.37.0-alpha.2
 [2.37.0-alpha.1]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.36.1-alpha.1...v2.37.0-alpha.1
 [2.36.1-alpha.1]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.36.0...v2.36.1-alpha.1
 [2.36.0]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.35.0...v2.36.0
