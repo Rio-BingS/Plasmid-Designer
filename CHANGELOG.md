@@ -8,6 +8,11 @@
 
 ## [Unreleased]
 
+## [2.37.0-alpha.8] - 2026-12-03
+
+> 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.7`。
+> 本版完成线上容器 `tracy v0.9.1` 产物格式与坐标基准实测对齐，并清扫四项工程挂账。
+
 ### 修复
 
 - **`tracy v0.9.1` 生产实测对齐（`KNOWN_ISSUES` #5）**：在线上容器实测核对并修正两处结构与基准差异：① `tracy basecall -f json` 的 `basecallPos` 实为 1-based（与 JSON `pos` 同基准），`_parse_tracy_json` 改为减 `1` 对齐院内 0 基 `PLOC`；② `tracy decompose` 产出的 `dec.json` 实际键为 `alt1align`/`alt2align`/`allele1fraction`/`allele2fraction`，且回退 `.align1`/`.align2` 含 `>ref` 与底部 ASCII 比对框，`decompose.py` 已兼容实测 JSON 字段、仅截取首条等位 FASTA 记录并剥离比对 gap `'-'`。
@@ -2287,7 +2292,8 @@
 - 设计/批量/测序分析记录属主校验；验证码防爆破与并发注册竞态。
 - FormData 上传 422；负链 CDS 密码子注释方向；ab1 通道映射。
 
-[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.7...HEAD
+[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.8...HEAD
+[2.37.0-alpha.8]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.7...v2.37.0-alpha.8
 [2.37.0-alpha.7]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.6...v2.37.0-alpha.7
 [2.37.0-alpha.6]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.5...v2.37.0-alpha.6
 [2.37.0-alpha.5]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.4...v2.37.0-alpha.5
