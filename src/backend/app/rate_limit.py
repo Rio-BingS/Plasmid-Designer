@@ -456,11 +456,13 @@ _ENDPOINT_RULES: List[Tuple[str, str, str]] = [
     ("POST", "/api/design/batch", "batch"),
     # 单条设计
     ("POST", "/api/design", "design"),
-    # 认证写操作（登录爆破面）
+    # 认证写操作（登录爆破面）——路径为真实路由（auth/routes.py）；此前写成
+    # /verify、/resend-code 恒不匹配，实际靠 classify_endpoint 末尾的
+    # "/auth" 回退才落 auth 档，更正为真实路径（SM 修复 2026-11-18）
     ("POST", "/api/auth/login", "auth"),
     ("POST", "/api/auth/register", "auth"),
-    ("POST", "/api/auth/verify", "auth"),
-    ("POST", "/api/auth/resend-code", "auth"),
+    ("POST", "/api/auth/verify-email", "auth"),
+    ("POST", "/api/auth/resend-verification", "auth"),
     # 登出不是爆破面：回落到 auth 档会让同一出口 IP 的他人把配额刷光，
     # 受害者登出 429、Cookie 不删、令牌不吊销（审查 01 M-1）
     ("POST", "/api/auth/logout", "default"),

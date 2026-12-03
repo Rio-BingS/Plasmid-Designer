@@ -225,11 +225,25 @@ async function runBatch() {
 // ==================== 结果展示 ====================
 interface Badge { label: string; cls: string }
 
+// 徽标按 verdict.status 直查（防回潮约束 1/8：分拣只读 verdict，不猜文案）
+const VERDICT_BADGE: Record<string, Badge> = {
+  pass: { label: '合格', cls: 'ok' },
+  fail: { label: '不合格', cls: 'bad' },
+  pending: { label: '待定', cls: 'warn' },
+  partial: { label: '部分验证', cls: 'warn' },
+  mixed: { label: '疑似混合', cls: 'warn' },
+  insufficient: { label: '无法判定', cls: 'warn' },
+  failed_reads: { label: '读取失败', cls: 'warn' },
+}
+
 function itemBadge(it: SequencingBatchItem): Badge {
   if (it.status === 'failed') return { label: '失败', cls: 'bad' }
   if (it.status === 'no_reference') return { label: '缺图谱', cls: 'warn' }
   if (it.status === 'no_reads') return { label: '缺 reads', cls: 'warn' }
   if (it.status === 'not_found') return { label: '无文件', cls: 'idle' }
+  // 新批次按后端下发的 verdict_status 直查；旧批次无该键时回退文案前缀
+  const byVerdict = it.verdict_status ? VERDICT_BADGE[it.verdict_status] : undefined
+  if (byVerdict) return byVerdict
   if (it.conclusion.startsWith('不合格')) return { label: '不合格', cls: 'bad' }
   if (it.conclusion.startsWith('合格')) return { label: '合格', cls: 'ok' }
   return { label: '已分析', cls: 'ok' }

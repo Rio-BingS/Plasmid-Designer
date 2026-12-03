@@ -12,8 +12,8 @@ chunked 传输。这里在最外层（CORS 之内）边收边计数：超过上�
 - 设计页一次性载体（/api/design/vector/*）：上传与 /api/map/parse 同一上限，
   其余按 JSON 上限（内联载体回传可能带整条载体序列）。
 - 其余 /api/design/*：JSON 上限（内联载体同样允许出现在 POST /api/design）。
+- /api/design/batch/*：8 MB（100 条 × 60k 字符上界 ≈ 6 MB + 名称开销）。
 - /api/analysis/*：8 MB（序列 200 kb + 2000 特征远用不满，仅挡 OOM 面）。
-- /api/batch/*：8 MB（100 条 × 60k 字符上界 ≈ 6 MB + 名称开销）。
 - /api/auth/*：64 KB（登录/注册等 JSON 极小）。
 其余 /api/* 路径（如测序上传，自带按文件/会话的多层上限）不设限、原样透传。
 nginx 的 `location ^~ /api/` client_max_body_size 须不小于各路径上限中的最大值。
@@ -62,12 +62,8 @@ def api_body_limit(path: str) -> Optional[int]:
         return map_body_limit(path)
     if path.startswith(DESIGN_VECTOR_PREFIX):
         return design_vector_body_limit(path)
-    if (
-        path == "/api/design/batch"
-        or path.startswith("/api/design/batch/")
-        or path == "/api/batch"
-        or path.startswith("/api/batch/")
-    ):
+    # 批量设计走 /api/design/batch/*（此前 /api/batch/* 为不存在的死分支）
+    if path == "/api/design/batch" or path.startswith("/api/design/batch/"):
         return BATCH_JSON_BYTES
     if path == "/api/design" or path.startswith("/api/design/"):
         # POST /api/design 的内联载体与 /api/design/vector 同一上限

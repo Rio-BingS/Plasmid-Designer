@@ -9,8 +9,9 @@
 
 做法（只用分析结果里已有的 traces 与 read↔参考映射，不重跑比对）：
 1. 对照 read：同一批次、同一参考序列、**不同克隆**、同方向、read 原点
-   （未修剪第 1 个碱基外推到参考的位置）相差 ≤ START_TOL 的 read；与候选 read 原始信号完全相同的（改名复制件）不算
-   独立对照。
+   （未修剪第 1 个碱基外推到参考的位置）相差 ≤ START_TOL 的 read（环状
+   参考按绕原点最短距离，线性参考按绝对差）；与候选 read 原始信号完全
+   相同的（改名复制件）不算独立对照。
 2. 候选位点：read 的 mixed_detail 中 AF ≥ MINOR_AF_MIN 的位点（与跨引物
    互检同一入口），映射到参考坐标。
 3. 度量：峰顶 ±2 采样点各通道最大值；r = 最高非判读通道 / 判读通道；
@@ -67,6 +68,9 @@ class _ReadView:
         aln = r.get("alignment") or {}
         self.direction = aln.get("direction", "+")
         self.ref_start = int(aln.get("ref_start") or 0)
+        # 参考拓扑（aligner 只在环状比对时写 aln["circular"]）：环状才允许
+        # 原点差按绕圈最短距离比较（_same_primer）
+        self.circ = bool(aln.get("circular"))
         # read 原点（未修剪第 1 个碱基）在参考上的外推位置：同一引物的 read
         # 原点相同，而修剪起点随各 read 质量不同（真实基准两克隆修剪后
         # 起点差 40bp 以上），不能直接比较比对起点
@@ -144,8 +148,11 @@ def _same_primer(a: _ReadView, b: _ReadView, L: int) -> bool:
     if a.sig == b.sig:
         return False  # 同一份原始信号（改名复制件）不是独立对照
     d = abs(a.origin - b.origin)
-    if L:
-        d = min(d, L - d)
+    # 绕原点最短距离只对环状参考成立；线性参考上 origin 相差约整圈（反向
+    # read 的 origin 外推可越过 ref_end，d 可达 L 量级）时 min(d, L-d) 会
+    # 算出 ≈0，把参考两端的两组 read 误判成同引物对照（SM 修复 2026-11-18）
+    if a.circ and b.circ and L:
+        d = min(d, abs(L - d))
     return d <= START_TOL
 
 

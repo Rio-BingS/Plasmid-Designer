@@ -1,9 +1,7 @@
 # 交接文档
 
 > **谁该读**：接手本项目的工程师、下一次 AI 会话、以及过一段时间回来的自己。
-> **更新**：2026-12-03（`v2.37.0-alpha.5`：**质粒设计子系统全链路审计与修复收口**——完成 G0–G5 五波修复，
-> 解决 P0×10 / P1×11 / P2×8 / P3×4，新增真值回归集 `PD1–PD22` 与前端审计回归测试，并合入测序峰图聚焦交互与历史批量删除，
-> 见 §1 首段、[goal_plasmid_design_fix_v1.md](audit/goal_plasmid_design_fix_v1.md) 与 KNOWN_ISSUES 修复历史）。
+> **更新**：2026-12-03（`v2.37.0-alpha.6`：① **2026-11-18 全项目审核修复去重落地收口**——原 `stash@{0}` 中 14 处有效修复（`batch_control` 线性拓扑判据、分块轮询重试、判读缓存并发浅拷贝、`delete_user` 级联清理、前端请求代次与导出错误显式化、`.env.example` 运维旋钮等）全部入库；② 同日 `v2.37.0-alpha.5` 完成**质粒设计子系统全链路审计与修复收口**（G0–G5，P0×10 / P1×11 / P2×8 / P3×4，真值回归集 `PD1–PD22`）及测序峰图聚焦与历史批量删除，见 §1 首段、[goal_plasmid_design_fix_v1.md](audit/goal_plasmid_design_fix_v1.md) 与 KNOWN_ISSUES 修复历史）。
 > 上一次：2026-11-24 / 2026-11-21（**真实测序数据彻底出库与守卫整改**：含脱敏件一律不入库，
 > filter-repo 清历史 + force push，旧线归档清除，审核修复 stash 重挂新线，
 > 见 §1 第二段与 §8）。
@@ -27,13 +25,13 @@
 
 ## 1. 一句话现状
 
-**2026-12-03 现状（`v2.37.0-alpha.5`，分支 `feat/matchmap-focus`，质粒设计全链路审计修复收口）**：按 [goal_plasmid_design_fix_v1.md](audit/goal_plasmid_design_fix_v1.md)
+**2026-12-03 现状（`v2.37.0-alpha.6`，分支 `feat/matchmap-focus`，质粒设计全链路审计修复 + 11-18 全项目审核修复收口）**：① 按 [goal_plasmid_design_fix_v1.md](audit/goal_plasmid_design_fix_v1.md)
 完成质粒设计子系统（序列/接头归一、密码子优化、限制性/Gibson/Golden Gate/自定义臂组装、
 PCR 引物与 PCA 合成寡核苷酸、多格式导出、图谱与 Sanger 测序交接、批量表格解析、限流/体积守卫、
 内置载体库 YAML 与 Vue3 前端交互）全链路修复：后端新增 23 项真值回归（`tests/test_plasmid_design_audit_fixes.py`，
 `PD1–PD22` 全绿），前端新增 `src/frontend/tests/plasmid_design_audit_fixes.test.ts` 全绿；
-同步递增 `CODON_OPT_ALGO="v2.4"`、`ANALYSIS_ENZYMES_VERSION="v4"`、`MAP_ALGO_VERSION="9"` 及设计缓存键前缀 `design:v2:`。
-本机 Windows 实测：后端 **2342 passed / 54 skipped / 0 failed / 10 xfailed**，前端 Vitest **726 passed**（92 文件），
+同步递增 `CODON_OPT_ALGO="v2.4"`、`ANALYSIS_ENZYMES_VERSION="v4"`、`MAP_ALGO_VERSION="9"` 及设计缓存键前缀 `design:v2:`（`v2.37.0-alpha.5`）。② 同日将原挂于 `stash@{0}` 的 2026-11-18 全项目审核修复去重合并入库（`v2.37.0-alpha.6`）：修复 `batch_control._same_primer` 线性参考误绕原点、分块轮询瞬时错误重试、重算/复核/阈值三端点缓存浅拷贝持锁写回、`delete_user` 随户级联删除私密设计/批次、限流与请求体死路径清理、证据包 SVG 转义、前端请求代次与导出失败反馈及 `.env.example` 14 项旋钮补齐（详见 KNOWN_ISSUES 修复历史）。
+本机 Windows 实测：后端 **2345 passed / 54 skipped / 0 failed / 10 xfailed**，前端 Vitest **727 passed**（92 文件），
 `vue-tsc --noEmit` **0 error**，`npm run build`、文档同步与真实数据守卫全绿。
 
 **2026-11-24 现状（真实数据守卫审核整改）**：纠正此前“严格防泄漏”的
@@ -164,9 +162,9 @@ read 与参考等长，序列上等价于替换而非插入；修它必须改 X0
 
 | 项 | 值 |
 |---|---|
-| 版本 / 标签 | 分支 `feat/matchmap-focus`：`v2.37.0-alpha.5`（2026-12-03：质粒设计全链路审计修复 PD1–PD22 + 测序峰图聚焦与历史批量删除 + 真实数据出库四层守卫 + Sanger S0–S7 重构收口）。此前 `v2.37.0-alpha.4`（2026-11-10：Sanger scope v3 W0–W16 收口）、分支 `experiment/preview-visual-tuning`：`v2.37.0-alpha.3`（2026-11-08：复审修复 8 条——覆盖闸收紧/双峰地板 0.18/首端连接段上报/结论分组结构化/基准集诚实化）。此前 `v2.37.0-alpha.2`（2026-11-07：Sanger 判读链路全量修复 T0-T25）。此前 v2.37.0-alpha.1（2026-11-05：目的基因模式 + 结论覆盖资格门）、v2.36.1-alpha.1（2026-11-04：轨道宽度两轮弹性求解）、v2.36.0（2026-11-04：预览三图分工）。**main 停在 v2.35.0**（2026-10-31：预览三图分工 + 第三轮审计修复。此前 v2.34.1：v2.34.0 引物视图+审计批次、v2.34.1 回滚健康检查误改。更早的 v2.33.x 引物名牌复刻系列见 CHANGELOG） |
-| 后端测试 | **Windows 2342 passed / 54 skipped / 0 failed / 10 xfailed**（2026-12-03 分支 `feat/matchmap-focus` 实测，共收集 2406 项；Windows 的 54 skipped 含 42 项需 Linux bash 部署脚本测试 + 本机真实数据未对齐跳过项 + 显式登记项；10 xfailed 为 Sanger 已知口径差，见 KNOWN_ISSUES「未解决」第 14 条） |
-| 前端测试 | **726 passed**（92 个测试文件）；`vue-tsc --noEmit` **0 error**；`npm run build` 通过（2026-12-03） |
+| 版本 / 标签 | 分支 `feat/matchmap-focus`：`v2.37.0-alpha.6`（2026-12-03：2026-11-18 全项目审核修复去重落地收口）；此前 `v2.37.0-alpha.5`（2026-12-03：质粒设计全链路审计修复 PD1–PD22 + 测序峰图聚焦与历史批量删除 + 真实数据出库四层守卫 + Sanger S0–S7 重构收口）、`v2.37.0-alpha.4`（2026-11-10：Sanger scope v3 W0–W16 收口）、分支 `experiment/preview-visual-tuning`：`v2.37.0-alpha.3`（2026-11-08：复审修复 8 条——覆盖闸收紧/双峰地板 0.18/首端连接段上报/结论分组结构化/基准集诚实化）。此前 `v2.37.0-alpha.2`（2026-11-07：Sanger 判读链路全量修复 T0-T25）。此前 v2.37.0-alpha.1（2026-11-05：目的基因模式 + 结论覆盖资格门）、v2.36.1-alpha.1（2026-11-04：轨道宽度两轮弹性求解）、v2.36.0（2026-11-04：预览三图分工）。**main 停在 v2.35.0**（2026-10-31：预览三图分工 + 第三轮审计修复。此前 v2.34.1：v2.34.0 引物视图+审计批次、v2.34.1 回滚健康检查误改。更早的 v2.33.x 引物名牌复刻系列见 CHANGELOG） |
+| 后端测试 | **Windows 2345 passed / 54 skipped / 0 failed / 10 xfailed**（2026-12-03 分支 `feat/matchmap-focus` 实测，共收集 2409 项；Windows 的 54 skipped 含 42 项需 Linux bash 部署脚本测试 + 本机真实数据未对齐跳过项 + 显式登记项；10 xfailed 为 Sanger 已知口径差，见 KNOWN_ISSUES「未解决」第 14 条） |
+| 前端测试 | **727 passed**（92 个测试文件）；`vue-tsc --noEmit` **0 error**；`npm run build` 通过（2026-12-03） |
 | 运行时 | Python **3.12**（仓库根 `.venv`）+ Node 22+；FastAPI + Vue3/Vite |
 | 本机后端启动前提 | **没有 `src/backend/.env`**：起服务前必须自己在环境变量里给 `SECRET_KEY`（`openssl rand -hex 32`），低熵值会被拒绝启动 |
 | 依赖 | 只改 `requirements*.in`，再 `bash scripts/lock_requirements.sh` 生成 `--require-hashes` 锁文件 |
@@ -372,7 +370,7 @@ run upgrade head          # 只跑新增的那一条
 
 | 优先 | 事项 | 为什么 |
 |---|---|---|
-| **P0** | **2026-11-18 审核修复落地收尾**：修复在 `stash@{0}`（重挂净化新线、适配云端命名、全量测试绿），用户确认后按 git-commit-style 落地提交 → scp 重部署 VPS | 修复已验证但未入库；VPS 还跑旧线 `1e4efb6`（带 batch_control P1），且旧哈希已不在远端，重部署须重新 clone |
+| **已完成** | ~~**2026-11-18 审核修复落地收尾**~~（2026-12-03 去重合并落地并随 `v2.37.0-alpha.6` 推送远端） | 代码与测试已入库；**待执行运维动作**：VPS 仍跑旧线 `1e4efb6`，重部署须备份 PG → 重新 clone → Alembic `stamp a1b2c3d4e5f6 && upgrade head` → 重建容器 |
 | **P2** | **MX 批次交付清单同步**：`测序.xlsx`（旧码）按 sanitize_mapping.csv 同步到重脱敏后的新码，并更新本机专用回归硬编码 read 名，重跑 5 项回归重新标定 | 2026-11-18 重脱敏只洗了文件没洗 xlsx 旁证，清单与文件脱节，本机真实回归只能 skip |
 | **已完成** | ~~**Sanger 重构遗留问题**（KNOWN_ISSUES「未解决」第 8、9、11、12 条）：E07 头行「已测」后为空、6 行预算挤掉「疑似混合样品」汇总行、两份酶库合并、`infer_scope` 并入 `resolve_scope`~~ | 2026-11-18 收尾已修，见 KNOWN_ISSUES 修复历史「Sanger 重构收尾」；剩余第 10 条（主变异行与 poly 子行 indel 长度不同）仍挂账 |
 | **P1** | **10 个 xfail 的口径差逐个定案**：零散双峰合成混合例（7 项）、poly 大量缺失的真实回归例（1 项）、CM3 构造与相邻反向单 read 插入（2 项较早遗留） | 现行口径已定，旧期望要么改成新口径断言、要么确认保留 xfail 并写明理由 |

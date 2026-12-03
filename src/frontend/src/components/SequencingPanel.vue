@@ -206,13 +206,19 @@ const cdsTargetFeature = computed(() => findCdsTarget(analysis.value?.features))
 const cdsCoverageLine = computed(() => analysis.value && cdsTargetFeature.value
   ? cdsCoverageSummary(analysis.value.reads, cdsTargetFeature.value) : '')
 
+// 参考解析请求代次防竞态：快速增删 read 时并发请求，乱序回包不得用旧
+// read 名单算出的默认预设覆盖新结果
+let scopePresetGen = 0
+
 async function loadScopePresets() {
   const ref = referenceFile.value
   if (!ref) return
+  const gen = ++scopePresetGen
   scopeLoading.value = true
   scopeError.value = ''
   try {
     const parsed = await parseSequencingReference(ref, reads.value.map((f) => f.name))
+    if (gen !== scopePresetGen) return
     scopePresets.value = parsed.scope_presets
       ?? [{ value: '全质粒', label: '全质粒', reason: '整条参考都在需测范围' }]
     scopeDefault.value = parsed.default_preset ?? null
@@ -224,11 +230,12 @@ async function loadScopePresets() {
       scopeError.value = parsed.note || '参考解析未得到可用范围预设'
     }
   } catch (e: any) {
+    if (gen !== scopePresetGen) return
     scopePresets.value = []
     scopeDefault.value = null
     scopeError.value = formatApiError(e, '参考解析失败')
   } finally {
-    scopeLoading.value = false
+    if (gen === scopePresetGen) scopeLoading.value = false
   }
 }
 
@@ -259,14 +266,16 @@ const scopeHistory = ref<unknown[]>([])
 
 async function applyScope(text: string) {
   if (!analysis.value?.analysis_id || scopeBusy.value) return
+  const aid = analysis.value.analysis_id
   scopeBusy.value = true
   scopeBarError.value = ''
   try {
-    const r = await recomputeVerdict(analysis.value.analysis_id, text)
+    const r = await recomputeVerdict(aid, text)
+    if (analysis.value?.analysis_id !== aid) return
     analysis.value = { ...analysis.value, verdict: r.verdict, conclusion: r.conclusion }
     scopeHistory.value = r.scope_history ?? []
   } catch (e: any) {
-    scopeBarError.value = formatApiError(e, '范围重算失败')
+    if (analysis.value?.analysis_id === aid) scopeBarError.value = formatApiError(e, '范围重算失败')
   } finally {
     scopeBusy.value = false
   }
@@ -335,10 +344,11 @@ async function clearScopeMemory() {
   try {
     await deleteScopeMemory(hash)
     const r = await recomputeVerdict(aid, '')
-    analysis.value = { ...cur, verdict: r.verdict, conclusion: r.conclusion }
+    if (analysis.value?.analysis_id !== aid) return
+    analysis.value = { ...analysis.value, verdict: r.verdict, conclusion: r.conclusion }
     scopeHistory.value = r.scope_history ?? []
   } catch (e: any) {
-    scopeBarError.value = formatApiError(e, '清除范围记忆失败')
+    if (analysis.value?.analysis_id === aid) scopeBarError.value = formatApiError(e, '清除范围记忆失败')
   } finally {
     scopeBusy.value = false
   }
@@ -349,13 +359,15 @@ const polyBusy = ref(false)
 const polyError = ref('')
 async function onPolyRejudge(t: PolyThresholds) {
   if (!analysis.value?.analysis_id || polyBusy.value) return
+  const aid = analysis.value.analysis_id
   polyBusy.value = true
   polyError.value = ''
   try {
-    const r = await rejudgePolyThresholds(analysis.value.analysis_id, t)
+    const r = await rejudgePolyThresholds(aid, t)
+    if (analysis.value?.analysis_id !== aid) return
     analysis.value = { ...analysis.value, verdict: r.verdict, conclusion: r.conclusion }
   } catch (e: any) {
-    polyError.value = formatApiError(e, '重新判定失败')
+    if (analysis.value?.analysis_id === aid) polyError.value = formatApiError(e, '重新判定失败')
   } finally {
     polyBusy.value = false
   }
@@ -370,17 +382,19 @@ const reviewedCount = computed(() => analysis.value?.verdict?.reviewed_count ?? 
 
 async function onReviewConfirm(refPos: number, decision: 'artifact' | 'mutation') {
   if (!analysis.value?.analysis_id || reviewBusy.value) return
+  const aid = analysis.value.analysis_id
   reviewBusy.value = true
   reviewError.value = ''
   try {
-    const r = await confirmReview(analysis.value.analysis_id, refPos, decision)
+    const r = await confirmReview(aid, refPos, decision)
+    if (analysis.value?.analysis_id !== aid) return
     analysis.value = {
       ...analysis.value,
       verdict: r.verdict, conclusion: r.conclusion,
       review_queue: r.review_queue ?? [], review_decisions: r.review_decisions ?? [],
     }
   } catch (e: any) {
-    reviewError.value = formatApiError(e, '确认失败')
+    if (analysis.value?.analysis_id === aid) reviewError.value = formatApiError(e, '确认失败')
   } finally {
     reviewBusy.value = false
   }
@@ -657,10 +671,18 @@ const quickJumpSites = computed(() => {
 // 分段渲染（差异位高亮）与 coveredOnly 状态已迁入
 // sequencing/ConsensusCard.vue（coveredOnly 经 defineModel 共享）
 
+// 导出失败不再静默：按钮无反馈会让用户反复点击（错误同步显示在顶栏与共识抽屉）
+const consensusError = ref('')
+
 async function downloadConsensus(format: string) {
-  const text = await exportConsensus(analysis.value!.analysis_id, format, coveredOnly.value)
-  const ext = format === 'genbank' ? 'gb' : 'fasta'
-  downloadTextFile(text, `consensus.${ext}`)
+  consensusError.value = ''
+  try {
+    const text = await exportConsensus(analysis.value!.analysis_id, format, coveredOnly.value)
+    const ext = format === 'genbank' ? 'gb' : 'fasta'
+    downloadTextFile(text, `consensus.${ext}`)
+  } catch (e: any) {
+    consensusError.value = formatApiError(e, '共识导出失败')
+  }
 }
 </script>
 
@@ -725,6 +747,7 @@ async function downloadConsensus(format: string) {
                   :disabled="evidenceDownloading"
                   title="下载单样品完整 Markdown 证据包（含异常位点峰图矢量图与逐 read 判定表）"
                   @click="exportEvidenceMd">{{ evidenceDownloading ? '生成中…' : '证据包 MD' }}</button>
+          <span v-if="consensusError" class="error-msg">{{ consensusError }}</span>
         </div>
       </div>
     </div>
@@ -1105,6 +1128,7 @@ async function downloadConsensus(format: string) {
             </div>
 
             <div v-show="activeDrawer === 'consensus'" class="drawer-pane">
+              <p v-if="consensusError" class="error-msg">{{ consensusError }}</p>
               <ConsensusCard v-model:covered-only="coveredOnly"
                              :analysis="analysis" @download="downloadConsensus" />
             </div>

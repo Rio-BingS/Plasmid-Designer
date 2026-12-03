@@ -20,6 +20,11 @@ export const DEFAULT_POLY_THRESHOLDS: Readonly<PolyThresholds> = Object.freeze({
 const KEY = 'pd_seq_poly_thresholds'
 
 export function validatePolyThresholds(t: PolyThresholds): string {
+  // localStorage 被手工写成非布尔时整包拦下（loadPolyThresholds 回默认值，
+  // polyThresholdsFormValue 发空串走后端默认），坏值不再随每个分析请求外发
+  if (typeof t.count_enabled !== 'boolean' || typeof t.pct_enabled !== 'boolean') {
+    return '开关须为 true/false'
+  }
   if (!Number.isInteger(t.count) || t.count < 1) return '缺失个数须为 ≥1 的整数'
   if (!Number.isFinite(t.pct) || t.pct <= 0 || t.pct > 100) return '缺失比例须在 0–100% 之间'
   return ''

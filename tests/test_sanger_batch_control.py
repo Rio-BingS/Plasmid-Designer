@@ -176,3 +176,29 @@ def test_跨引物同报双峰_不降级(ref):
     p2 = _read_from_ref(ref, 200, 1000, seed=9, secondary={RP - 199: (_alt(ref), 0.40)})
     both = analyze([("A-P1.ab1", p1), ("A-P2.ab1", p2)], ref, feats, circular=False)
     assert any(b["kind"] == "mixed_variant" for b in both["verdict"]["blocking"])
+
+
+# ---- 拓扑语义（2026-11-18 修复）：绕原点最短距离只对环状参考成立 ----
+
+def _view(clone, fn, origin, circ, L):
+    """直接指定 origin 的最小 _ReadView（不做度量，仅供 _same_primer 判定）"""
+    r = {"filename": fn, "trimmed_bases": "A", "alignment": {
+        "direction": "+", "ref_start": 1, "ref_end": 1,
+        "query_start": 1, "circular": circ, "ref_length": L}}
+    v = bc._ReadView(clone, "k", r, {"trim_start": 0, "channels": {}})
+    v.origin = origin
+    v.sig = fn  # 空通道的 trace 签名相同，手工区分开
+    return v
+
+
+def test_线性参考原点相差约一圈_不互为对照():
+    # 旧口径对线性参考也算 min(d, L-d)：origin 相差 ≥L 时算出 ≈0，
+    # 参考两端的两组 read 会被误判成同引物对照
+    a = _view("A", "a.ab1", 20, False, 100)
+    assert not bc._same_primer(a, _view("B", "b.ab1", 120, False, 100), 100)
+    assert not bc._same_primer(a, _view("B", "b.ab1", 85, False, 100), 100)
+
+
+def test_环状参考跨原点相近_互为对照():
+    a = _view("A", "a.ab1", 20, True, 100)
+    assert bc._same_primer(a, _view("B", "b.ab1", 120, True, 100), 100)

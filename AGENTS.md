@@ -85,7 +85,7 @@ powershell -ExecutionPolicy Bypass -File smoke_test.ps1
 
 测试基线（2026-12-03 实测，分支 `feat/matchmap-focus`）：
 pytest
-**2342 passed / 54 skipped / 0 failed / 10 xfailed**（Windows），vitest **726 passed**，
+**2345 passed / 54 skipped / 0 failed / 10 xfailed**（Windows），vitest **727 passed**，
 vue-tsc **0**、build/文档同步/真实数据守卫门禁全绿。Windows 的 54 skipped 含 42 deploy
 需 bash/sh（Linux 上真跑）+ 本机真实数据未对齐跳过项 + 显式登记项；10 xfailed 为 Sanger
 已知口径差（见 `docs/KNOWN_ISSUES.md`「未解决」第 14 条）。真实数据回归

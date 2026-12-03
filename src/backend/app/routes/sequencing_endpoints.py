@@ -481,8 +481,11 @@ async def recompute_verdict(analysis_id: str, request: Request,
     更新进存档，结论头行按新 verdict.headline 重建（W5 同源，正文保留）；
     追加 scope_history（时间/用户/新旧范围）；声明范围按参考指纹覆盖
     范围记忆。鉴权与读取同 GET 端点（属主或访问令牌）。"""
-    record = await _aget_analysis(analysis_id, user,
-                                  _request_access_token(request))
+    # SM 修复 2026-11-18：_aget_analysis 返回的是 _ANALYSES 缓存 dict 本体，
+    # 直接原地改会让并发读者看到半更新状态——改在私有浅拷贝上进行，
+    # persist 后整体写回（见下方 _STORE_LOCK）
+    record = dict(await _aget_analysis(analysis_id, user,
+                                       _request_access_token(request)))
     reference = record.get("reference") or ""
     if len(reference) < 50:
         raise HTTPException(status_code=400, detail="存档记录缺参考序列，无法重算范围")
@@ -521,6 +524,9 @@ async def recompute_verdict(analysis_id: str, request: Request,
         })
         record["scope_history"] = hist
         sequencing_store.persist_record(record)
+        with _STORE_LOCK:
+            if analysis_id in _ANALYSES:  # 已被容量淘汰/并发删除时不必回灌
+                _ANALYSES[analysis_id] = record
         return verdict, hist
 
     verdict, hist = await run_in_threadpool(_recompute)
@@ -557,8 +563,9 @@ async def confirm_review(analysis_id: str, request: Request,
     if body.decision not in ("artifact", "mutation"):
         raise HTTPException(status_code=400,
                             detail="decision 只支持 artifact（伪影）或 mutation（真实突变）")
-    record = await _aget_analysis(analysis_id, user,
-                                  _request_access_token(request))
+    # SM 修复 2026-11-18：同 recompute_verdict——私有浅拷贝上改，persist 后写回
+    record = dict(await _aget_analysis(analysis_id, user,
+                                       _request_access_token(request)))
     reference = record.get("reference") or ""
     if len(reference) < 50:
         raise HTTPException(status_code=400, detail="存档记录缺参考序列，无法重算")
@@ -582,6 +589,9 @@ async def confirm_review(analysis_id: str, request: Request,
         record["review_decisions"] = decisions
         record["review_queue"] = build_queue(record, decisions)
         sequencing_store.persist_record(record)
+        with _STORE_LOCK:
+            if analysis_id in _ANALYSES:  # 已被容量淘汰/并发删除时不必回灌
+                _ANALYSES[analysis_id] = record
         return verdict
 
     verdict = await run_in_threadpool(_confirm)
@@ -606,8 +616,9 @@ async def rejudge_poly_thresholds(analysis_id: str, request: Request,
                                   body: PolyThresholdsRequest,
                                   user: Optional[User] = Depends(get_current_user)):
     """按新阈值重新判定（只重跑 S6–S7；范围与人工确认沿用存档）"""
-    record = await _aget_analysis(analysis_id, user,
-                                  _request_access_token(request))
+    # SM 修复 2026-11-18：同 recompute_verdict——私有浅拷贝上改，persist 后写回
+    record = dict(await _aget_analysis(analysis_id, user,
+                                       _request_access_token(request)))
     reference = record.get("reference") or ""
     if len(reference) < 50:
         raise HTTPException(status_code=400, detail="存档记录缺参考序列，无法重算")
@@ -630,6 +641,9 @@ async def rejudge_poly_thresholds(analysis_id: str, request: Request,
         record["verdict"] = verdict
         record["review_queue"] = build_queue(record, decisions or None)
         sequencing_store.persist_record(record)
+        with _STORE_LOCK:
+            if analysis_id in _ANALYSES:  # 已被容量淘汰/并发删除时不必回灌
+                _ANALYSES[analysis_id] = record
         return verdict
 
     verdict = await run_in_threadpool(_run)

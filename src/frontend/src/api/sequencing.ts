@@ -179,6 +179,15 @@ export interface SequencingAnalysis {
     identity: number
     mixed_positions: number[]
     mixed_detail?: { pos: number; ratio: number; secondary_base: string; call_disagrees_with_trace?: boolean }[]
+    /** 软检出带双峰（goal v3 W4）：地板下、af≥0.115 的展示带，不进判定 */
+    mixed_soft?: { pos: number; ratio: number; secondary_base: string }[]
+    /** mixed_profile 分级（widespread/local/noise/scattered；旧记录缺省） */
+    mixed_class?: string
+    /** 该 read 硬检出双峰位点数 */
+    mixed_count?: number
+    /** 对齐块在原始电泳 read 内的 1-based 起止（终审 A-20；软剪切偏移） */
+    query_start?: number | null
+    query_end?: number | null
     alignment_view?: AlignmentView | null
     grade?: string
     q20_ratio?: number
@@ -236,6 +245,15 @@ export interface SequencingAnalysis {
     verified_percent?: number
     measured_percent?: number
   }
+  /** read 级双峰分级（T11 自适应背景模型；键=read 文件名，旧记录缺省） */
+  mixed_profiles?: Record<string, {
+    class?: string
+    count?: number
+    positions?: number[]
+    minor_fraction?: number
+    longest_stretch?: number
+    span?: [number, number] | null
+  }>
   /** 参考是否按环状比对（旧记录无此字段） */
   circular?: boolean
   cds_reports?: CdsReport[]
@@ -370,6 +388,8 @@ export interface Verdict {
   info: VerdictItem[]
   /** 三段式头行（goal v3 W5/W12）：三出口唯一文案来源 */
   headline?: string
+  /** Excel 一句话结论 = headline 去符号（X3 三出口同源；旧记录缺省） */
+  excel_conclusion?: string
   scope?: ScopeInfo | null
   element_verdicts?: ElementVerdict[]
   roi?: {
@@ -697,6 +717,8 @@ export interface SequencingBatchItem {
   /** analyzed=已分析 / no_reads=只有图谱 / no_reference=缺图谱 / failed=分析失败 / not_found=无文件 */
   status: 'analyzed' | 'no_reads' | 'no_reference' | 'failed' | 'not_found'
   conclusion: string
+  /** verdict.status 直查徽标/汇总（防回潮约束 1/8；旧批次缺省时回退文案前缀） */
+  verdict_status?: 'pass' | 'fail' | 'pending' | 'partial' | 'mixed' | 'insufficient' | 'failed_reads' | null
   analysis_id?: string | null
   reference_name?: string | null
   reference_length?: number | null

@@ -849,3 +849,43 @@ class TestSecretKeyEnforcement:
         err = (r.stderr or b"").decode("utf-8", errors="replace")
         assert r.returncode != 0
         assert "SECRET_KEY" in err
+
+
+class TestDeleteUserCascade:
+    """delete_user 不再把设计/批量任务置空成无属主公开（SM 修复 2026-11-18）
+
+    _ensure_design_access/_ensure_batch_access 对无属主记录放行（匿名创建
+    本来就没有属主），置空 user_id 会把已删用户的私密记录变成任何人凭 ID
+    可读。载体库记录是全站共享（路由层仅管理员可写），置空保留。"""
+
+    def test_删户级联删设计与批量任务_载体置空保留(self, db):
+        from app.database.crud import delete_user
+        from app.database.models import (
+            BatchDesignDB, BatchJobDB, DesignDB, PrimerDB, VectorDB,
+        )
+        user = create_user(db, email="cascade@test.com", username="cascade",
+                           hashed_password="x")
+        uid = user.id
+        design = DesignDB(id="design_cascade1", user_id=uid,
+                          input_sequence="ATG" * 5)
+        db.add(design)
+        db.flush()
+        db.add(PrimerDB(design_id=design.id, name="p1", sequence="A" * 18,
+                        full_sequence="A" * 18, tm=60.0, gc_content=50.0,
+                        length=18))
+        job = BatchJobDB(id="batch_cascade1", user_id=uid)
+        db.add(job)
+        db.flush()
+        db.add(BatchDesignDB(batch_id=job.id, design_id=design.id))
+        db.add(VectorDB(id="vector_cascade1", name="v", sequence="ACGT",
+                        user_id=uid))
+        db.commit()
+
+        assert delete_user(db, uid) is True
+        assert db.query(DesignDB).filter_by(user_id=uid).count() == 0
+        assert db.query(PrimerDB).filter_by(design_id="design_cascade1").count() == 0
+        assert db.query(BatchJobDB).filter_by(id="batch_cascade1").count() == 0
+        assert db.query(BatchDesignDB).filter_by(batch_id="batch_cascade1").count() == 0
+        vec = db.query(VectorDB).filter_by(id="vector_cascade1").one()
+        assert vec.user_id is None  # 载体库共享记录保留
+

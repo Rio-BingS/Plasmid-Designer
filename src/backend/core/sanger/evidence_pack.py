@@ -12,6 +12,7 @@ evidence_by_read）、variants、verdict、_trace_data（四通道原始数据�
 不重跑分析、不改判定。
 """
 
+from html import escape as _hescape
 from typing import Dict, List, Optional
 
 from core.sanger.readmap import ReadRefMap
@@ -107,7 +108,7 @@ def render_site_svg(trace_entry: Dict, read_pos: int,
         bold = ' font-weight="bold"' if k == c else ""
         parts.append(f'<text x="{X(p):.1f}" y="{height - 10}" '
                      f'font-size="11" text-anchor="middle"{bold} '
-                     f'fill="#333">{bases[k]}</text>')
+                     f'fill="#333">{_hescape(str(bases[k]))}</text>')
     parts.append("</svg>")
     return "".join(parts)
 

@@ -64,7 +64,12 @@ function artifactText(a: string | null | undefined): string {
 }
 
 async function download(): Promise<void> {
-  await downloadEvidencePack(props.analysisId, props.sampleName)
+  // 下载失败写进既有 errorMsg 展示位（pack-error），不再静默无反馈
+  try {
+    await downloadEvidencePack(props.analysisId, props.sampleName)
+  } catch (e) {
+    errorMsg.value = e instanceof Error ? e.message : String(e)
+  }
 }
 </script>
 

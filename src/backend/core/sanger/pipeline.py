@@ -1656,10 +1656,6 @@ def _annotate_confidence(variants: List[Dict], read_results: List[Dict],
         r["filename"]: {_variant_key(vv) for vv in r["alignment"]["variants"]}
         for r in read_results
     }
-    # 双侧独立插入互证的候选集要等逐位互检跑完才知道（只有**都**处于互检
-    # 矛盾状态的 indel 才能互相佐证；真实变异不能给伪影背书）。先收集，
-    # 循环后再判定，见下方 `multi_side_indels`。
-    conflicted_ids: set = set()
     for v in variants:
         # T14 多 read 证据聚合（A 3.4 / B P1-6）：evidence_by_read + 代表
         # read 择强（重绑 read/read_pos/read_q——后续置信度分级、混合背景、
@@ -1740,7 +1736,6 @@ def _annotate_confidence(variants: List[Dict], read_results: List[Dict],
                     "reads": [h["read"] for h in contradicts],
                     "evidence": contradicts,
                 }
-                conflicted_ids.add(id(v))
         v["confidence"] = _variant_confidence(
             v, mixed_by_read.get(v.get("read", ""), set()), evidence,
             zone=src.get("reliable_zone") if src is not None else None,

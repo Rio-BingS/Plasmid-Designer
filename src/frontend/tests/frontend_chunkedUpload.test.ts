@@ -196,6 +196,20 @@ describe('runChunkedBatch', () => {
     await expect(runChunkedBatch([file('a', 1)], null, 20, t, fast)).rejects.toBe(err)
     expect(t.status).not.toHaveBeenCalled()
   })
+
+  it('202 轮询期间瞬时网络错误自动重试直至完成', async () => {
+    const t = transport({
+      finalize: vi.fn(async () => ({ status: 202, data: { state: 'running' as const } })),
+      status: vi.fn()
+        .mockRejectedValueOnce(new Error('Network Error'))
+        .mockResolvedValueOnce({ state: 'running' as const })
+        .mockRejectedValueOnce({ response: { status: 503 } })
+        .mockResolvedValueOnce({ state: 'done' as const, result: { batch_id: 'b_retry', access_token: 'tok1' } }),
+    })
+    const res = await runChunkedBatch([file('a', 1)], null, 20, t, fast)
+    expect(res).toEqual({ batch_id: 'b_retry', access_token: 'tok1' })
+    expect(t.status).toHaveBeenCalledTimes(4)
+  })
 })
 
 describe('isRetryable', () => {

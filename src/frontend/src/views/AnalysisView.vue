@@ -135,18 +135,23 @@ function errorText(e: any): string {
   return detail || e?.message || '请求失败'
 }
 
+let digestGen = 0
+
 async function runDigest() {
   if (!sequence.value.trim() || isAminoAcid.value || !digestEnzymes.value.length) return
   if (digestTooMany.value) return
+  const gen = ++digestGen
   try {
     digestLoading.value = true
     // 先清掉上一次结果：失败时不应继续展示旧酶组合的片段
     digestResult.value = null
-    digestResult.value = await simulateDigest(cleanSeq.value, digestEnzymes.value, digestCircular.value)
+    const res = await simulateDigest(cleanSeq.value, digestEnzymes.value, digestCircular.value)
+    if (gen !== digestGen) return
+    digestResult.value = res
   } catch (e: any) {
-    error.value = errorText(e)
+    if (gen === digestGen) error.value = errorText(e)
   } finally {
-    digestLoading.value = false
+    if (gen === digestGen) digestLoading.value = false
   }
 }
 
@@ -166,16 +171,21 @@ async function runGCAnalysis() {
   }
 }
 
+let compatGen = 0
+
 async function handleCompatibilityCheck() {
   if (!compatibilitySeq1.value.trim() || !compatibilitySeq2.value.trim()) return
+  const gen = ++compatGen
   try {
     compatibilityLoading.value = true
     const enzymes = compatibilityEnzymes.value.split(',').map(s => s.trim()).filter(Boolean)
-    compatibilityResult.value = await checkCompatibility(cleanSequence(compatibilitySeq1.value), cleanSequence(compatibilitySeq2.value), enzymes)
+    const res = await checkCompatibility(cleanSequence(compatibilitySeq1.value), cleanSequence(compatibilitySeq2.value), enzymes)
+    if (gen !== compatGen) return
+    compatibilityResult.value = res
   } catch (e: any) {
-    error.value = e.response?.data?.detail || e.message
+    if (gen === compatGen) error.value = e.response?.data?.detail || e.message
   } finally {
-    compatibilityLoading.value = false
+    if (gen === compatGen) compatibilityLoading.value = false
   }
 }
 

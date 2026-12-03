@@ -187,16 +187,30 @@ export async function runChunkedBatch<R>(
     }
     if (resp && resp.status === 200) return resp.data as R
 
-    // 202 或提交结果未知：轮询（分析可能超过 Cloudflare 100 秒代理超时）
+    // 202 或提交结果未知：轮询（分析可能超过 Cloudflare 100 秒代理超时）。
+    // 分析常达数十分钟，期间任何一次 status 请求超时/断网都不能立即判死——
+    // 与上传分块同款有限重试，连续失败才抛出（否则响应拿不到时匿名会话
+    // 的 access_token 就丢了，整批结果从此不可达）
+    const statusWithRetry = async (): Promise<SessionStatus<R>> => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await transport.status(sid, token)
+        } catch (e) {
+          if (signal?.aborted) throw new UploadCancelledError()
+          if (attempt >= retries || !isRetryable(e)) throw e
+          await sleep(retryDelayMs * (attempt + 1), signal)
+        }
+      }
+    }
     const deadline = Date.now() + pollTimeoutMs
     for (;;) {
-      const st = await transport.status(sid, token)
+      const st = await statusWithRetry()
       if (st.state === 'done' && st.result) return st.result
       if (st.state === 'failed') {
         throw apiError(st.error?.status_code ?? 500, st.error?.detail || '批量分析失败')
       }
       if (Date.now() > deadline) throw apiError(504, '批量分析等待超时，请稍后在测序分析历史中查看或重新提交')
-      await sleep(pollIntervalMs)
+      await sleep(pollIntervalMs, signal)
     }
   } catch (e) {
     // 未提交分析前出错或取消：删除服务器上的暂存文件（尽力而为）
