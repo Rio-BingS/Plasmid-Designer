@@ -109,6 +109,9 @@ BANNED_STRINGS = (
 BANNED_PATTERNS = (
     re.compile(r"\b4081\b"),
     re.compile(r"\b4187\b"),
+    # 防止本机绝对路径与试验数据目录引用混入交付物
+    re.compile(r"[A-Za-z]:\\(?:Users|Project|Desktop|Documents)\\", re.IGNORECASE),
+    re.compile(r"\bTest example\b", re.IGNORECASE),
 )
 # 内容白名单：公共参考数据（pET-28a 等公共载体的坐标是公开信息）
 CONTENT_ALLOWLIST_DIRS = ("src/frontend/tests/fixtures/map/",)

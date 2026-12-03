@@ -77,3 +77,10 @@ tests/data/real_ab1/
 # 其它格式交给守卫的扩展名白名单准入（ALLOWED_EXTENSIONS）——白名单
 # 外格式 commit/push/CI 三处全拦，枚举不完就反转成准入制
 *.fasta
+
+# 开发验证临时产物（防止 .py/.json/.md 等白名单格式误暂存）
+tmp_*
+debug_*
+*.tmp
+*.bak
+scratch/
