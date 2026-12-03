@@ -48,6 +48,15 @@ class DesignStoreBase(ABC):
         """列出设计记录"""
         pass
 
+    def list_designs_by_user(self, user_id: str, limit: int = 500) -> List[Dict[str, Any]]:
+        """列出指定属主的设计记录（默认回退过滤 list_designs，子类可按索引优化）"""
+        if not user_id:
+            return []
+        return [
+            d for d in self.list_designs(skip=0, limit=max(limit, 500))
+            if d.get("user_id") == user_id
+        ][:limit]
+
 
 class BatchStoreBase(ABC):
     """批量任务存储抽象基类"""

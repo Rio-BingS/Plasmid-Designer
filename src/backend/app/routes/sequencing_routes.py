@@ -578,24 +578,19 @@ def _run_batch(
     access_token: Optional[str] = None, read_limits: Optional[Dict] = None,
     max_files=_DEFAULT_MAX_FILES, zone: Optional[ZoneParams] = None,
     poly_thresholds: Optional[Dict] = None, enzymes=None,
+    cds_mode: bool = False, cds_name: Optional[str] = None,
 ) -> Tuple[Dict, List[Dict], List[Dict], Dict[str, Dict]]:
-    """同步执行批量分析（调用方负责移交线程池）：归组 → 逐组跑管线 → 一句话结论
+    """同步执行批量分析（调用方负责移交线程池）：归组 → 逐组跑管线 → 一句话结论"""
+    from app.sequencing_design_rescue import rescue_missing_references_from_designs
 
-    信息表带「克隆号」列时为克隆模式（core.sanger.match_clone_files）：一个
-    质粒的每个克隆独立成组、独立分析；同一质粒的参考图谱解析一次供其全部
-    克隆复用。否则按质粒归组（旧行为）。归组与逐组分析的实现在
-    app.sequencing_batch（与离线脚本共用），这里只加请求级上限与记录登记。
-
-    返回 (payload, groups, raw_unmatched, records_by_id)：payload 为对外 JSON；
-    groups 与 raw_unmatched 保留原始文件条目（含字节），供整理包打包使用；
-    records_by_id 是本次分析产物的记录快照（终审 C-07：打包不再回查全局
-    dict，避免并发淘汰时 KeyError）。
-
-    max_files：单请求入口的文件数上限；分块上传会话传 None——会话的体积与
-    文件数已在上传阶段按会话配额限制，批次规模由 read 上限治理。
-    """
     groups, unmatched, clone_mode = _group_and_check(
-        reads, refs, rows, read_limits, max_files=max_files)
+        reads, refs, rows, read_limits, max_files=max_files, cds_mode=cds_mode)
+    # 缺图谱兜底：已登录用户可按质粒名/目的基因名从本账号已完成设计自动补全参考
+    unmatched = rescue_missing_references_from_designs(
+        groups, unmatched, owner_id, rows_present=(rows is not None), cds_mode=cds_mode)
+    if len({g["plasmid"] for g in groups}) > MAX_BATCH_PLASMIDS:
+        raise HTTPException(status_code=400, detail=f"质粒数超过上限（{MAX_BATCH_PLASMIDS} 个）")
+    _check_batch_read_caps(groups, read_limits)
 
     def _register(label: str, ref_seq: str, features: List[Dict], res: Dict):
         aid, _tok, rec = _register_analysis(
@@ -604,20 +599,22 @@ def _run_batch(
         return aid, rec
 
     # 图谱只解析一次：预算估算与逐组比对共用同一份解析结果
-    ref_cache = parse_group_references(groups, MAX_REF_BP)
+    ref_cache = parse_group_references(groups, MAX_REF_BP, cds_mode=cds_mode)
     _check_batch_compute_budget(estimate_batch_cost(groups, ref_cache))
     items, records_by_id = run_batch_groups(
         groups, min_q, _register, max_ref_bp=MAX_REF_BP, ref_cache=ref_cache,
         soft_timeout=BATCH_SOFT_TIMEOUT or None, zone=zone,
-        poly_thresholds=poly_thresholds, enzymes=enzymes)
+        poly_thresholds=poly_thresholds, enzymes=enzymes,
+        cds_mode=cds_mode, cds_name=cds_name)
     payload = batch_payload(items, unmatched, min_q, rows is not None,
-                            clone_mode, ignored)
+                            clone_mode, ignored, cds_mode=cds_mode)
     return payload, groups, unmatched, records_by_id
 
 
 def _group_and_check(
     reads: List[Dict], refs: List[Dict], rows: Optional[List[Dict]],
     read_limits: Optional[Dict] = None, max_files=_DEFAULT_MAX_FILES,
+    cds_mode: bool = False,
 ) -> Tuple[List[Dict], List[Dict], bool]:
     """归组并执行比对前的全部上限检查（文件数/质粒数/分组数/read 数）。
 
@@ -641,8 +638,11 @@ def _group_and_check(
             raise HTTPException(status_code=400, detail=f"质粒数超过上限（{MAX_BATCH_PLASMIDS} 个）")
         groups = plasmid_groups(ordered, per_plasmid)
     _check_batch_read_caps(groups, read_limits)
-    # 文件名对不上的图谱再按文件内 CDS/gene 名称试一次（只读未匹配的那几张）
-    unmatched = rescue_references_by_features(groups, unmatched, rows)
+    # 文件名对不上的图谱再按文件内 CDS/gene 名称试一次（开启 cds_mode 时支持共享图谱与文件夹 read 认领）
+    unmatched = rescue_references_by_features(
+        groups, unmatched, rows, all_refs=refs, cds_mode=cds_mode)
+    if cds_mode:
+        _check_batch_read_caps(groups, read_limits)
     return groups, unmatched, clone_mode
 
 
@@ -803,6 +803,8 @@ def _batch_pipeline(
     zone: Optional[ZoneParams] = None,
     poly_thresholds: Optional[Dict] = None,
     enzymes=None,
+    cds_mode: bool = False,
+    cds_name: Optional[str] = None,
 ) -> Dict:
     """同步：信息表解析 → 批量分析 → 整理包打包（调用方负责并发闸与线程池）"""
     excel_pack = None
@@ -815,7 +817,7 @@ def _batch_pipeline(
         reads, refs, excel_rows, ignored, min_q,
         owner_id=owner_id, access_token=batch_token, read_limits=read_limits,
         max_files=max_files, zone=zone, poly_thresholds=poly_thresholds,
-        enzymes=enzymes)
+        enzymes=enzymes, cds_mode=cds_mode, cds_name=cds_name)
     if batch_token:
         payload["access_token"] = batch_token
 

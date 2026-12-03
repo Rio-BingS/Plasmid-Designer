@@ -59,6 +59,16 @@ class MemoryDesignStore(DesignStoreBase):
         items = [deepcopy(v) for v in self._store.values()]
         return items[skip:skip + limit]
 
+    def list_designs_by_user(self, user_id: str, limit: int = 500) -> List[Dict[str, Any]]:
+        if not user_id:
+            return []
+        items = [
+            deepcopy(v)
+            for v in reversed(list(self._store.values()))
+            if v.get("user_id") == user_id
+        ]
+        return items[:limit]
+
 
 class MemoryBatchStore(BatchStoreBase):
     """基于 dict 的内存批量任务存储"""

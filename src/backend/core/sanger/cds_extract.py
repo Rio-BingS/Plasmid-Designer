@@ -329,6 +329,69 @@ def prepare_scope_mode(ref_seq: str, features: List[Dict], ref_stem: str,
     return win, feats_out, scope, False
 
 
+def resolve_batch_group_scope(
+    ref_seq: str,
+    features: List[Dict],
+    ref_stem: str,
+    plasmid_name: str,
+    read_names: List[str],
+    explicit_name: Optional[str] = None,
+    circular: bool = True,
+    max_ref_bp: int = MAX_REF_BP_DEFAULT,
+    read_lens: Optional[List[int]] = None,
+) -> Tuple[str, List[Dict], Scope, bool, str]:
+    """批量测序分组的目的基因范围解析（复用 prepare_scope_mode 全质粒比对契约）。
+
+    优先级：
+    1) explicit_name 显式指定（整批共用目的基因名）；
+    2) (ref_stem, read_names) 自动匹配；
+    3) 信息表质粒名称 plasmid_name（与 ref_stem 不同时，如编号图谱 40010.gb 配行名 "40010 EGFP"）；
+    4) 去重后参考图谱内若仅有唯一 1 个候选 CDS/gene，直接采用该唯一候选（多于 1 个绝不盲猜）。
+
+    返回 (ref_seq_out, features_out, scope, circular_out, target_cds_name)；
+    无法唯一定位时抛 CdsResolveError（调用方按单组降级回填提示，不阻断整批）。
+    """
+    exp = (explicit_name or "").strip() or None
+    if exp:
+        r2, f2, sc, c2 = prepare_scope_mode(
+            ref_seq, features, ref_stem, read_names, exp,
+            circular=circular, max_ref_bp=max_ref_bp, read_lens=read_lens,
+        )
+        return r2, f2, sc, c2, (sc.elements[0] if sc.elements else exp)
+
+    last_err: Optional[CdsResolveError] = None
+    stems: List[str] = []
+    for s in (ref_stem, plasmid_name):
+        st = (s or "").strip()
+        if st and norm_stem(st) not in {norm_stem(x) for x in stems}:
+            stems.append(st)
+    if not stems:
+        stems = [""]
+
+    for st in stems:
+        try:
+            r2, f2, sc, c2 = prepare_scope_mode(
+                ref_seq, features, st, read_names, None,
+                circular=circular, max_ref_bp=max_ref_bp, read_lens=read_lens,
+            )
+            return r2, f2, sc, c2, (sc.elements[0] if sc.elements else "")
+        except CdsResolveError as exc:
+            last_err = exc
+
+    cands = cds_candidates(features)
+    if len(cands) == 1:
+        sole = cands[0]["name"]
+        r2, f2, sc, c2 = prepare_scope_mode(
+            ref_seq, features, ref_stem, read_names, sole,
+            circular=circular, max_ref_bp=max_ref_bp, read_lens=read_lens,
+        )
+        return r2, f2, sc, c2, sole
+
+    if last_err is not None:
+        raise last_err
+    raise CdsResolveError("参考文件内没有可作分析目标的 CDS/gene 特征", cands)
+
+
 def resolve_reference(ref_seq: str, features: List[Dict], ref_stem: str,
                       read_names: List[str],
                       explicit_name: Optional[str] = None) -> Tuple[str, List[Dict]]:

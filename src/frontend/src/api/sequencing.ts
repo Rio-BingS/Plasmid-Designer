@@ -721,6 +721,10 @@ export interface SequencingBatchItem {
   verdict_status?: 'pass' | 'fail' | 'pending' | 'partial' | 'mixed' | 'insufficient' | 'failed_reads' | null
   analysis_id?: string | null
   reference_name?: string | null
+  /** 参考来源说明（如文件名精确匹配 / 历史设计补全） */
+  reference_source?: string | null
+  /** true=缺少上传图谱时从本账号已完成历史设计自动补全 */
+  reference_from_design?: boolean
   reference_length?: number | null
   read_count: number
   /** 确证差异数（低置信噪声不计入） */
@@ -728,6 +732,10 @@ export interface SequencingBatchItem {
   /** 低置信（疑似测序噪声）变异数 */
   pending_count: number
   coverage_percent?: number | null
+  /** 目的基因模式命中的目标 CDS 名称 */
+  target_cds?: string | null
+  /** 范围来源（cds_target / user / design_insert / measured 等） */
+  scope_source?: string | null
   /** 复核汇总（goal v3 W14，PL F4）：需复核位点数与最高优先级 */
   review_count?: number
   review_prio?: 'fail' | 'read_shortfall' | 'pending' | null
@@ -741,6 +749,8 @@ export interface SequencingBatchResult {
   excel_mode: boolean
   /** true=信息表带克隆号列，按克隆分组（一个质粒多个克隆独立分析） */
   clone_mode?: boolean
+  /** true=本批开启了目的基因（CDS）范围模式 */
+  cds_mode?: boolean
   items: SequencingBatchItem[]
   unmatched: { filename: string; reason: string }[]
   ignored_files: string[]
@@ -755,13 +765,18 @@ export async function analyzeSequencingBatch(
   files: File[],
   excel: File | null,
   minQ = 20,
-  reliableZone = ''
+  reliableZone = '',
+  cdsOptions?: { mode: boolean; name?: string }
 ): Promise<SequencingBatchResult> {
   const form = new FormData()
   files.forEach((f) => form.append('files', f))
   if (excel) form.append('excel', excel, excel.name)
   form.append('min_q', String(minQ))
   if (reliableZone) form.append('reliable_zone', reliableZone)
+  if (cdsOptions?.mode) {
+    form.append('cds_mode', 'true')
+    if (cdsOptions.name?.trim()) form.append('cds_name', cdsOptions.name.trim())
+  }
   appendPolyThresholds(form)
   appendDesignEnzymes(form)
   const response = await api.post('/sequencing/analyze-batch', form, { timeout: 600000 })
@@ -808,10 +823,14 @@ export const batchSessionTransport: ChunkedTransport<SequencingBatchResult> = {
     })
     return response.data
   },
-  async finalize(sessionId, minQ, token, reliableZone) {
+  async finalize(sessionId, minQ, token, reliableZone, cdsOptions) {
     const form = new FormData()
     form.append('min_q', String(minQ))
     if (reliableZone) form.append('reliable_zone', reliableZone)
+    if (cdsOptions?.mode) {
+      form.append('cds_mode', 'true')
+      if (cdsOptions.name?.trim()) form.append('cds_name', cdsOptions.name.trim())
+    }
     appendPolyThresholds(form)
     appendDesignEnzymes(form)
     // 服务器最多等 60 秒，仍未完成返回 202 转轮询（Cloudflare 源站超时 100 秒）

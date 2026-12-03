@@ -90,7 +90,8 @@ def group_batch_uploads(
 def plasmid_groups(ordered: List[str], per_plasmid: Dict[str, Dict]) -> List[Dict]:
     """质粒模式归组 → 统一的 groups 结构（与克隆模式 match_clone_files 同形）"""
     return [{"plasmid": p, "clone": "", "reference": per_plasmid[p]["reference"],
-             "reads": per_plasmid[p]["reads"]} for p in ordered]
+             "reads": per_plasmid[p]["reads"],
+             "scope_text": per_plasmid[p].get("scope_text") or ""} for p in ordered]
 
 
 def _read_ref_bytes(path) -> Optional[bytes]:
@@ -103,19 +104,67 @@ def _read_ref_bytes(path) -> Optional[bytes]:
         return None
 
 
-def rescue_references_by_features(groups: List[Dict], unmatched: List[Dict],
-                                  rows: Optional[List[Dict]]) -> List[Dict]:
-    """图谱文件名对不上时，改用文件内部的 CDS/gene 名称反查质粒名称。
+def rescue_references_by_features(
+    groups: List[Dict],
+    unmatched: List[Dict],
+    rows: Optional[List[Dict]],
+    *,
+    all_refs: Optional[List[Dict]] = None,
+    cds_mode: bool = False,
+) -> List[Dict]:
+    """图谱文件名对不上时，改用文件内部的 CDS/gene 名称反查归组。
 
-    命名规范允许 .DNA 只写编号（40010.DNA），此时文件名里没有质粒名称，
-    但文件内的 CDS 通常带基因名——按它反查信息表的质粒名称，候选唯一才
-    认领。原地把命中的图谱挂到该质粒的所有缺图谱分组上（克隆模式下同一
-    质粒的多个克隆共用一张图谱）。
-
-    只处理信息表模式与图谱文件；解析失败、候选不唯一、或该质粒已有图谱
-    时保持未匹配。返回更新后的 unmatched。"""
+    1. 信息表模式（rows 非空）：未匹配的图谱按内部 CDS/gene 名称反查质粒名称，
+       候选唯一才认领；开启 cds_mode 时，对仍缺图谱的分组额外允许在整批已上传
+       图谱（all_refs）中按内部 CDS 名唯一匹配共享同一多基因图谱。
+    2. 无信息表 + 目的基因模式（rows 为 None 且 cds_mode=True）：未匹配的 .ab1
+       read 按文件名主干匹配各图谱内部的 CDS/gene 名称，唯一命中某张图谱时归入该组。"""
     if not rows:
-        return unmatched
+        if not cds_mode or not groups or not unmatched:
+            return unmatched
+        from core.sanger.cds_extract import _stem_hits
+
+        group_aliases: List[Tuple[Dict, set]] = []
+        for g in groups:
+            rf = ((g.get("reference") or {}).get("file")) or {}
+            data = rf.get("bytes")
+            if data is None and rf.get("path"):
+                data = _read_ref_bytes(rf.get("path"))
+            if not data:
+                continue
+            try:
+                _s, feats, _t = parse_reference_topology(rf["name"], data)
+            except Exception:  # noqa: BLE001
+                continue
+            aliases = set(feature_alias_names(feats))
+            if aliases:
+                group_aliases.append((g, aliases))
+        if not group_aliases:
+            return unmatched
+
+        remaining_reads: List[Dict] = []
+        for u in unmatched:
+            f = (u or {}).get("file") or {}
+            if f.get("ext") not in READ_EXTS:
+                remaining_reads.append(u)
+                continue
+            stem = norm_stem(f.get("stem") or f.get("name") or "")
+            matched_groups: List[Tuple[Dict, str]] = []
+            for grp, aliases in group_aliases:
+                hits = _stem_hits(stem, aliases)
+                if len(hits) == 1:
+                    cname, how = next(iter(hits.items()))
+                    matched_groups.append((grp, f"{cname}: {how}"))
+                elif len(hits) > 1:
+                    # 同一图谱内同时撞上多个 CDS，仍可先归入该图谱（具体范围在逐组阶段判歧义）
+                    matched_groups.append((grp, "、".join(sorted(hits)[:3])))
+            if len(matched_groups) == 1:
+                grp, detail = matched_groups[0]
+                grp["reads"].append({"file": f, "how": f"文件名匹配图谱内 CDS（{detail}）"})
+            else:
+                remaining_reads.append(u)
+        return remaining_reads
+
     names = {r["name"] for r in rows if r.get("name")}
     if not names:
         return unmatched
@@ -140,8 +189,6 @@ def rescue_references_by_features(groups: List[Dict], unmatched: List[Dict],
         plasmid, how = match_reference_aliases(
             feature_alias_names(features), names)
         if plasmid is None:
-            # 保留原说明：文件名不匹配 / 同时命中多个质粒这些原因更具体，
-            # 「CDS 名称也没匹配上」不足以替代它
             remaining.append(u)
             continue
         free = [g for g in groups
@@ -151,6 +198,34 @@ def rescue_references_by_features(groups: List[Dict], unmatched: List[Dict],
             continue
         for g in free:
             g["reference"] = {"file": ref_file, "how": how}
+
+    # 开启目的基因模式时：允许多个质粒行按各自 CDS 名共享同一张已上传多基因图谱
+    if cds_mode and all_refs and any(g.get("reference") is None for g in groups):
+        parsed_refs: List[Tuple[Dict, List[str]]] = []
+        for rf in all_refs:
+            data = rf.get("bytes")
+            if data is None and rf.get("path"):
+                data = _read_ref_bytes(rf.get("path"))
+            if not data:
+                continue
+            try:
+                _s, feats, _t = parse_reference_topology(rf["name"], data)
+            except Exception:  # noqa: BLE001
+                continue
+            aliases = feature_alias_names(feats)
+            if aliases:
+                parsed_refs.append((rf, aliases))
+        for g in groups:
+            if g.get("reference") is not None or not g.get("plasmid"):
+                continue
+            cands: List[Tuple[Dict, str]] = []
+            for rf, aliases in parsed_refs:
+                hit, how = match_reference_aliases(aliases, {g["plasmid"]})
+                if hit:
+                    cands.append((rf, how))
+            if len(cands) == 1:
+                rf, how = cands[0]
+                g["reference"] = {"file": rf, "how": how}
     return remaining
 
 
@@ -190,15 +265,19 @@ def _parse_group_reference(ref_file: Dict, max_ref_bp: Optional[int]):
 
 
 def parse_group_references(groups: List[Dict],
-                           max_ref_bp: Optional[int] = None) -> Dict[str, object]:
+                           max_ref_bp: Optional[int] = None,
+                           *,
+                           cds_mode: bool = False) -> Dict[str, object]:
     """预先解析各分组将参与比对的参考图谱，返回 {质粒名: 解析结果或异常}。
 
     只解析「有图谱且有 read」的分组（与 run_batch_groups 的惰性解析范围
-    一致）；结果原样传给 run_batch_groups(ref_cache=...)，不会重复解析。"""
+    一致）；开启 cds_mode 时暂不在预解析处拦截超长参考（交逐组 prepare_scope_mode
+    按 W8 窗口裁剪后再校验上限）；结果原样传给 run_batch_groups(ref_cache=...)。"""
+    cap = None if cds_mode else max_ref_bp
     cache: Dict[str, object] = {}
     for g in groups:
         if g["reference"] and g["reads"] and g["plasmid"] not in cache:
-            cache[g["plasmid"]] = _parse_group_reference(g["reference"], max_ref_bp)
+            cache[g["plasmid"]] = _parse_group_reference(g["reference"], cap)
     return cache
 
 
@@ -224,6 +303,8 @@ def run_batch_groups(
     batch_controls: Optional[List[Optional[Dict]]] = None,
     poly_thresholds: Optional[Dict] = None,
     enzymes=None,
+    cds_mode: bool = False,
+    cds_name: Optional[str] = None,
 ) -> Tuple[List[Dict], Dict[str, Dict]]:
     """逐组跑管线并给出一句话结论，返回 (items, records_by_id)
 
@@ -257,11 +338,15 @@ def run_batch_groups(
             "conclusion": "",
             "analysis_id": None,
             "reference_name": ref_file["file"]["name"] if ref_file else None,
+            "reference_source": ref_file.get("how") if ref_file else None,
+            "reference_from_design": bool(ref_file and ref_file.get("from_design")),
             "reference_length": None,
             "read_count": n_reads,
             "variant_count": 0,
             "pending_count": 0,
             "coverage_percent": None,
+            "target_cds": None,
+            "scope_source": None,
         }
         if ref_file is None and n_reads == 0:
             item["status"] = "not_found"
@@ -271,9 +356,9 @@ def run_batch_groups(
             continue
 
         res = None
-        # W10（PL §C5）：信息表「验证范围」列——按组解析；解析失败的组
-        # 结论回填「范围无法识别」，按未声明口径继续分析，不阻塞其他样品
-        scope_obj, scope_note = None, ""
+        # W10（PL §C5）+ P2 批量目的基因模式：优先级 user（信息表验证范围列）>
+        # cds_target（目的基因模式）> design_insert（历史设计补全插入边界）> 未声明
+        scope_obj, scope_note, cds_note = None, "", ""
         _scope_text = (g.get("scope_text") or "").strip()
         if ref_file and n_reads:
             if deadline is not None and time.monotonic() > deadline:
@@ -285,7 +370,8 @@ def run_batch_groups(
                 continue
             ref_entry = ref_cache.get(plasmid)
             if ref_entry is None:
-                ref_entry = _parse_group_reference(ref_file, max_ref_bp)
+                ref_entry = _parse_group_reference(
+                    ref_file, None if cds_mode else max_ref_bp)
                 ref_cache[plasmid] = ref_entry
             if isinstance(ref_entry, Exception):
                 item["status"] = "failed"
@@ -293,19 +379,52 @@ def run_batch_groups(
                 items.append(item)
                 continue
             ref_seq, features, circular = ref_entry
+            full_ref, full_circular = None, False
             if _scope_text:
                 from core.sanger.scope import resolve_scope
                 scope_obj, scope_note = resolve_scope(
                     _scope_text, features, len(ref_seq), normalize=False)
+            elif cds_mode:
+                import os as _os
+                from core.sanger import cds_extract
+                ref_stem = _os.path.splitext(_os.path.basename(ref_file["file"]["name"]))[0]
+                read_names = [r["file"]["name"] for r in g["reads"]]
+                try:
+                    ref2, feats2, scope_obj, circ2, t_cds = cds_extract.resolve_batch_group_scope(
+                        ref_seq, features, ref_stem, plasmid, read_names,
+                        explicit_name=(cds_name or "").strip() or None,
+                        circular=circular,
+                        max_ref_bp=max_ref_bp or cds_extract.MAX_REF_BP_DEFAULT,
+                    )
+                    item["target_cds"] = t_cds or None
+                    if ref2 is not ref_seq:
+                        full_ref, full_circular = ref_seq, circular
+                    ref_seq, features, circular = ref2, feats2, circ2
+                except cds_extract.CdsResolveError as exc:
+                    cds_note = str(exc)
+                    if exc.candidates:
+                        cds_note += "；可选 CDS：" + "、".join(c["name"] for c in exc.candidates[:6])
+            elif ref_file.get("design_insert_range"):
+                from core.sanger.scope import resolve_scope
+                scope_obj, _ = resolve_scope(
+                    None, [], len(ref_seq),
+                    insert_range=ref_file["design_insert_range"],
+                    infer=True, circular=circular,
+                )
+
+            if max_ref_bp is not None and len(ref_seq) > max_ref_bp:
+                item["status"] = "failed"
+                item["conclusion"] = (
+                    f"分析失败：参考序列过长（{len(ref_seq)} bp > {max_ref_bp} bp）："
+                    "请截取待验证区段后重新分析")
+                items.append(item)
+                continue
+
             # goal v3.1 X5 §3.5：批量路径**不套用**范围记忆——信息表里
             # 一行一个构建，若某行留空就从记忆带出范围，整批会被上一次的
             # 单一范围污染；批量必须逐行显式声明（留空即未声明口径）
             try:
                 ab1s = [(r["file"]["name"], r["file"]["bytes"]) for r in g["reads"]]
-                # goal v3 W7（PL B3）：信息表引物列 → 逐 read 引物映射。
-                # 引物名在 match_files/group_rows 归组时已回填到 read；
-                # 序列经引物库（data/primers/*.yaml）解析，库缺失或查无
-                # 此名时该 read 不进映射（unverified 口径不变）
                 _lib = library_primers()
                 _pmap = {}
                 for _r in g["reads"]:
@@ -319,15 +438,15 @@ def run_batch_groups(
                             "direction": _pr["direction"]}
                 _kw = dict(min_q=min_q, circular=circular, zone_params=zone,
                            primer=(_pmap or None), scope=scope_obj,
+                           full_ref=full_ref, full_circular=full_circular,
                            poly_thresholds=poly_thresholds, enzymes=enzymes,
                            reference_meta=_group_reference_meta(ref_file))
                 res = analyze(ab1s, ref_seq, features, **_kw)
-                # 批内同引物对照（2026-11-11）：登记与结论推迟到全部分组
-                # 第一遍分析完成之后（_finalize_batch_controls）
                 pending.append({"gi": gi, "item": item, "label": label, "ref_seq": ref_seq,
                                 "features": features, "ab1s": ab1s, "kw": _kw,
                                 "res": res, "n_reads": n_reads,
-                                "scope_note": scope_note, "scope_text": _scope_text})
+                                "scope_note": scope_note, "scope_text": _scope_text,
+                                "cds_note": cds_note})
                 items.append(item)
                 continue
             except Exception as e:  # noqa: BLE001 单个质粒失败不阻断批次
@@ -336,6 +455,8 @@ def run_batch_groups(
                 if scope_note:
                     item["conclusion"] = (f"范围无法识别：{_scope_text}"
                                           f"（{scope_note}）。" + item["conclusion"])
+                elif cds_note:
+                    item["conclusion"] = f"目的基因未定位（{cds_note}）。" + item["conclusion"]
                 items.append(item)
                 continue
 
@@ -411,6 +532,12 @@ def _finalize_batch_controls(pending: List[Dict], register: Register,
             records_by_id[aid] = rec
             item["reference_length"] = len(p["ref_seq"])
             item["verdict_status"] = res["verdict"]["status"]
+            _vscope = (res.get("verdict") or {}).get("scope") or {}
+            item["scope_source"] = _vscope.get("source")
+            if not item.get("target_cds") and _vscope.get("source") == "cds_target":
+                _els = _vscope.get("elements") or []
+                if _els:
+                    item["target_cds"] = _els[0]
             confirmed = [v for v in res["variants"] if v.get("confidence") != "low"]
             item["variant_count"] = len(confirmed)
             item["pending_count"] = len(res["variants"]) - len(confirmed)
@@ -425,10 +552,13 @@ def _finalize_batch_controls(pending: List[Dict], register: Register,
         if p["scope_note"]:
             item["conclusion"] = (f"范围无法识别：{p['scope_text']}（{p['scope_note']}）。"
                                   + item["conclusion"])
+        elif p.get("cds_note"):
+            item["conclusion"] = f"目的基因未定位（{p['cds_note']}）。" + item["conclusion"]
 
 
 def batch_payload(items: List[Dict], unmatched: List[Dict], min_q: int,
-                  excel_mode: bool, clone_mode: bool, ignored: List[str]) -> Dict:
+                  excel_mode: bool, clone_mode: bool, ignored: List[str],
+                  *, cds_mode: bool = False) -> Dict:
     """批量结果的对外 JSON（网页端点响应体，也是整理包 批次总览.txt 的数据源）"""
     return {
         "batch_id": f"seqbatch_{uuid.uuid4().hex[:12]}",
@@ -436,6 +566,7 @@ def batch_payload(items: List[Dict], unmatched: List[Dict], min_q: int,
         "min_q": min_q,
         "excel_mode": excel_mode,
         "clone_mode": clone_mode,
+        "cds_mode": bool(cds_mode),
         "items": items,
         "unmatched": [
             {"filename": u["file"].get("name") or str(u["file"]["path"].name),

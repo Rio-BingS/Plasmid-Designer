@@ -236,6 +236,8 @@ async def analyze_sequencing_batch(
     reliable_zone: str = Form(default="", description="read 可信区边界：首端硬区,首端灰区,尾端灰区,尾端硬区（read 坐标 bp），留空用默认 30,60,700,900"),
     poly_thresholds: str = Form(default="", description='大量缺失阈值（二期 10d，可选）：JSON {"count":5,"pct":15,"count_enabled":true,"pct_enabled":true}；留空用默认'),
     enzymes: str = Form(default="", description="设计用酶（二期 10e，可选）：逗号分隔酶名，整批共用；留空时各组依次用参考里的 pd_enzyme 标注、范围两端单切酶、全质粒单切酶"),
+    cds_mode: bool = Form(default=False, description="目的基因模式：全质粒比对，各组以定位到的目的 CDS ± 30bp 接合区为验证范围；缺图谱时优先尝试从本账号历史设计补全"),
+    cds_name: str = Form(default="", description="统一指定的目的 CDS 名称（可选）；留空时按各组参考文件名、质粒名称与 read 文件名自动识别"),
     user: Optional[User] = Depends(get_current_user),
 ):
     """批量测序分析（独立于单样品 /sequencing/analyze 的入口）。
@@ -272,7 +274,8 @@ async def analyze_sequencing_batch(
             _batch_pipeline, reads, refs, ignored, min_q,
             (excel.filename or "信息表.xlsx") if excel is not None else None,
             excel_bytes, user.id if user else None, batch_token, read_limits,
-            zone=zone, poly_thresholds=poly_th, enzymes=enzymes.strip() or None)
+            zone=zone, poly_thresholds=poly_th, enzymes=enzymes.strip() or None,
+            cds_mode=bool(cds_mode), cds_name=cds_name.strip() or None)
 
 @router.get(
     "/sequencing/batches/{batch_id}/report",

@@ -53,10 +53,15 @@ export interface FinalizeResponse<R> {
   data: R | SessionStatus<R>
 }
 
+export interface BatchCdsOptions {
+  mode: boolean
+  name?: string
+}
+
 export interface ChunkedTransport<R> {
   create(manifest: { name: string; size: number }[], excel: File | null): Promise<SessionCreated>
   upload(sessionId: string, files: File[], index: number, token?: string, signal?: AbortSignal): Promise<unknown>
-  finalize(sessionId: string, minQ: number, token?: string, reliableZone?: string): Promise<FinalizeResponse<R>>
+  finalize(sessionId: string, minQ: number, token?: string, reliableZone?: string, cdsOptions?: BatchCdsOptions): Promise<FinalizeResponse<R>>
   status(sessionId: string, token?: string): Promise<SessionStatus<R>>
   abort(sessionId: string, token?: string): Promise<unknown>
 }
@@ -79,6 +84,8 @@ export interface ChunkedOptions {
   pollTimeoutMs?: number
   /** read 可信区边界 "30,60,700,900"（提交分析时随表单发送；空用后端默认） */
   reliableZone?: string
+  /** 批量目的基因模式（开启时全质粒比对，范围聚焦目的 CDS ± 30bp 接合区） */
+  cdsOptions?: BatchCdsOptions
 }
 
 /** 用户取消上传 */
@@ -170,10 +177,15 @@ export async function runChunkedBatch<R>(
     onProgress?.({ phase: 'analyzing', done: chunks.length, total: chunks.length })
     submitted = true
     let resp: FinalizeResponse<R> | null = null
-    // 可信区参数仅在用户改过时随提交发送（未设置时调用签名与此前一致）
-    const finalizeOnce = () => (opts.reliableZone
-      ? transport.finalize(sid, minQ, token, opts.reliableZone)
-      : transport.finalize(sid, minQ, token))
+    // 可选参数仅在显式开启时随提交发送（未设置时保持原有 3 参数调用签名兼容既有 mock）
+    const finalizeOnce = () => {
+      if (opts.cdsOptions?.mode) {
+        return transport.finalize(sid, minQ, token, opts.reliableZone, opts.cdsOptions)
+      }
+      return opts.reliableZone
+        ? transport.finalize(sid, minQ, token, opts.reliableZone)
+        : transport.finalize(sid, minQ, token)
+    }
     try {
       resp = await finalizeOnce()
     } catch (e: any) {

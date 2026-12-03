@@ -35,6 +35,9 @@ def _design_columns(data: Dict[str, Any]) -> Dict[str, Any]:
     for key in _DESIGN_COLUMN_FIELDS:
         if key in data and data[key] is not None:
             fields[key] = data[key]
+    pname = data.get("plasmid_name") or data.get("sequence_name")
+    if pname:
+        fields["sequence_name"] = str(pname)
     feats = data.get("construct_features")
     if feats:
         fields["construct_features"] = json.dumps(feats, ensure_ascii=False)
@@ -69,7 +72,7 @@ class DBDesignStore(DesignStoreBase):
                     id=design_id,
                     input_sequence=data.get("input_sequence", ""),
                     sequence_type=data.get("sequence_type", "amino_acid"),
-                    sequence_name=data.get("sequence_name", "insert"),
+                    sequence_name=columns.pop("sequence_name", None) or data.get("sequence_name") or data.get("plasmid_name") or "insert",
                     vector_id=data.get("vector_id", "pET-28a"),
                     cloning_method=data.get("cloning_method", "gibson"),
                     **columns,
@@ -192,6 +195,24 @@ class DBDesignStore(DesignStoreBase):
         finally:
             db.close()
 
+    def list_designs_by_user(self, user_id: str, limit: int = 500) -> List[Dict[str, Any]]:
+        if not user_id:
+            return []
+        from app.database import SessionLocal
+        from app.database.models import DesignDB
+        db = SessionLocal()
+        try:
+            designs = (
+                db.query(DesignDB)
+                .filter(DesignDB.user_id == user_id)
+                .order_by(DesignDB.created_at.desc())
+                .limit(limit)
+                .all()
+            )
+            return [self._db_to_dict(d) for d in designs]
+        finally:
+            db.close()
+
     def _db_to_dict(self, design) -> Dict[str, Any]:
         """将 ORM 对象转换为字典（补齐 DesignResult 必填字段，保证可回载）"""
         created_at = design.created_at or utcnow_naive()
@@ -239,6 +260,11 @@ class DBDesignStore(DesignStoreBase):
             # 完成态设计属主变 None，被 _can_access 当成匿名公开记录
             "user_id": design.user_id,
             "clone_protocol": design.clone_protocol,
+            "plasmid_name": (
+                design.sequence_name
+                if getattr(design, "sequence_name", None) and design.sequence_name != "insert"
+                else None
+            ),
         }
 
 

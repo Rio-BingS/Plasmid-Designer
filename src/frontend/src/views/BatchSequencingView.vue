@@ -131,6 +131,9 @@ function onExcelPick(e: Event) {
 const minQ = ref(20)
 // read 可信区边界（首端硬区/灰区、尾端灰区/硬区），高级参数里可调
 const reliableZone = ref<ReliableZone>({ ...DEFAULT_RELIABLE_ZONE })
+// 目的基因（CDS）模式：全质粒比对，范围聚焦目标 CDS ± 30bp 接合区；缺图谱优先从本账号历史设计补全
+const cdsMode = ref(false)
+const cdsName = ref('')
 const analyzing = ref(false)
 const result = ref<SequencingBatchResult | null>(null)
 
@@ -207,6 +210,7 @@ async function runBatch() {
     result.value = await analyzeSequencingBatchChunked(files.value, excelFile.value, minQ.value, {
       signal: controller.signal,
       reliableZone: reliableZoneFormValue(reliableZone.value),
+      cdsOptions: cdsMode.value ? { mode: true, name: cdsName.value.trim() || undefined } : undefined,
       onProgress: (p) => { progress.value = p }
     })
     uploadOpen.value = false
@@ -269,6 +273,7 @@ const reviewSummary = computed(() => {
 
 // 克隆模式：信息表带「克隆号」列，同一质粒的每个克隆独立成行
 const cloneMode = computed(() => (result.value?.items ?? []).some((it) => !!it.clone))
+const hasTargetCds = computed(() => Boolean(result.value?.cds_mode || (result.value?.items ?? []).some((it) => !!it.target_cds)))
 const plasmidCount = computed(() => new Set((result.value?.items ?? []).map((it) => it.plasmid)).size)
 
 // 宽屏筛选、搜索与快速预检状态
@@ -285,6 +290,7 @@ const filteredItems = computed(() => {
     if (!q) return true
     return (it.plasmid || '').toLowerCase().includes(q)
       || (it.clone || '').toLowerCase().includes(q)
+      || (it.target_cds || '').toLowerCase().includes(q)
       || (it.conclusion || '').toLowerCase().includes(q)
       || (it.reference_name || '').toLowerCase().includes(q)
   })
@@ -388,6 +394,31 @@ async function downloadReport() {
         <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
       </div>
 
+      <div class="cds-mode-bar" data-testid="batch-cds-mode-bar">
+        <div class="cds-mode-row">
+          <span class="cds-mode-title">验证范围模式：</span>
+          <button type="button" class="scope-mode-pill" :class="{ active: !cdsMode }"
+                  data-testid="batch-default-mode-btn" @click="cdsMode = false">
+            默认（信息表范围列 / 实测区段）
+          </button>
+          <button type="button" class="scope-mode-pill" :class="{ active: cdsMode }"
+                  data-testid="batch-cds-mode-btn" @click="cdsMode = true">
+            目的基因（CDS）模式
+          </button>
+        </div>
+        <div v-if="cdsMode" class="cds-mode-detail">
+          <label class="cds-name-label">
+            统一指定目的 CDS 名（可选）：
+            <input v-model="cdsName" type="text" class="cds-name-input"
+                   data-testid="batch-cds-name-input"
+                   placeholder="留空则按各质粒名 / 图谱名 / read 名自动定位" />
+          </label>
+          <p class="cds-mode-hint">
+            全质粒比对、不裁剪参考，判定聚焦目标 CDS ± 30 bp 接合区（信息表填写了「验证范围」列的行优先采用该列）；文件夹缺图谱时自动尝试从当前账号同名历史设计补全参考。
+          </p>
+        </div>
+      </div>
+
       <details class="advanced">
         <summary>高级参数</summary>
         <label>末端修剪 Q 阈值（0-60，默认 20）<input type="number" v-model.number="minQ" min="0" max="60" @change="normalizeMinQ" /></label>
@@ -415,7 +446,7 @@ async function downloadReport() {
           <span class="step-no">②</span>
           <h2>结论总览</h2>
           <span class="mode-chip">
-            {{ result.clone_mode ? '信息表 · 克隆模式' : result.excel_mode ? '按信息表归组' : '按文件名归组' }}
+            {{ result.clone_mode ? '信息表 · 克隆模式' : result.excel_mode ? '按信息表归组' : '按文件名归组' }}{{ result.cds_mode ? ' · 目的基因模式' : '' }}
           </span>
         </div>
 
@@ -463,7 +494,7 @@ async function downloadReport() {
           <div class="batch-table-wrap">
             <table class="seq-table">
               <thead>
-                <tr><th>质粒</th><th v-if="cloneMode">克隆</th><th>图谱</th><th>reads</th><th>覆盖</th><th>确证差异</th><th>一句话结论</th><th>操作</th></tr>
+                <tr><th>质粒</th><th v-if="cloneMode">克隆</th><th>图谱</th><th v-if="hasTargetCds">目的基因</th><th>reads</th><th>覆盖</th><th>确证差异</th><th>一句话结论</th><th>操作</th></tr>
               </thead>
               <tbody>
                 <tr v-for="(it, i) in filteredItems" :key="`${it.plasmid}-${it.clone || ''}-${i}`"
@@ -474,7 +505,14 @@ async function downloadReport() {
                     {{ it.plasmid }}
                   </td>
                   <td v-if="cloneMode" class="mono">{{ it.clone }}</td>
-                  <td class="mono">{{ it.reference_name || '—' }}</td>
+                  <td class="mono">
+                    {{ it.reference_name || '—' }}
+                    <span v-if="it.reference_from_design" class="design-rescue-tag" :title="it.reference_source || '由本账号历史设计自动补全'">设计补全</span>
+                  </td>
+                  <td v-if="hasTargetCds" class="mono">
+                    <span v-if="it.target_cds" class="target-cds-tag">{{ it.target_cds }}</span>
+                    <span v-else>—</span>
+                  </td>
                   <td class="mono">{{ it.read_count }}</td>
                   <td class="cov-cell">
                     <template v-if="it.coverage_percent != null">
@@ -511,7 +549,13 @@ async function downloadReport() {
             <div class="bp-metrics">
               <div class="bp-metric">
                 <span class="bp-label">参考图谱</span>
-                <span class="bp-val mono">{{ selectedItem.reference_name || '缺失' }}</span>
+                <span class="bp-val mono" :title="selectedItem.reference_source || undefined">
+                  {{ selectedItem.reference_name || '缺失' }}<template v-if="selectedItem.reference_from_design">（设计补全）</template>
+                </span>
+              </div>
+              <div v-if="selectedItem.target_cds" class="bp-metric">
+                <span class="bp-label">目的基因（CDS）</span>
+                <span class="bp-val mono">{{ selectedItem.target_cds }}</span>
               </div>
               <div class="bp-metric">
                 <span class="bp-label">Reads / 覆盖</span>
@@ -679,6 +723,35 @@ async function downloadReport() {
 .clear-btn:hover { background: #FDE8E8; border-color: #E8A5A5; }
 .stage-empty { font-size: 0.85rem; color: var(--text-secondary, #999); margin: 0.25rem 0 0; }
 .error-msg { color: #c0392b; font-size: 0.85rem; margin-top: 0.5rem; }
+
+.cds-mode-bar {
+  margin-top: 0.75rem; padding: 0.6rem 0.85rem; border-radius: 8px;
+  background: #F8FAFC; border: 1px solid #E2E8F0;
+}
+.cds-mode-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
+.cds-mode-title { font-size: 0.83rem; font-weight: 600; color: #334155; }
+.scope-mode-pill {
+  border: 1px solid #CBD5E1; background: #FFF; color: #475569; border-radius: 999px;
+  padding: 0.22rem 0.75rem; font-size: 0.79rem; cursor: pointer; transition: all 0.15s;
+}
+.scope-mode-pill.active {
+  background: #EFF6FF; border-color: #2563EB; color: #1D4ED8; font-weight: 600;
+}
+.cds-mode-detail { margin-top: 0.5rem; display: flex; flex-direction: column; gap: 0.3rem; }
+.cds-name-label { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; font-size: 0.82rem; color: #334155; }
+.cds-name-input {
+  border: 1px solid #CBD5E1; border-radius: 6px; padding: 0.22rem 0.55rem;
+  font-size: 0.8rem; min-width: 260px; background: #FFF;
+}
+.cds-mode-hint { margin: 0; font-size: 0.76rem; color: #64748B; line-height: 1.45; }
+.design-rescue-tag {
+  display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 4px;
+  font-size: 0.7rem; background: #FEF3C7; color: #92400E; border: 1px solid #FDE68A;
+}
+.target-cds-tag {
+  display: inline-block; padding: 1px 7px; border-radius: 5px;
+  font-size: 0.76rem; font-weight: 600; color: #1D4ED8; background: #EFF6FF; border: 1px solid #DBEAFE;
+}
 
 .advanced { margin-top: 0.75rem; font-size: 0.85rem; text-align: left; display: inline-block; }
 .advanced label { display: block; margin: 0.35rem 0; }

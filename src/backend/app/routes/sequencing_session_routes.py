@@ -253,7 +253,8 @@ def _set_running(sid: str) -> None:
 
 def _finalize_sync(sid: str, min_q: int, owner_id: Optional[str],
                    read_limits: Dict, zone=None, poly_thresholds=None,
-                   enzymes=None) -> Dict:
+                   enzymes=None, cds_mode: bool = False,
+                   cds_name: Optional[str] = None) -> Dict:
     """同步：暂存文件 → 与单请求入口相同的归类与批量管线。
 
     测序/图谱文件不整批读入内存：条目内容按需从磁盘读取（逐组比对、
@@ -269,7 +270,7 @@ def _finalize_sync(sid: str, min_q: int, owner_id: Optional[str],
     return sr._batch_pipeline(reads, refs, ignored, min_q, excel_name, excel_bytes,
                               owner_id, batch_token, read_limits, max_files=None,
                               zone=zone, poly_thresholds=poly_thresholds,
-                              enzymes=enzymes)
+                              enzymes=enzymes, cds_mode=cds_mode, cds_name=cds_name)
 
 
 def _finish(sid: str, outcome: Dict) -> None:
@@ -288,14 +289,15 @@ def _finish(sid: str, outcome: Dict) -> None:
 
 async def _finalize_job(sid: str, min_q: int, owner_id: Optional[str],
                         read_limits: Dict, zone=None, poly_thresholds=None,
-                        enzymes=None) -> None:
+                        enzymes=None, cds_mode: bool = False,
+                        cds_name: Optional[str] = None) -> None:
     outcome: Dict
     try:
         async with sr._heavy_slot(timeout=FINALIZE_QUEUE_TIMEOUT):
             await run_in_threadpool(_set_running, sid)
             payload = await run_in_threadpool(_finalize_sync, sid, min_q, owner_id,
                                               read_limits, zone, poly_thresholds,
-                                              enzymes)
+                                              enzymes, cds_mode, cds_name)
         outcome = {"state": store.DONE, "result": payload}
     except HTTPException as e:
         outcome = {"state": store.FAILED,
@@ -330,6 +332,8 @@ async def finalize_batch_session(
     reliable_zone: str = Form(default="", description="read 可信区边界：首端硬区,首端灰区,尾端灰区,尾端硬区（bp），留空用默认 30,60,700,900"),
     poly_thresholds: str = Form(default="", description='大量缺失阈值（二期 10d，可选）：JSON {"count":5,"pct":15,"count_enabled":true,"pct_enabled":true}；留空用默认'),
     enzymes: str = Form(default="", description="设计用酶（二期 10e，可选）：逗号分隔酶名，整批共用"),
+    cds_mode: bool = Form(default=False, description="目的基因模式：全质粒比对，各组以目的 CDS ± 30bp 接合区为验证范围"),
+    cds_name: str = Form(default="", description="统一指定的目的 CDS 名称（可选）"),
     user: Optional[User] = Depends(get_current_user),
 ):
     """提交分析。限时内完成 → 200 + 与 /sequencing/analyze-batch 相同的响应体；
@@ -345,7 +349,8 @@ async def finalize_batch_session(
         raise _http(e)
     task = asyncio.create_task(
         _finalize_job(session_id, min_q, user.id if user else None, read_limits, zone,
-                     poly_th, enzymes.strip() or None))
+                     poly_th, enzymes.strip() or None, bool(cds_mode),
+                     cds_name.strip() or None))
     _JOBS[session_id] = task
     task.add_done_callback(lambda _t, sid=session_id: _JOBS.pop(sid, None))
     try:
