@@ -8,6 +8,20 @@
 
 ## [Unreleased]
 
+## [2.37.0-alpha.9] - 2026-12-03
+
+> 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.8`。
+> 本版将单样品「目的基因（CDS）范围模式」推广至批量测序页，并支持从当前账号已完成历史设计自动补全缺失图谱。
+
+### 新增
+
+- **批量测序目的基因（CDS）范围模式（P2）**：`/sequencing/analyze-batch` 与分块会话 `/sequencing/batch-sessions/{id}/finalize` 新增可选 `cds_mode` / `cds_name` 参数，前端 `BatchSequencingView.vue` 新增验证范围模式切换与目的基因列展示。各组复用 `cds_extract.prepare_scope_mode` 全质粒按真实拓扑比对，判定聚焦目标 CDS ± 30 bp 接合区（信息表「验证范围」列优先，`user > cds_target`）；无法唯一定位的分组优雅降级并在一句话结论前置提示，不阻断整批。
+- **批量测序缺图谱历史设计自动补全**：当交付文件夹缺少 `.gb`/`.dna` 参考图谱时，已登录请求自动从当前账号（严格多租户隔离、同名异序列歧义不猜）已完成的同名设计记录生成完整 GenBank 参考参与分析并写入下载整理包；支持带信息表缺图谱补全与无信息表纯 `.ab1` 目的基因自动归组。
+
+### 修复
+
+- **非克隆信息表「验证范围」列透传修复**：`plasmid_groups` 补齐 `scope_text` 字段拷贝，使非克隆模式 Excel 信息表中的「验证范围」列与克隆模式一致生效。
+
 ## [2.37.0-alpha.8] - 2026-12-03
 
 > 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.7`。
@@ -2292,7 +2306,8 @@
 - 设计/批量/测序分析记录属主校验；验证码防爆破与并发注册竞态。
 - FormData 上传 422；负链 CDS 密码子注释方向；ab1 通道映射。
 
-[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.8...HEAD
+[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.9...HEAD
+[2.37.0-alpha.9]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.8...v2.37.0-alpha.9
 [2.37.0-alpha.8]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.7...v2.37.0-alpha.8
 [2.37.0-alpha.7]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.6...v2.37.0-alpha.7
 [2.37.0-alpha.6]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.5...v2.37.0-alpha.6
