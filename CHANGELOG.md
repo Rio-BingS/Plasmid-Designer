@@ -8,6 +8,38 @@
 
 ## [Unreleased]
 
+## [2.37.0-alpha.6] - 2026-12-03
+
+> 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.5`。
+> 本版将原挂于本地 `stash@{0}` 的 2026-11-18 全项目审核修复去重合并收口，不改变
+> 测序判定口径（`SANGER_ALGO_VERSION` 保持 `v17`）。
+
+### 修复
+
+- **批量对照拓扑判据（P1）**：`batch_control._same_primer` 对线性参考不再按环状
+  算绕原点最短距离（避免参考两端相差约整圈的两组 read 被误判为同引物对照，导致
+  克隆特异混合峰被降级成「批次背景」漏报）；环状参考行为不变。
+- **批量轮询网络容错（P1）**：`chunkedUpload` 在 `202` 轮询期间对瞬时网络错误与
+  `5xx`/`429` 执行有限重试与退避，避免单次抖动导致整批结果与匿名访问令牌不可达。
+- **判读存档缓存竞态**：范围重算、复核确认与 poly 阈值重判三个端点改为在私有
+  浅拷贝上重算，落库成功后持 `_STORE_LOCK` 整体写回 `_ANALYSES`，消除并发读取
+  半更新状态。
+- **删户隐私边界**：`delete_user` 改为随户级联删除名下设计与批量任务（含引物、
+  警告、错误与关联行），不再将 `user_id` 置空变成任何人凭 ID 可读的无属主记录；
+  载体库共享记录维持置空保留。
+- **限流与请求体中间件清理**：限流端点表将 `/api/auth/verify`、`/api/auth/resend-code`
+  更正为真实路由 `verify-email` / `resend-verification`；`map_body_limit` 移除
+  不存在的 `/api/batch/*` 死分支（保留 `/api/design/batch/*` 8 MB 上限）。
+- **证据包与前端健壮性**：`evidence_pack.render_site_svg` 碱基文本做 HTML 转义；
+  前端分析页酶切/兼容性检查、测序面板范围预设与重算/复核/阈值重判补请求代次及
+  `analysis_id` 守卫；证据包与共识导出失败显式提示；批量测序页徽标优先直查
+  `verdict_status`；`validatePolyThresholds` 补布尔开关类型校验。
+
+### 变更
+
+- `deploy/docker/.env.example` 补齐测序分块、会话 TTL、磁盘水位、整理包缓存、
+  并发排队与记录保留上限等 14 个运维旋钮，默认值与后端配置一致。
+
 ## [2.37.0-alpha.5] - 2026-12-03
 
 > 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.4`。
@@ -2216,7 +2248,8 @@
 - 设计/批量/测序分析记录属主校验；验证码防爆破与并发注册竞态。
 - FormData 上传 422；负链 CDS 密码子注释方向；ab1 通道映射。
 
-[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.5...HEAD
+[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.6...HEAD
+[2.37.0-alpha.6]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.5...v2.37.0-alpha.6
 [2.37.0-alpha.5]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.4...v2.37.0-alpha.5
 [2.37.0-alpha.4]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.3...v2.37.0-alpha.4
 [2.37.0-alpha.3]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.2...v2.37.0-alpha.3
