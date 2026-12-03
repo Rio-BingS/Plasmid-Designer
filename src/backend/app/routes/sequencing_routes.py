@@ -153,6 +153,8 @@ MAX_BATCH_CACHE_TOTAL_BYTES = int(os.environ.get(
 # 超出的请求排队，等待超过 HEAVY_QUEUE_TIMEOUT 秒返回 503
 MAX_CONCURRENT_ALIGNMENTS = max(1, int(os.environ.get(
     "SEQUENCING_MAX_CONCURRENT", str(max(2, (os.cpu_count() or 2) // 2)))))
+MAX_CONCURRENT_PERSISTS = max(2, int(os.environ.get(
+    "SEQUENCING_MAX_PERSIST_CONCURRENT", str(max(2, MAX_CONCURRENT_ALIGNMENTS)))))
 HEAVY_QUEUE_TIMEOUT = float(os.environ.get("SEQUENCING_QUEUE_TIMEOUT", "30"))
 
 
@@ -172,6 +174,8 @@ BATCH_COMPUTE_BUDGET_MBP = _env_float("SEQUENCING_BATCH_COMPUTE_BUDGET_MBP", 50)
 # 返回。只在组与组之间检查（工作线程无法安全中断），0 关闭
 BATCH_SOFT_TIMEOUT = _env_float("SEQUENCING_BATCH_SOFT_TIMEOUT", 1800)
 _HEAVY_SEMAPHORES: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+_PERSIST_SEMAPHORES: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+_PENDING_PERSIST_IDS: set = set()
 
 
 def _heavy_semaphore() -> asyncio.Semaphore:
@@ -184,15 +188,25 @@ def _heavy_semaphore() -> asyncio.Semaphore:
     return sem
 
 
+def _persist_semaphore() -> asyncio.Semaphore:
+    """分析结果落库（峰图 zlib 压缩 + DB 提交）专用并发闸，不占用重型比对槽（KNOWN_ISSUES #18）"""
+    loop = asyncio.get_running_loop()
+    sem = _PERSIST_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(MAX_CONCURRENT_PERSISTS)
+        _PERSIST_SEMAPHORES[loop] = sem
+    return sem
+
+
 @asynccontextmanager
 async def _heavy_slot(timeout: Optional[float] = None):
     """占用一个并发槽；排队超时（缺省 HEAVY_QUEUE_TIMEOUT）返回 503。
 
     分块上传的后台 finalize 不占着 HTTP 连接，可传入更长的排队时限。
 
-    审查 02 M5：上传字节读入内存、Excel 解析、记录落库（json+zlib+DB）、
-    峰图回灌解压、整理包打包与比对同属重型内存/CPU 阶段，都须在槽内完成，
-    否则并发闸只限住了比对本身，少量并发请求仍可打满内存。"""
+    审查 02 M5 + KNOWN_ISSUES #18：上传字节读入内存、Excel 解析、峰图回灌解压、
+    整理包打包与比对在重型槽内完成；记录落库（json+zlib+DB）拆入独立的
+    _persist_slot，避免大批量落库期间长期占住单核 VPS 的比对槽。"""
     sem = _heavy_semaphore()
     try:
         await asyncio.wait_for(
@@ -200,6 +214,23 @@ async def _heavy_slot(timeout: Optional[float] = None):
     except asyncio.TimeoutError:
         raise HTTPException(status_code=503,
                             detail="测序分析任务繁忙，请稍后重试",
+                            headers={"Retry-After": "30"})
+    try:
+        yield
+    finally:
+        sem.release()
+
+
+@asynccontextmanager
+async def _persist_slot(timeout: Optional[float] = None):
+    """占用一个落库并发槽；独立于 _heavy_slot 控制峰图压缩与 DB 落库并发度。"""
+    sem = _persist_semaphore()
+    try:
+        await asyncio.wait_for(
+            sem.acquire(), timeout=HEAVY_QUEUE_TIMEOUT if timeout is None else timeout)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=503,
+                            detail="测序结果保存队列繁忙，请稍后重试",
                             headers={"Retry-After": "30"})
     try:
         yield
@@ -343,9 +374,12 @@ def _enforce_caps_locked() -> None:
         return
     ordered = sorted(_ANALYSES, key=lambda aid: _ANALYSES[aid].get("_created_ts", 0))
     while len(ordered) > MAX_STORED:
-        del _ANALYSES[ordered.pop(0)]
+        victim = ordered.pop(0)
+        if victim in _PENDING_PERSIST_IDS:
+            continue
+        del _ANALYSES[victim]
     for aid in ordered[:max(0, len(ordered) - MAX_TRACE_STORED)]:
-        if _ANALYSES[aid].get("_trace_data"):
+        if aid not in _PENDING_PERSIST_IDS and _ANALYSES[aid].get("_trace_data"):
             _ANALYSES[aid]["_trace_data"] = {}
 
 
@@ -440,13 +474,44 @@ def _run_full_analysis(
     return result
 
 
+def _persist_records(records: List[Dict]) -> None:
+    """将已写入内存缓存的分析记录持久化落库（含峰图压缩与范围记忆），并在完成后恢复容量水位。"""
+    for record in records:
+        aid = record.get("analysis_id")
+        try:
+            sequencing_store.persist_record(record)
+            _vd_scope = (record.get("verdict") or {}).get("scope") or {}
+            if _vd_scope.get("declared"):
+                sequencing_store.save_scope_memory(
+                    record.get("reference", ""), _vd_scope, record.get("owner_id"))
+        finally:
+            if aid:
+                with _STORE_LOCK:
+                    _PENDING_PERSIST_IDS.discard(aid)
+                    _enforce_caps_locked()
+
+
+def _discard_pending_persists(records: List[Dict]) -> None:
+    if not records:
+        return
+    with _STORE_LOCK:
+        for rec in records:
+            aid = rec.get("analysis_id")
+            if aid:
+                _PENDING_PERSIST_IDS.discard(aid)
+        _enforce_caps_locked()
+
+
 def _register_analysis(sample_name: str, reference: str, features: List[Dict], result: Dict,
                        owner_id: Optional[str] = None,
-                       access_token: Optional[str] = None
+                       access_token: Optional[str] = None,
+                       defer_persist: bool = False,
                        ) -> Tuple[str, Optional[str], Dict]:
     """把一次完整分析写入内存存储（单样品与批量共用），返回 (analysis_id, access_token, record)
 
     record 一并返回：打包等后续步骤直接用它，不必回查全局 dict（终审 C-07）。
+    defer_persist=True 时仅登记内存并标记待落库，由调用方在释放 _heavy_slot 后经
+    _persist_slot 调用 _persist_records 落库（KNOWN_ISSUES #18）。
 
     批量克隆模式一次可产生上百条记录：分析记录本体（变体/共识/比对）很小，
     上限放宽到 MAX_STORED；峰图原始数据（四通道全分辨率采样）体积大，
@@ -484,15 +549,12 @@ def _register_analysis(sample_name: str, reference: str, features: List[Dict], r
     # 未决位点），随记录下发供前端复核卡片与批量页汇总；确认后重算时刷新
     record["review_queue"] = review.build_queue_for_record(record)
     with _STORE_LOCK:  # 终审 C-07：登记 + 容量淘汰整体串行
+        if defer_persist:
+            _PENDING_PERSIST_IDS.add(analysis_id)
         _ANALYSES[analysis_id] = record
         _enforce_caps_locked()
-    sequencing_store.persist_record(record)  # 持久化：重启/过期后仍可回看（峰图压缩落库）
-    # 范围记忆（goal v3 W11）：参考指纹 → 最近一次使用的声明范围——
-    # 同一质粒再次分析时自动带出（单样品入口；批量/设计流各自接线）。
-    # 只存声明过的 scope（measured 未声明不记忆），失败已在 save 侧留痕
-    _vd_scope = (result.get("verdict") or {}).get("scope") or {}
-    if _vd_scope.get("declared"):
-        sequencing_store.save_scope_memory(reference, _vd_scope, owner_id)
+    if not defer_persist:
+        _persist_records([record])
     return analysis_id, access_token, record
 
 
@@ -509,7 +571,29 @@ def _analyze_and_register(
     enzymes=None,
     reference_meta: Optional[Dict] = None,
 ) -> Tuple[Dict, Optional[str]]:
-    """同步：全自动分析 + 登记落库 + 摘要（调用方负责并发闸与线程池）"""
+    """同步：全自动分析 + 登记落库 + 摘要（兼容直调）"""
+    summary, access_token, record = _analyze_and_register_deferred(
+        reference, sample_name, features, ab1_blobs, min_q, allow_decompose,
+        circular, owner_id, zone, primer, scope, full_ref, full_circular,
+        poly_thresholds, enzymes, reference_meta)
+    _persist_records([record])
+    return summary, access_token
+
+
+def _analyze_and_register_deferred(
+    reference: str, sample_name: str, features: List[Dict],
+    ab1_blobs: List[Tuple[str, bytes]], min_q: int, allow_decompose: bool,
+    circular: bool, owner_id: Optional[str],
+    zone: Optional[ZoneParams] = None,
+    primer: Optional[Dict] = None,
+    scope=None,
+    full_ref: Optional[str] = None,
+    full_circular: bool = False,
+    poly_thresholds: Optional[Dict] = None,
+    enzymes=None,
+    reference_meta: Optional[Dict] = None,
+) -> Tuple[Dict, Optional[str], Dict]:
+    """同步：全自动分析 + 登记内存（不落库，返回 record 供槽外持久化）"""
     result = _run_full_analysis(reference, sample_name, features, ab1_blobs,
                                 min_q, allow_decompose, circular, zone,
                                 primer=primer, scope=scope, full_ref=full_ref,
@@ -517,8 +601,9 @@ def _analyze_and_register(
                                 poly_thresholds=poly_thresholds,
                                 enzymes=enzymes, reference_meta=reference_meta)
     _aid, access_token, record = _register_analysis(
-        sample_name, reference, features, result, owner_id=owner_id)
-    return _summary(record), access_token
+        sample_name, reference, features, result, owner_id=owner_id,
+        defer_persist=True)
+    return _summary(record), access_token, record
 
 
 async def _analyze_endpoint(
@@ -550,14 +635,21 @@ async def _analyze_endpoint(
                    "请截取待验证区段后重新分析（局部比对开销随参考长度线性增长）")
     if not files or len(files) > MAX_FILES:  # 数量校验先于占槽
         raise HTTPException(status_code=400, detail=f"请上传 1-{MAX_FILES} 个 .ab1 文件")
-    # 审查 02 M5：读入/比对/登记落库同一并发槽；同步部分移交线程池
+    # KNOWN_ISSUES #18：读入与比对在 _heavy_slot 内完成；落库移入独立 _persist_slot，
+    # 比对一结束即释放重型比对槽供后续任务进入
     async with _heavy_slot():
         ab1_blobs = await _read_ab1_files(files)
-        summary, access_token = await run_in_threadpool(
-            _analyze_and_register, reference, sample_name, features, ab1_blobs,
+        summary, access_token, record = await run_in_threadpool(
+            _analyze_and_register_deferred, reference, sample_name, features, ab1_blobs,
             min_q, allow_decompose, circular, user.id if user else None, zone,
             primer, scope, full_ref, full_circular, poly_thresholds,
             enzymes, reference_meta)
+    try:
+        async with _persist_slot():
+            await run_in_threadpool(_persist_records, [record])
+    except BaseException:
+        await run_in_threadpool(_discard_pending_persists, [record])
+        raise
     if access_token:
         # 匿名创建：令牌只随创建响应下发一次（前端存会话供后续读取/导出/删除）
         summary["access_token"] = access_token
@@ -579,6 +671,7 @@ def _run_batch(
     max_files=_DEFAULT_MAX_FILES, zone: Optional[ZoneParams] = None,
     poly_thresholds: Optional[Dict] = None, enzymes=None,
     cds_mode: bool = False, cds_name: Optional[str] = None,
+    defer_persist: bool = False,
 ) -> Tuple[Dict, List[Dict], List[Dict], Dict[str, Dict]]:
     """同步执行批量分析（调用方负责移交线程池）：归组 → 逐组跑管线 → 一句话结论"""
     from app.sequencing_design_rescue import rescue_missing_references_from_designs
@@ -595,7 +688,8 @@ def _run_batch(
     def _register(label: str, ref_seq: str, features: List[Dict], res: Dict):
         aid, _tok, rec = _register_analysis(
             label, ref_seq, features, res,
-            owner_id=owner_id, access_token=access_token)
+            owner_id=owner_id, access_token=access_token,
+            defer_persist=defer_persist)
         return aid, rec
 
     # 图谱只解析一次：预算估算与逐组比对共用同一份解析结果
@@ -795,6 +889,76 @@ def _entry_size(entry: Dict) -> int:
     return len(entry["bytes"])
 
 
+def _batch_pipeline_deferred(
+    reads: List[Dict], refs: List[Dict], ignored: List[str], min_q: int,
+    excel_name: Optional[str], excel_bytes: Optional[bytes],
+    owner_id: Optional[str], batch_token: Optional[str],
+    read_limits: Optional[Dict] = None, max_files=_DEFAULT_MAX_FILES,
+    zone: Optional[ZoneParams] = None,
+    poly_thresholds: Optional[Dict] = None,
+    enzymes=None,
+    cds_mode: bool = False,
+    cds_name: Optional[str] = None,
+) -> Tuple[Dict, List[Dict]]:
+    """同步：信息表解析 → 批量分析（仅登记内存） → 整理包打包，返回 (payload, 待落库 records)"""
+    excel_pack = None
+    excel_rows = None
+    if excel_bytes is not None:
+        cols, excel_rows = _load_batch_excel(excel_bytes)
+        excel_pack = (excel_name, excel_bytes, cols, excel_rows)
+
+    payload, groups, raw_unmatched, records_by_id = _run_batch(
+        reads, refs, excel_rows, ignored, min_q,
+        owner_id=owner_id, access_token=batch_token, read_limits=read_limits,
+        max_files=max_files, zone=zone, poly_thresholds=poly_thresholds,
+        enzymes=enzymes, cds_mode=cds_mode, cds_name=cds_name,
+        defer_persist=True)
+    pending_records = list(records_by_id.values())
+    try:
+        if batch_token:
+            payload["access_token"] = batch_token
+
+        # 整理包（离线脚本产物的网页版）：按上传原始字节现场打包并缓存，15 分钟内
+        # 可重复下载。体积超上限时跳过打包（report_ready=False，前端不显示下载入口）
+        total_bytes = sum(_entry_size(e["file"])
+                          for g in groups
+                          for e in ([g["reference"]] if g["reference"] else []) + g["reads"])
+        total_bytes += sum(_entry_size(u["file"]) for u in raw_unmatched)
+        report_ready = total_bytes <= min(MAX_BATCH_CACHE_BYTES, MAX_BATCH_CACHE_TOTAL_BYTES)
+        payload["report_ready"] = report_ready
+        if report_ready:
+            excel_original = excel_filled = None
+            if excel_pack:
+                excel_name, excel_original, cols, rows = excel_pack
+                # 回填需要可写的完整工作簿：只在真正打包时加载，用完即弃
+                excel_filled = backfill_excel(open_excel_for_write(excel_original), cols,
+                                              rows, payload["items"], payload["clone_mode"],
+                                              records=records_by_id)
+            # 终审 C-07：打包所需的记录来自本次 _run_batch 的直接产物
+            # （records_by_id），不再事后回查全局 dict——回查会在记录被
+            # 并发淘汰时 KeyError
+            zip_bytes = build_batch_zip(payload, groups, raw_unmatched, excel_name,
+                                        excel_original, excel_filled, records_by_id)
+            saved = batch_report_store.save(payload["batch_id"], zip_bytes, {
+                "created_ts": time.time(),
+                "zip_name": datetime.now().strftime("测序整理_%Y%m%d_%H%M"),
+                # 终审 B-03：整理包含全部原始 .ab1 与图谱，下载绑定创建者；
+                # 匿名批次绑定整批访问令牌
+                "owner_id": owner_id,
+                "access_token_hash": (sequencing_store.hash_access_token(batch_token)
+                                      if batch_token else None),
+            })
+            del zip_bytes
+            # 写入失败（目录不可写/磁盘满）时不提供下载入口，分析结果照常返回
+            payload["report_ready"] = saved
+            # 写入后再淘汰：条数与总字节上限在每次写入后立即恢复
+            _sweep_reports()
+        return payload, pending_records
+    except BaseException:
+        _discard_pending_persists(pending_records)
+        raise
+
+
 def _batch_pipeline(
     reads: List[Dict], refs: List[Dict], ignored: List[str], min_q: int,
     excel_name: Optional[str], excel_bytes: Optional[bytes],
@@ -806,56 +970,13 @@ def _batch_pipeline(
     cds_mode: bool = False,
     cds_name: Optional[str] = None,
 ) -> Dict:
-    """同步：信息表解析 → 批量分析 → 整理包打包（调用方负责并发闸与线程池）"""
-    excel_pack = None
-    excel_rows = None
-    if excel_bytes is not None:
-        cols, excel_rows = _load_batch_excel(excel_bytes)
-        excel_pack = (excel_name, excel_bytes, cols, excel_rows)
-
-    payload, groups, raw_unmatched, records_by_id = _run_batch(
-        reads, refs, excel_rows, ignored, min_q,
-        owner_id=owner_id, access_token=batch_token, read_limits=read_limits,
-        max_files=max_files, zone=zone, poly_thresholds=poly_thresholds,
+    """同步：信息表解析 → 批量分析 → 整理包打包 → 记录落库（兼容直调入口）"""
+    payload, pending_records = _batch_pipeline_deferred(
+        reads, refs, ignored, min_q, excel_name, excel_bytes,
+        owner_id, batch_token, read_limits, max_files=max_files,
+        zone=zone, poly_thresholds=poly_thresholds,
         enzymes=enzymes, cds_mode=cds_mode, cds_name=cds_name)
-    if batch_token:
-        payload["access_token"] = batch_token
-
-    # 整理包（离线脚本产物的网页版）：按上传原始字节现场打包并缓存，15 分钟内
-    # 可重复下载。体积超上限时跳过打包（report_ready=False，前端不显示下载入口）
-    total_bytes = sum(_entry_size(e["file"])
-                      for g in groups
-                      for e in ([g["reference"]] if g["reference"] else []) + g["reads"])
-    total_bytes += sum(_entry_size(u["file"]) for u in raw_unmatched)
-    report_ready = total_bytes <= min(MAX_BATCH_CACHE_BYTES, MAX_BATCH_CACHE_TOTAL_BYTES)
-    payload["report_ready"] = report_ready
-    if report_ready:
-        excel_original = excel_filled = None
-        if excel_pack:
-            excel_name, excel_original, cols, rows = excel_pack
-            # 回填需要可写的完整工作簿：只在真正打包时加载，用完即弃
-            excel_filled = backfill_excel(open_excel_for_write(excel_original), cols,
-                                          rows, payload["items"], payload["clone_mode"],
-                                          records=records_by_id)
-        # 终审 C-07：打包所需的记录来自本次 _run_batch 的直接产物
-        # （records_by_id），不再事后回查全局 dict——回查会在记录被
-        # 并发淘汰时 KeyError
-        zip_bytes = build_batch_zip(payload, groups, raw_unmatched, excel_name,
-                                    excel_original, excel_filled, records_by_id)
-        saved = batch_report_store.save(payload["batch_id"], zip_bytes, {
-            "created_ts": time.time(),
-            "zip_name": datetime.now().strftime("测序整理_%Y%m%d_%H%M"),
-            # 终审 B-03：整理包含全部原始 .ab1 与图谱，下载绑定创建者；
-            # 匿名批次绑定整批访问令牌
-            "owner_id": owner_id,
-            "access_token_hash": (sequencing_store.hash_access_token(batch_token)
-                                  if batch_token else None),
-        })
-        del zip_bytes
-        # 写入失败（目录不可写/磁盘满）时不提供下载入口，分析结果照常返回
-        payload["report_ready"] = saved
-        # 写入后再淘汰：条数与总字节上限在每次写入后立即恢复
-        _sweep_reports()
+    _persist_records(pending_records)
     return payload
 
 

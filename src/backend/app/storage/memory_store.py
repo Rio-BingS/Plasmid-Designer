@@ -1,7 +1,7 @@
 """内存存储实现 — 无需持久化的部署（测试/演示）用"""
 
 from copy import deepcopy
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from datetime import datetime
 
 from .base import DesignStoreBase, BatchStoreBase
@@ -69,6 +69,9 @@ class MemoryDesignStore(DesignStoreBase):
         ]
         return items[:limit]
 
+    def delete(self, design_id: str) -> bool:
+        return self._store.pop(design_id, None) is not None
+
 
 class MemoryBatchStore(BatchStoreBase):
     """基于 dict 的内存批量任务存储"""
@@ -116,3 +119,23 @@ class MemoryBatchStore(BatchStoreBase):
     def increment_failed(self, batch_id: str) -> None:
         if batch_id in self._store:
             self._store[batch_id]["failed"] = self._store[batch_id].get("failed", 0) + 1
+
+    def list_batches_by_user(self, user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+        if not user_id:
+            return []
+        items = [
+            deepcopy(v)
+            for v in reversed(list(self._store.values()))
+            if v.get("user_id") == user_id
+        ]
+        return items[:limit]
+
+    def delete_batch(self, batch_id: str) -> Tuple[bool, List[str]]:
+        item = self._store.pop(batch_id, None)
+        if item is None:
+            return False, []
+        child_ids = list(item.get("results") or [])
+        for err in item.get("errors") or []:
+            if isinstance(err, dict) and err.get("design_id"):
+                child_ids.append(str(err["design_id"]))
+        return True, list(dict.fromkeys(child_ids))

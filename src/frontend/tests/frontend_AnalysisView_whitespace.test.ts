@@ -58,7 +58,7 @@ describe('AnalysisView 各分析按钮统一去空白后提交', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     vi.mocked(getExportFormats).mockResolvedValue([])
-    vi.mocked(getEnzymes).mockResolvedValue({ enzymes: {} })
+    vi.mocked(getEnzymes).mockResolvedValue({ total: 0, enzymes: {} })
     vi.mocked(findRestrictionSites).mockResolvedValue({ total: 0, sites: [], unique_sites: [] })
     vi.mocked(predictORFs).mockResolvedValue({ total: 0, orfs: [] })
     vi.mocked(analyzeGC).mockResolvedValue({

@@ -12,20 +12,9 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock('@/map/api', () => apiMocks)
 
 import MapViewer from '@/map/components/MapViewer.vue'
-import CircularMap from '@/map/components/CircularMap.vue'
-import LinearMap from '@/map/components/LinearMap.vue'
-import SequenceMap from '@/map/components/SequenceMap.vue'
-import { translate } from '@/map/core/seq'
-import MapThumbnail from '@/map/components/MapThumbnail.vue'
-import Minimap from '@/map/components/Minimap.vue'
 
 const puc = () => JSON.parse(JSON.stringify(pUC19)) as MapDocument
 const pet = () => JSON.parse(JSON.stringify(pET28)) as MapDocument
-
-async function press(el: any) {
-  await el.trigger('pointerdown', { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
-  await el.trigger('pointerup', { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
-}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -165,7 +154,7 @@ describe('MapViewer：搜索与 Ctrl+F', () => {
     expect(w.find('.mv-selection-text').text()).toContain('396..401')
     expect(w.findAll('.cmap-search')).toHaveLength(1)
     // 1 个错配命中更多
-    await w.find('.mv-search select').findAll('option')[1].setSelected()
+    await (w.find('.mv-search select').findAll('option')[1] as any).setSelected()
     await flushPromises()
     expect(Number(w.find('.mv-hitcount').text().split('/')[1])).toBeGreaterThan(1)
     // 序列搜不到时改按元件名称找，"hello!" 既不是碱基串也没有同名元件：

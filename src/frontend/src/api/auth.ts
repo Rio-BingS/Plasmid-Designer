@@ -36,7 +36,7 @@ export async function verifyToken(): Promise<VerifyTokenResponse> {
 }
 
 // 用户登出
-export async function logout(): Promise<void> {
+export async function logout(): Promise<{ message?: string } | void> {
   const response = await api.post('/auth/logout')
   return response.data
 }

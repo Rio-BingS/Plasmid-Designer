@@ -14,7 +14,6 @@ vi.mock('@/api', () => ({
 }))
 
 const mockLogin = vi.mocked(api.login)
-const mockRegister = vi.mocked(api.register)
 
 const router = createRouter({
   history: createWebHistory(),
@@ -135,7 +134,7 @@ describe('AuthModal', () => {
   it('calls login API on successful login', async () => {
     mockLogin.mockResolvedValueOnce({
       access_token: 'fake-token',
-      user: { id: 1, email: 'test@example.com', username: 'testuser' }
+      user: { id: '1', email: 'test@example.com', username: 'testuser' }
     })
     
     const wrapper = mount(AuthModal, {

@@ -81,8 +81,8 @@ describe('AnalysisView 双酶切模拟', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     vi.mocked(getExportFormats).mockResolvedValue([])
-    vi.mocked(getEnzymes).mockResolvedValue({ enzymes: ENZYMES })
-    vi.mocked(findRestrictionSites).mockResolvedValue({ sites: [], unique_sites: [] })
+    vi.mocked(getEnzymes).mockResolvedValue({ total: Object.keys(ENZYMES).length, enzymes: ENZYMES as any })
+    vi.mocked(findRestrictionSites).mockResolvedValue({ total: 0, sites: [], unique_sites: [] })
     await router.push('/analysis')
     await router.isReady()
   })

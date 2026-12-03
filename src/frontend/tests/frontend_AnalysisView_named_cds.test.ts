@@ -61,7 +61,7 @@ describe('AnalysisView 识别带名称的 CDS', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(getExportFormats).mockResolvedValue([])
-    vi.mocked(getEnzymes).mockResolvedValue([])
+    vi.mocked(getEnzymes).mockResolvedValue({ total: 0, enzymes: {} })
     vi.mocked(analyzeSequence).mockResolvedValue({
       sequence_length: CDS.length, gc_content: 40, orfs: [], enzymes: [],
     } as any)

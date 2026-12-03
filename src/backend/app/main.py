@@ -190,11 +190,13 @@ from app.gating import require_feature, require_any_feature
 
 # 功能门控：site_settings 中各层级功能开关在此落到 API（管理员不受限）；
 # 前端导航/路由已按 site-config 隐藏，此处兜底防绕过前端直连
-app.include_router(design_router, dependencies=[Depends(require_feature("design"))])
+# 批量设计与设计页一次性载体注册在 design_router 之前，避免 /api/design/{design_id}
+# 单段模板在匹配顺序上先截获 GET /api/design/batch 等子路径
+app.include_router(batch_router, dependencies=[Depends(require_feature("batch"))])
 # 设计页一次性载体（本地上传 / 在线导入，只取不存）：跟设计走同一个开关，
 # 否则关掉载体库时设计页连自己的文件都用不了
 app.include_router(design_vector_router, dependencies=[Depends(require_feature("design"))])
-app.include_router(batch_router, dependencies=[Depends(require_feature("batch"))])
+app.include_router(design_router, dependencies=[Depends(require_feature("design"))])
 # 在线来源导入（SnapGene 在线库 / Ensembl / Addgene）：注册在 vector_router 之前，
 # 避免 /api/vectors/{vector_id} 这类单段模板在匹配顺序上先截获子路径
 app.include_router(online_source_router, dependencies=[Depends(require_feature("vectors"))])

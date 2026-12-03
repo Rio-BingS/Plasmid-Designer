@@ -163,7 +163,7 @@ def overhang_bases(sequence: str, site: Dict, *, circular: bool = True) -> str:
     if start < 0:
         return ""
     seq = sequence.upper()
-    if not seq:
+    if len(seq) < 4 or start > len(seq):
         return ""
     if start + 4 <= len(seq):
         return seq[start:start + 4]

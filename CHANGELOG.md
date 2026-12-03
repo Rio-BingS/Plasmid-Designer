@@ -8,6 +8,21 @@
 
 ## [Unreleased]
 
+## [2.37.0-alpha.10] - 2026-12-04
+
+> 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.9`。
+> 本版实现服务端批量设计历史跨设备恢复与级联删除，剥离测序持久化与重型比对并发槽，并将前端测试目录纳入 `vue-tsc` 全量类型门禁。
+
+### 新增
+
+- **服务端批量设计历史列表与级联删除（P2）**：新增 `GET /api/design/batch`（按登录用户隔离列出批量任务摘要、状态与序列名预览；匿名返回空列表走本地缓存）与 `DELETE /api/design/batch/{batch_id}`（创建者或管理员可删除批量任务并级联清理同属主子设计记录，归入 `default` 限流档）。前端 `BatchDesignView.vue` 登录态自动合并服务端历史与本地记录，支持跨设备恢复进度查看与一键删除。
+
+### 修复
+
+- **测序落库剥离重型并发槽（`KNOWN_ISSUES` #18）**：单样品分析、批量分析与分块上传 `finalize` 在完成比对（及整理包打包）后立即释放 `_heavy_slot`，将 `persist_record`（峰图 `zlib` 压缩与数据库提交）移入独立的 `_persist_slot` 线程池执行，并在待落库期间保护内存峰图不被容量淘汰提前清空，缩短单核 VPS 高并发排队耗时。
+- **前端 `tests/` 纳入类型检查并修正接口契约漂移（`KNOWN_ISSUES` #19）**：`src/frontend/tsconfig.json` 纳入 `tests/**/*.ts` 并升级目标库至 `ES2022`，新增 `BatchSubmitResponse` 修正 `submitBatchDesign` 返回类型，对齐 Cookie 会话下 `AuthTokenResponse` 与 `logout` 签名，全目录 `vue-tsc --noEmit` 零报错。
+- **路由注册顺序与后台设计兜底修复**：将 `batch_router` 与 `design_vector_router` 注册于 `design_router` 之前，防止 `GET /api/design/{design_id}` 单段模板截获 `/api/design/batch`；补齐 `design_routes.run_design_task` 异常兜底分支缺失的必填 `created_at` 及 `plasmid_name` / `vector_name`；加固 `adhoc_vector.overhang_bases` 对 `<4 bp` 短环与越界 `cut_fwd` 的边界守卫。
+
 ## [2.37.0-alpha.9] - 2026-12-03
 
 > 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.8`。
@@ -2306,7 +2321,8 @@
 - 设计/批量/测序分析记录属主校验；验证码防爆破与并发注册竞态。
 - FormData 上传 422；负链 CDS 密码子注释方向；ab1 通道映射。
 
-[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.9...HEAD
+[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.10...HEAD
+[2.37.0-alpha.10]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.9...v2.37.0-alpha.10
 [2.37.0-alpha.9]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.8...v2.37.0-alpha.9
 [2.37.0-alpha.8]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.7...v2.37.0-alpha.8
 [2.37.0-alpha.7]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.6...v2.37.0-alpha.7

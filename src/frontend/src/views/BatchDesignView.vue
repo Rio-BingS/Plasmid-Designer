@@ -1,20 +1,36 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { getActivePinia } from 'pinia'
 import type { VectorInfo, CodonTable, DesignVectorPayload, BatchProgress } from '@/types'
 import {
   submitBatchDesign, getBatchProgress, downloadBatchResults, downloadBatchPrimers,
   parseSpreadsheetFile, downloadBatchTemplate, getBatchReport, getVectors,
   getCodonTables, getEnzymes, formatApiError, type SpreadsheetRow,
 } from '@/api'
+import { listBatchDesigns, deleteBatchDesign, type BatchHistorySummary } from '@/api/batch'
+import { useAuthStore } from '@/stores/auth'
 import BatchVectorPoolSection from '@/components/batch/BatchVectorPoolSection.vue'
 import BatchSequenceInputSection, { type BatchPreviewRow } from '@/components/batch/BatchSequenceInputSection.vue'
 import BatchCommonParamsSection from '@/components/batch/BatchCommonParamsSection.vue'
 import BatchProgressSection from '@/components/batch/BatchProgressSection.vue'
 import { parseBatchInput, validateParsed } from '@/utils/fastaParse'
-import { loadBatchHistory, recordBatch, storageGet, storageSet, type BatchHistoryEntry } from '@/utils/batchHistory'
+import {
+  loadBatchHistory, recordBatch, removeFromBatchHistory,
+  storageGet, storageSet, type BatchHistoryEntry,
+} from '@/utils/batchHistory'
 
 const router = useRouter()
+const authStore = getActivePinia() ? useAuthStore() : null
+const isLoggedIn = computed(() => !!authStore?.isAuthenticated)
+
+interface MergedBatchHistoryEntry extends BatchHistoryEntry {
+  completed?: number
+  failed?: number
+  status?: string
+  sequencePreview?: string[]
+  fromServer?: boolean
+}
 
 // ==================== 设计模式 ====================
 const MODE_KEY = 'plasmid-batch-design-mode'
@@ -166,7 +182,8 @@ const batchId = ref('')
 const progress = ref<BatchProgress | null>(null)
 const error = ref('')
 const batchReport = ref<any>(null)
-const recentBatches = ref<BatchHistoryEntry[]>([])
+const recentBatches = ref<MergedBatchHistoryEntry[]>([])
+const deletingBatchId = ref('')
 const vectorPool = ref<DesignVectorPayload[]>([])
 
 const isArmsMode = computed(() =>
@@ -306,21 +323,104 @@ async function handleSubmit() {
       } : {}),
     })
     recordBatch({ batchId: result.batch_id, submittedAt: Date.now(), total: result.total })
-    recentBatches.value = loadBatchHistory()
+    void refreshRecentBatches()
     isSubmitting.value = false
     startPolling(result.batch_id)
   } catch (e: any) { error.value = formatApiError(e, '提交失败'); isSubmitting.value = false }
 }
 
-async function resumeBatch(entry: BatchHistoryEntry) {
+function parseServerTimestamp(iso: string | null | undefined, fallback: number): number {
+  if (!iso) return fallback
+  const normalized = /[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`
+  const ts = Date.parse(normalized)
+  return Number.isFinite(ts) ? ts : fallback
+}
+
+function mergeBatchHistory(
+  serverItems: BatchHistorySummary[],
+  localItems: BatchHistoryEntry[],
+): MergedBatchHistoryEntry[] {
+  const localById = new Map(localItems.map((item) => [item.batchId, item]))
+  const merged = new Map<string, MergedBatchHistoryEntry>()
+  for (const s of serverItems) {
+    const local = localById.get(s.batch_id)
+    merged.set(s.batch_id, {
+      batchId: s.batch_id,
+      submittedAt: parseServerTimestamp(s.created_at, local?.submittedAt ?? Date.now()),
+      total: s.total,
+      completed: s.completed,
+      failed: s.failed,
+      status: s.status,
+      sequencePreview: s.sequence_preview || [],
+      fromServer: true,
+    })
+  }
+  for (const l of localItems) {
+    if (!merged.has(l.batchId)) {
+      merged.set(l.batchId, { ...l, fromServer: false })
+    }
+  }
+  return Array.from(merged.values()).sort((a, b) => b.submittedAt - a.submittedAt)
+}
+
+async function refreshRecentBatches() {
+  const localItems = loadBatchHistory()
+  if (!isLoggedIn.value) {
+    recentBatches.value = localItems
+    return
+  }
+  if (!recentBatches.value.length && localItems.length) {
+    recentBatches.value = localItems
+  }
+  try {
+    const serverItems = await listBatchDesigns(20)
+    recentBatches.value = mergeBatchHistory(serverItems, loadBatchHistory())
+  } catch {
+    recentBatches.value = localItems
+  }
+}
+
+watch(isLoggedIn, () => {
+  void refreshRecentBatches()
+})
+
+async function resumeBatch(entry: MergedBatchHistoryEntry) {
   error.value = ''
   batchReport.value = null
   progress.value = null
   await startPolling(entry.batchId)
 }
 
+async function handleDeleteHistory(entry: MergedBatchHistoryEntry) {
+  deletingBatchId.value = entry.batchId
+  error.value = ''
+  try {
+    if (entry.fromServer && isLoggedIn.value) {
+      await deleteBatchDesign(entry.batchId)
+    }
+    removeFromBatchHistory(entry.batchId)
+    recentBatches.value = recentBatches.value.filter((item) => item.batchId !== entry.batchId)
+  } catch (e: any) {
+    if (e?.response?.status === 404) {
+      removeFromBatchHistory(entry.batchId)
+      recentBatches.value = recentBatches.value.filter((item) => item.batchId !== entry.batchId)
+    } else {
+      error.value = formatApiError(e, '删除历史任务失败')
+    }
+  } finally {
+    deletingBatchId.value = ''
+  }
+}
+
+function formatBatchStatus(status?: string): string {
+  if (status === 'completed') return '已完成'
+  if (status === 'running') return '运行中'
+  if (status === 'pending') return '排队中'
+  return ''
+}
+
 onMounted(async () => {
-  recentBatches.value = loadBatchHistory()
+  void refreshRecentBatches()
   try {
     try {
       const enzymeData = await getEnzymes()
@@ -368,7 +468,7 @@ function resetBatch() {
   batchReport.value = null
   isSubmitting.value = false
   error.value = ''
-  recentBatches.value = loadBatchHistory()
+  void refreshRecentBatches()
 }
 
 onUnmounted(() => {
@@ -474,12 +574,35 @@ onUnmounted(() => {
 
       <div v-if="!batchId && recentBatches.length" class="form-section">
         <h2>最近任务</h2>
-        <p class="hint">保存在本浏览器，换设备不可见</p>
+        <p class="hint">
+          {{ isLoggedIn
+            ? '已同步账号服务端历史记录，跨设备可见'
+            : '当前未登录：仅保存在本浏览器，登录后支持跨设备同步' }}
+        </p>
         <div class="recent-list">
           <div v-for="entry in recentBatches" :key="entry.batchId" class="recent-item">
             <span class="recent-id">{{ entry.batchId }}</span>
-            <span class="recent-meta">{{ entry.total }} 条 · {{ new Date(entry.submittedAt).toLocaleString() }}</span>
+            <span v-if="entry.status" class="recent-status" :class="`status-${entry.status}`">
+              {{ formatBatchStatus(entry.status) }}
+            </span>
+            <span class="recent-meta">
+              {{ entry.completed !== undefined
+                ? `${entry.completed}/${entry.total} 完成${entry.failed ? ` (${entry.failed} 失败)` : ''}`
+                : `${entry.total} 条` }}
+              <template v-if="entry.sequencePreview?.length">
+                / {{ entry.sequencePreview.join('、') }}
+              </template>
+              / {{ new Date(entry.submittedAt).toLocaleString() }}
+            </span>
             <button type="button" class="btn btn-small btn-secondary" @click="resumeBatch(entry)">查看进度</button>
+            <button
+              type="button"
+              class="btn btn-small btn-danger-outline"
+              :disabled="deletingBatchId === entry.batchId"
+              @click="handleDeleteHistory(entry)"
+            >
+              {{ deletingBatchId === entry.batchId ? '删除中...' : '删除' }}
+            </button>
           </div>
         </div>
       </div>
@@ -612,5 +735,34 @@ h1 {
   color: var(--text-secondary);
   font-size: 0.8rem;
   flex: 1;
+}
+
+.recent-status {
+  font-size: 0.75rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: #f3f4f6;
+  color: #374151;
+}
+
+.recent-status.status-completed {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.recent-status.status-running,
+.recent-status.status-pending {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.btn-danger-outline {
+  background: white;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: #fef2f2;
 }
 </style>

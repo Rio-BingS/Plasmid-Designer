@@ -505,6 +505,8 @@ _WRITE_EXACT_RULES: List[Tuple[str, str, str]] = [
     ("POST", "/api/design/restriction-preview", "default"),
     # 批量表格解析（上传 Excel/CSV 预览）：避免被下方 /api/design/batch 前缀规则遮蔽进 batch 档
     ("POST", "/api/design/batch/parse-spreadsheet", "upload"),
+    # 批量设计历史记录删除：轻量 DB 删除，归入 default 档而非 design/batch 写配额
+    ("DELETE", "/api/design/batch/{id}", "default"),
 ]
 
 

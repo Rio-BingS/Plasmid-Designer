@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createRouter, createWebHistory } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
 import SequencingView from '@/views/SequencingView.vue'
@@ -28,7 +28,7 @@ const router = createRouter({
   ],
 })
 
-const mounted: ReturnType<typeof mountView>[] = []
+const mounted: VueWrapper[] = []
 
 function mountView() {
   const pinia = createPinia()

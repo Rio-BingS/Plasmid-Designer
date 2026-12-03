@@ -35,6 +35,11 @@ function fixture(over: Partial<PreviewData> = {}): PreviewData {
     ambiguous: false,
     gene_5prime_enzyme: 'NdeI',
     gene_3prime_enzyme: 'XhoI',
+    enzyme_counts: { NdeI: 1, XhoI: 1 },
+    backbone_cut_risk: false,
+    cut_options: [],
+    cut_pair: null,
+    cut_marks: [],
     evidence: [{ kind: 'promoter', side: '-', name: 'T7 promoter', gap: 71, start: 1001, end: 1019, strand: '-' }],
     features: [
       { name: 'T7 promoter', type: 'promoter', start: 1001, end: 1019, strand: '-' },

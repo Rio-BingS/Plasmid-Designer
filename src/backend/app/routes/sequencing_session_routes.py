@@ -251,14 +251,11 @@ def _set_running(sid: str) -> None:
         store.save_meta(meta)
 
 
-def _finalize_sync(sid: str, min_q: int, owner_id: Optional[str],
-                   read_limits: Dict, zone=None, poly_thresholds=None,
-                   enzymes=None, cds_mode: bool = False,
-                   cds_name: Optional[str] = None) -> Dict:
-    """同步：暂存文件 → 与单请求入口相同的归类与批量管线。
-
-    测序/图谱文件不整批读入内存：条目内容按需从磁盘读取（逐组比对、
-    逐个写入整理包），峰值内存约为单个分组的文件 + 整理包本身"""
+def _finalize_sync_deferred(sid: str, min_q: int, owner_id: Optional[str],
+                            read_limits: Dict, zone=None, poly_thresholds=None,
+                            enzymes=None, cds_mode: bool = False,
+                            cds_name: Optional[str] = None):
+    """同步：暂存文件 → 归类与批量管线（仅登记内存并打包整理包，返回 (payload, pending_records)）"""
     meta = store.load_meta(sid)
     blobs, excel = store.read_all(meta)
     reads, refs, ignored = sr._classify_batch_blobs(blobs)
@@ -267,10 +264,23 @@ def _finalize_sync(sid: str, min_q: int, owner_id: Optional[str],
         excel_name, excel_bytes = excel
         sr._check_batch_excel(excel_name, excel_bytes)
     batch_token = secrets.token_urlsafe(16) if owner_id is None else None
-    return sr._batch_pipeline(reads, refs, ignored, min_q, excel_name, excel_bytes,
-                              owner_id, batch_token, read_limits, max_files=None,
-                              zone=zone, poly_thresholds=poly_thresholds,
-                              enzymes=enzymes, cds_mode=cds_mode, cds_name=cds_name)
+    return sr._batch_pipeline_deferred(
+        reads, refs, ignored, min_q, excel_name, excel_bytes,
+        owner_id, batch_token, read_limits, max_files=None,
+        zone=zone, poly_thresholds=poly_thresholds,
+        enzymes=enzymes, cds_mode=cds_mode, cds_name=cds_name)
+
+
+def _finalize_sync(sid: str, min_q: int, owner_id: Optional[str],
+                   read_limits: Dict, zone=None, poly_thresholds=None,
+                   enzymes=None, cds_mode: bool = False,
+                   cds_name: Optional[str] = None) -> Dict:
+    """同步：暂存文件 → 与单请求入口相同的归类与批量管线（兼容直调）。"""
+    payload, pending_records = _finalize_sync_deferred(
+        sid, min_q, owner_id, read_limits, zone, poly_thresholds,
+        enzymes, cds_mode, cds_name)
+    sr._persist_records(pending_records)
+    return payload
 
 
 def _finish(sid: str, outcome: Dict) -> None:
@@ -292,12 +302,21 @@ async def _finalize_job(sid: str, min_q: int, owner_id: Optional[str],
                         enzymes=None, cds_mode: bool = False,
                         cds_name: Optional[str] = None) -> None:
     outcome: Dict
+    pending_records = []
     try:
         async with sr._heavy_slot(timeout=FINALIZE_QUEUE_TIMEOUT):
             await run_in_threadpool(_set_running, sid)
-            payload = await run_in_threadpool(_finalize_sync, sid, min_q, owner_id,
-                                              read_limits, zone, poly_thresholds,
-                                              enzymes, cds_mode, cds_name)
+            payload, pending_records = await run_in_threadpool(
+                _finalize_sync_deferred, sid, min_q, owner_id,
+                read_limits, zone, poly_thresholds,
+                enzymes, cds_mode, cds_name)
+        if pending_records:
+            try:
+                async with sr._persist_slot(timeout=FINALIZE_QUEUE_TIMEOUT):
+                    await run_in_threadpool(sr._persist_records, pending_records)
+            except BaseException:
+                await run_in_threadpool(sr._discard_pending_persists, pending_records)
+                raise
         outcome = {"state": store.DONE, "result": payload}
     except HTTPException as e:
         outcome = {"state": store.FAILED,

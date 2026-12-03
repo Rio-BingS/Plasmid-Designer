@@ -49,6 +49,11 @@ def _in_gate() -> bool:
     return any(s.locked() for s in list(sr._HEAVY_SEMAPHORES.values()))
 
 
+def _in_persist_gate() -> bool:
+    """落库并发上限打桩为 1 时，任一落库闸被占即说明调用发生在 _persist_slot 内"""
+    return any(s.locked() for s in list(sr._PERSIST_SEMAPHORES.values()))
+
+
 def _on_event_loop() -> bool:
     try:
         asyncio.get_running_loop()
@@ -61,7 +66,9 @@ def _on_event_loop() -> bool:
 def probe(monkeypatch):
     """把目标函数包一层，记录 (名字, 是否在闸内, 是否在事件循环线程)"""
     monkeypatch.setattr(sr, "MAX_CONCURRENT_ALIGNMENTS", 1)
+    monkeypatch.setattr(sr, "MAX_CONCURRENT_PERSISTS", 1)
     sr._HEAVY_SEMAPHORES.clear()
+    sr._PERSIST_SEMAPHORES.clear()
     seen = []
 
     def wrap(obj, name):
@@ -78,6 +85,7 @@ def probe(monkeypatch):
 
     yield wrap, seen
     sr._HEAVY_SEMAPHORES.clear()
+    sr._PERSIST_SEMAPHORES.clear()
 
 
 def _client():
@@ -86,14 +94,22 @@ def _client():
     return TestClient(app)
 
 
-def test_single_analysis_register_and_persist_inside_gate(probe):
+def test_single_analysis_register_and_persist_outside_heavy_gate(probe, monkeypatch):
+    """KNOWN_ISSUES #18：读入与比对在 _heavy_slot 内，persist_record 在释放重型槽后走独立 _persist_slot"""
     from app import sequencing_store
     from tests.abif_utils import make_ab1
 
     wrap, seen = probe
+    persist_states = []
+    real_persist = sequencing_store.persist_record
+
+    def spy_persist(record):
+        persist_states.append((_in_gate(), _in_persist_gate(), _on_event_loop()))
+        return real_persist(record)
+
     wrap(sr, "_read_ab1_files")
     wrap(sr, "_run_full_analysis")
-    wrap(sequencing_store, "persist_record")
+    monkeypatch.setattr(sequencing_store, "persist_record", spy_persist)
     ref = ">ref\n" + "AAG" * 40
     r = _client().post("/api/sequencing/analyze",
                        files={"reference": ("ref.fasta", ref, "text/plain"),
@@ -103,10 +119,11 @@ def test_single_analysis_register_and_persist_inside_gate(probe):
     assert r.json()["analysis_id"].startswith("seq_")
     assert r.json().get("access_token")          # 匿名响应形状不变
     names = [n for n, _, _ in seen]
-    assert names == ["_read_ab1_files", "_run_full_analysis", "persist_record"]
+    assert names == ["_read_ab1_files", "_run_full_analysis"]
     assert all(in_gate for _, in_gate, _ in seen), seen
-    # 比对与落库（json+zlib+DB 提交）不在事件循环线程
     assert not any(on_loop for n, _, on_loop in seen if n != "_read_ab1_files"), seen
+    # persist_record 执行时 _heavy_slot 已释放，走独立 _persist_slot 且不在事件循环线程
+    assert persist_states == [(False, True, False)], persist_states
 
 
 def _xlsx_bytes(rows):

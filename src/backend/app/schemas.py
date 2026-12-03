@@ -542,6 +542,8 @@ class BatchDesignStatus(BaseModel):
     status: str  # pending, running, completed
     results: List[str] = Field(default_factory=list)  # design_ids
     errors: List[Dict] = Field(default_factory=list)
+    created_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
 
 
 class BatchProgressResponse(BaseModel):

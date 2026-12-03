@@ -8,14 +8,16 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 from fastapi import (
-    APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile)
+    APIRouter, BackgroundTasks, Depends, HTTPException, Query, UploadFile)
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.jwt_auth import User, get_current_user
+from app.cache import cache
 from app.design_service import run_design
 from app.routes.design_routes import (
+    designs_db,
     generate_genbank_content,
     generate_primer_tsv,
     _load,
@@ -27,8 +29,10 @@ from app.routes.models import (
     BatchProgressResponse,
     DesignRequest,
     DesignStatus)
-from app.storage import get_batch_store
+from app.storage import get_batch_store, get_design_store
+from app.storage.db_store import DBBatchStore
 from app.mirror_store import BoundedMirror
+from app.timeutil import utcnow_naive
 
 router = APIRouter(prefix="/api/design/batch", tags=["batch"])
 
@@ -89,6 +93,7 @@ async def create_batch_design(request: BatchDesignRequest, background_tasks: Bac
         results=[],
         errors=[],
         user_id=user.id if user else None,
+        created_at=utcnow_naive(),
     )
     await run_in_threadpool(_persist_batch, job)
 
@@ -98,6 +103,75 @@ async def create_batch_design(request: BatchDesignRequest, background_tasks: Bac
         "total": len(request.sequences),
         "message": "批量设计任务已提交",
     }
+
+
+def _list_user_batches(user_id: str, limit: int) -> List[Dict]:
+    merged: Dict[str, BatchDesignStatus] = {}
+    for mem_job in list(batch_jobs.values()):
+        if mem_job.user_id == user_id:
+            merged[mem_job.batch_id] = mem_job
+    try:
+        stored = get_batch_store().list_batches_by_user(user_id, limit=limit)
+    except Exception:
+        logger.warning("查询用户 %s 批量任务列表失败", user_id, exc_info=True)
+        stored = []
+    for raw in stored:
+        try:
+            st_job = BatchDesignStatus.model_validate(raw)
+        except Exception:
+            continue
+        existing = merged.get(st_job.batch_id)
+        if existing is None:
+            merged[st_job.batch_id] = st_job
+        elif existing.created_at is None and st_job.created_at is not None:
+            existing.created_at = st_job.created_at
+
+    ordered = sorted(
+        merged.values(),
+        key=lambda j: j.created_at or datetime.min,
+        reverse=True,
+    )[:limit]
+
+    items: List[Dict] = []
+    for job in ordered:
+        preview: List[str] = []
+        for did in job.results[:3]:
+            res = _load(did)
+            if res and res.plasmid_name:
+                preview.append(res.plasmid_name)
+        if len(preview) < 3:
+            for err in job.errors:
+                if len(preview) >= 3:
+                    break
+                if isinstance(err, dict):
+                    sname = err.get("sequence_name")
+                    if sname and sname not in preview:
+                        preview.append(str(sname))
+        items.append(
+            {
+                "batch_id": job.batch_id,
+                "total": job.total,
+                "completed": job.completed,
+                "failed": job.failed,
+                "status": job.status,
+                "created_at": job.created_at.isoformat() if job.created_at else None,
+                "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+                "sequence_preview": preview,
+            }
+        )
+    return items
+
+
+@router.get("", response_model=Dict)
+async def list_batch_designs(
+    limit: int = Query(default=20, ge=1, le=100),
+    user: Optional[User] = Depends(get_current_user),
+):
+    """列出当前登录用户的服务端批量设计历史（匿名会话返回空列表，走浏览器本地缓存）。"""
+    if user is None:
+        return {"items": []}
+    items = await run_in_threadpool(_list_user_batches, user.id, limit)
+    return {"items": items}
 
 
 @router.get("/template")
@@ -188,6 +262,54 @@ def _build_batch_progress(batch_id: str, user: Optional[User]) -> BatchProgressR
 @router.get("/{batch_id}", response_model=BatchProgressResponse)
 async def get_batch_progress(batch_id: str, user: Optional[User] = Depends(get_current_user)):
     return await run_in_threadpool(_build_batch_progress, batch_id, user)
+
+
+def _delete_batch_job(batch_id: str, user: User) -> Dict:
+    job = _load_batch(batch_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Batch job not found")
+    if not user.is_admin and (not job.user_id or job.user_id != user.id):
+        raise HTTPException(status_code=403, detail="无权删除该批量任务")
+
+    child_ids: List[str] = list(job.results or [])
+    for err in job.errors or []:
+        if isinstance(err, dict) and err.get("design_id"):
+            child_ids.append(str(err["design_id"]))
+
+    batch_store = get_batch_store()
+    _, store_child_ids = batch_store.delete_batch(batch_id)
+    child_ids.extend(store_child_ids)
+    dedup_child_ids = list(dict.fromkeys(child_ids))
+
+    batch_jobs.pop(batch_id, None)
+
+    if not isinstance(batch_store, DBBatchStore) and dedup_child_ids:
+        design_store = get_design_store()
+        for did in dedup_child_ids:
+            existing = design_store.get(did)
+            if existing is not None and existing.get("user_id") == job.user_id:
+                design_store.delete(did)
+
+    for did in dedup_child_ids:
+        designs_db.pop(did, None)
+        try:
+            cache.invalidate_design(did)
+        except Exception:
+            pass
+
+    return {
+        "deleted": True,
+        "batch_id": batch_id,
+        "deleted_designs": len(dedup_child_ids),
+    }
+
+
+@router.delete("/{batch_id}", response_model=Dict)
+async def delete_batch_design(batch_id: str, user: Optional[User] = Depends(get_current_user)):
+    """删除批量设计任务及其关联的子设计记录（仅任务创建者或管理员可操作）。"""
+    if user is None:
+        raise HTTPException(status_code=401, detail="需要登录后才能删除批量任务")
+    return await run_in_threadpool(_delete_batch_job, batch_id, user)
 
 
 def _build_batch_zip(batch_id: str, user: Optional[User]) -> io.BytesIO:
@@ -451,6 +573,7 @@ def run_batch_design_task(batch_id: str, request: BatchDesignRequest, names: Lis
                     {
                         "index": i,
                         "sequence_name": sequence_name,
+                        "design_id": design_id,
                         "error": "; ".join(result.errors) or "design failed",
                     }
                 )
@@ -464,4 +587,5 @@ def run_batch_design_task(batch_id: str, request: BatchDesignRequest, names: Lis
         _persist_batch(job)
 
     job.status = "completed"
+    job.completed_at = utcnow_naive()
     _persist_batch(job)

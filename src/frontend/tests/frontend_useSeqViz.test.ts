@@ -285,7 +285,7 @@ describe('useSeqViz composable', () => {
 
   it('jumpToRefPos validates input, selects column and fills evidence line', async () => {
     vi.mocked(getReadTrace).mockResolvedValue(mockTrace)
-    const { analysis, viz } = mountWithAligned()
+    const { viz } = mountWithAligned()
     viz.visibleReads.value = [0]
 
     viz.jumpInput.value = '99999'   // 越界忽略
@@ -306,7 +306,7 @@ describe('useSeqViz composable', () => {
 
   it('jumpToVariant ensures target read visible+selected, loads its trace and scrolls', async () => {
     vi.mocked(getReadTrace).mockResolvedValue(mockTrace)
-    const { analysis, viz } = mountWithAligned()
+    const { viz } = mountWithAligned()
     const wrap = fakeWrap(1000)
     viz.seqBox.value = wrap
     const v = { ref_pos: 320, type: 'substitution', ref_base: 'A', alt_base: 'G',
@@ -413,7 +413,7 @@ describe('useSeqViz composable', () => {
 
   it('onSeqClick on overview hits a read → select + zoom-to-fit; on blank → jump only', async () => {
     vi.mocked(getReadTrace).mockResolvedValue(mockTrace)
-    const { analysis, viz } = mountWithAligned({ wrap: fakeWrap(1000) })
+    const { viz } = mountWithAligned({ wrap: fakeWrap(1000) })
     // 简图域 87-712，宽 1000：x = (refPos - 87) / 625 * 1000
 
     // 点 r1 箭头（覆盖 100-580，中心 x≈342）→ 选中 r1 + 缩放到其覆盖区
@@ -477,7 +477,7 @@ describe('useSeqViz composable', () => {
 
   it('resetSeqViz clears every view state', async () => {
     vi.mocked(getReadTrace).mockResolvedValue(mockTrace)
-    const { analysis, viz } = mountWithAligned()
+    const { viz } = mountWithAligned()
     await viz.toggleRead(0)
     viz.seqColW.value = 20
     viz.selRefPos.value = 150
@@ -497,7 +497,7 @@ describe('useSeqViz composable', () => {
 
   it('watching visibleReads refills traces for newly checked reads', async () => {
     vi.mocked(getReadTrace).mockResolvedValue(mockTrace)
-    const { analysis, viz } = mountWithAligned()
+    const { viz } = mountWithAligned()
     // 深度 watch 补拉：直接 push 进数组也应触发（原位变更）
     viz.visibleReads.value.push(0)
     await flushPromises()
@@ -511,7 +511,7 @@ describe('useSeqViz composable', () => {
 
   it('ovLayoutFor-driven seqWrapH grows with lanes and rows', async () => {
     vi.mocked(getReadTrace).mockResolvedValue(mockTrace)
-    const { analysis, viz } = mountWithAligned()
+    const { viz } = mountWithAligned()
     // 2 泳道简图 64 + 尺14 + 参考行16 + 间隔4 + 底8 + 滚动条18 = 124
     expect(viz.seqWrapH.value).toBe(124)
     // 勾选 1 条：+ 名字行13 + 字母行16 + 条带62

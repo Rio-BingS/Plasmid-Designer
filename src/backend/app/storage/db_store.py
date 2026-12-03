@@ -1,7 +1,7 @@
 """数据库存储实现 — 封装 crud.py 的函数调用"""
 
 import json
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from datetime import datetime
 
 from app.timeutil import utcnow_naive
@@ -213,6 +213,20 @@ class DBDesignStore(DesignStoreBase):
         finally:
             db.close()
 
+    def delete(self, design_id: str) -> bool:
+        from app.database import SessionLocal
+        from app.database.models import DesignDB
+        db = SessionLocal()
+        try:
+            design = db.query(DesignDB).filter_by(id=design_id).first()
+            if design is None:
+                return False
+            db.delete(design)
+            db.commit()
+            return True
+        finally:
+            db.close()
+
     def _db_to_dict(self, design) -> Dict[str, Any]:
         """将 ORM 对象转换为字典（补齐 DesignResult 必填字段，保证可回载）"""
         created_at = design.created_at or utcnow_naive()
@@ -282,6 +296,8 @@ class DBBatchStore(BatchStoreBase):
         db = SessionLocal()
         try:
             batch = db.query(BatchJobDB).filter_by(id=batch_id).first()
+            completed_at = _as_datetime(data.get("completed_at"))
+            created_at = _as_datetime(data.get("created_at"))
             if batch is not None:
                 # 关键修复：更新既有行而非静默返回；errors 以 JSON 文本落库
                 if data.get("user_id") and not batch.user_id:
@@ -291,12 +307,27 @@ class DBBatchStore(BatchStoreBase):
                 batch.failed = data.get("failed", batch.failed)
                 batch.status = data.get("status", batch.status)
                 batch.errors = json.dumps(data.get("errors", []), ensure_ascii=False, default=str)
+                if completed_at is not None:
+                    batch.completed_at = completed_at
+                elif data.get("status") == "completed" and batch.completed_at is None:
+                    batch.completed_at = utcnow_naive()
                 known_ids = [bd.design_id for bd in (batch.design_ids or [])]
                 db.commit()
             else:
-                # 关键修复：显式传既有 batch_id
-                db_create_batch(db, total=data.get("total", 0), id=batch_id,
-                                user_id=data.get("user_id"))
+                # 关键修复：显式传既有 batch_id，并同步初始状态/时间戳
+                batch = db_create_batch(db, total=data.get("total", 0), id=batch_id,
+                                        user_id=data.get("user_id"))
+                batch.completed = data.get("completed", batch.completed)
+                batch.failed = data.get("failed", batch.failed)
+                batch.status = data.get("status", batch.status)
+                batch.errors = json.dumps(data.get("errors", []), ensure_ascii=False, default=str)
+                if created_at is not None:
+                    batch.created_at = created_at
+                if completed_at is not None:
+                    batch.completed_at = completed_at
+                elif data.get("status") == "completed":
+                    batch.completed_at = utcnow_naive()
+                db.commit()
                 known_ids = []
 
             for rid in data.get("results") or []:
@@ -386,6 +417,58 @@ class DBBatchStore(BatchStoreBase):
         finally:
             db.close()
 
+    def list_batches_by_user(self, user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+        if not user_id:
+            return []
+        from app.database import SessionLocal
+        from app.database.models import BatchJobDB
+        db = SessionLocal()
+        try:
+            batches = (
+                db.query(BatchJobDB)
+                .filter(BatchJobDB.user_id == user_id)
+                .order_by(BatchJobDB.created_at.desc())
+                .limit(limit)
+                .all()
+            )
+            return [self._db_to_dict(b) for b in batches]
+        finally:
+            db.close()
+
+    def delete_batch(self, batch_id: str) -> Tuple[bool, List[str]]:
+        from app.database import SessionLocal
+        from app.database.models import BatchJobDB, DesignDB
+        db = SessionLocal()
+        try:
+            batch = db.query(BatchJobDB).filter_by(id=batch_id).first()
+            if batch is None:
+                return False, []
+            owner_id = batch.user_id
+            child_ids: List[str] = [bd.design_id for bd in (batch.design_ids or [])]
+            try:
+                raw_errors = json.loads(batch.errors or "[]")
+            except (ValueError, TypeError):
+                raw_errors = []
+            for err in raw_errors:
+                if isinstance(err, dict) and err.get("design_id"):
+                    child_ids.append(str(err["design_id"]))
+            dedup_child_ids = list(dict.fromkeys(child_ids))
+            # 先删 BatchJobDB 并 flush 级联清除 batch_designs 外键行，再删同属主子设计
+            db.delete(batch)
+            db.flush()
+            if dedup_child_ids:
+                q = db.query(DesignDB).filter(DesignDB.id.in_(dedup_child_ids))
+                if owner_id is not None:
+                    q = q.filter(DesignDB.user_id == owner_id)
+                else:
+                    q = q.filter(DesignDB.user_id.is_(None))
+                for d in q.all():
+                    db.delete(d)
+            db.commit()
+            return True, dedup_child_ids
+        finally:
+            db.close()
+
     def _db_to_dict(self, batch) -> Dict[str, Any]:
         """将 ORM 对象转换为字典（errors 从 JSON 列还原）"""
         try:
@@ -401,4 +484,6 @@ class DBBatchStore(BatchStoreBase):
             "status": batch.status,
             "results": [bd.design_id for bd in (batch.design_ids or [])],
             "errors": errors,
+            "created_at": batch.created_at,
+            "completed_at": batch.completed_at,
         }

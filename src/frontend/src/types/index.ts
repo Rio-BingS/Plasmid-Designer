@@ -275,9 +275,9 @@ export interface UserInfo {
 
 /** 登录 / 注册 / 邮箱验证的令牌响应（RegisterResponse 与 Token 同形） */
 export interface AuthTokenResponse {
-  access_token: string | null
-  token_type: string
-  expires_in: number
+  access_token?: string | null
+  token_type?: string
+  expires_in?: number
   user: UserInfo | null
   requires_verification?: boolean
   verify_token?: string | null
@@ -317,7 +317,14 @@ export interface BatchDesignError {
   error: string
 }
 
-/** POST /api/batch/design 的响应（BatchDesignStatus） */
+/** POST /api/design/batch 提交响应 */
+export interface BatchSubmitResponse {
+  batch_id: string
+  total: number
+  message?: string
+}
+
+/** 批量任务内部状态（BatchDesignStatus） */
 export interface BatchStatus {
   batch_id: string
   total: number

@@ -30,7 +30,9 @@ from app.filename import content_disposition
 from app.routes import sequencing_routes
 from app.routes.sequencing_routes import (
     _ANALYSES, _STORE_LOCK,
-    _aget_analysis, _analyze_endpoint, _batch_pipeline, parse_poly_thresholds_form, _batch_read_limits_for,
+    _aget_analysis, _analyze_endpoint, _batch_pipeline, _batch_pipeline_deferred,
+    _discard_pending_persists, _persist_records, _persist_slot,
+    parse_poly_thresholds_form, _batch_read_limits_for,
     _can_access, _heavy_slot, _read_batch_uploads, _read_limited, _reference_circular,
     _request_access_token, _run_heavy, _sweep_expired, _sweep_reports, _summary,
     _token_hash_matches, parse_zone_form, parse_reference_topology,
@@ -263,19 +265,27 @@ async def analyze_sequencing_batch(
     # read 数上限按请求者解析（站点设置读库在并发槽外完成）
     read_limits = _batch_read_limits_for(user)
 
-    # 审查 02 M5：上传读入（最多 500MB 进内存）、Excel 解析、逐组比对与
-    # 整理包打包（最多 256MB zip，峰值约数据量 2-3 倍）全部在同一个并发槽内
-    # 完成，同步部分移交线程池；此前读入/解析/打包都在闸外，并发闸形同半设
+    # 审查 02 M5 + KNOWN_ISSUES #18：上传读入、Excel 解析、逐组比对与整理包打包在
+    # _heavy_slot 内完成；比对与打包结束后立即释放重型槽，记录落库（峰图压缩 + DB 提交）
+    # 移入独立的 _persist_slot 线程池执行，避免占住后续批次的比对槽
     async with _heavy_slot():
         reads, refs, ignored, excel_bytes = await _read_batch_uploads(files, excel)
         # 匿名批量：整批共用一个访问令牌（终审 B-02），随响应下发一次
         batch_token = secrets.token_urlsafe(16) if user is None else None
-        return await run_in_threadpool(
-            _batch_pipeline, reads, refs, ignored, min_q,
+        payload, pending_records = await run_in_threadpool(
+            _batch_pipeline_deferred, reads, refs, ignored, min_q,
             (excel.filename or "信息表.xlsx") if excel is not None else None,
             excel_bytes, user.id if user else None, batch_token, read_limits,
             zone=zone, poly_thresholds=poly_th, enzymes=enzymes.strip() or None,
             cds_mode=bool(cds_mode), cds_name=cds_name.strip() or None)
+    if pending_records:
+        try:
+            async with _persist_slot():
+                await run_in_threadpool(_persist_records, pending_records)
+        except BaseException:
+            await run_in_threadpool(_discard_pending_persists, pending_records)
+            raise
+    return payload
 
 @router.get(
     "/sequencing/batches/{batch_id}/report",

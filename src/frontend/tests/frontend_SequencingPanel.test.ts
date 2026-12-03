@@ -197,10 +197,10 @@ describe('SequencingPanel', () => {
         base: 'A', start: 3925, end: 4031, length: 107, ref_repeat_count: 107,
         observed_repeat_count: 107, count_reliable: false, variant: null,
         peak_measured: 106, peak_missing: 1, peak_inserted: 0, run_covered: 107,
-        length_estimate: 100, length_method: 'width', length_ci: [98, 101],
+        length_estimate: 100, length_method: 'width', length_ci: [98, 101] as [number, number],
         read_counts: [
-          { filename: 'S00014-40002-1seqF1.ab1', direction: '+', peak_count: 100, coverage: 'partial', covered_span: [3925, 4025], called_count: 100 },
-          { filename: 'S00014-M13F-75.ab1', direction: '-', peak_count: 100, coverage: 'partial', covered_span: [3931, 4031], called_count: 101 },
+          { filename: 'S00014-40002-1seqF1.ab1', direction: '+', peak_count: 100, coverage: 'partial' as const, covered_span: [3925, 4025] as [number, number], called_count: 100 },
+          { filename: 'S00014-M13F-75.ab1', direction: '-', peak_count: 100, coverage: 'partial' as const, covered_span: [3931, 4031] as [number, number], called_count: 101 },
         ],
       }],
     }
@@ -233,8 +233,8 @@ describe('SequencingPanel', () => {
         mixed_detail: [], resolved: [],
       },
       variants: [
-        { ...mockAnalysis.variants[0], confidence: 'high', p_real: 0.995, action: 'accept' },
-        { ...mockAnalysis.variants[0], ref_pos: 380, type: 'deletion', alt_base: '-', confidence: 'low', p_real: 0.006, action: 'resequence' },
+        { ...mockAnalysis.variants[0], confidence: 'high', p_real: 0.995, action: 'accept' as const },
+        { ...mockAnalysis.variants[0], ref_pos: 380, type: 'deletion', alt_base: '-', confidence: 'low', p_real: 0.006, action: 'resequence' as const },
       ],
     }
     const wrapper = mount(SequencingPanel, { props: { preset: analysis } })
@@ -660,7 +660,7 @@ describe('SequencingPanel', () => {
       cds_reports: [
         {
           name: 'MX', start: 5007, end: 6929, strand: '+',
-          covered_percent: 100, coverage_status: 'full',
+          covered_percent: 100, coverage_status: 'full' as const,
           ref_protein_length: 640, alt_protein_length: 640,
           protein_identical: true, premature_stop_aa: null,
           frameshift_count: 0, aa_changes: [],
@@ -669,7 +669,7 @@ describe('SequencingPanel', () => {
         },
         {
           name: 'KanR', start: 1200, end: 2066, strand: '-',
-          covered_percent: 62.5, coverage_status: 'partial',
+          covered_percent: 62.5, coverage_status: 'partial' as const,
           ref_protein_length: 288, alt_protein_length: 271,
           protein_identical: false, premature_stop_aa: 33,
           frameshift_count: 2, aa_changes: ['F11S', 'G12D', 'Y13T', 'A14L', 'F15S', 'T16P'],
@@ -770,7 +770,7 @@ describe('SequencingPanel', () => {
       cds_reports: [{
         ...mockAnalysis.cds_reports?.[0],
         name: 'MX', start: 5075, end: 6877, strand: '+',
-        coverage_status: 'full', covered_percent: 100,
+        coverage_status: 'full' as const, covered_percent: 100,
         ref_protein_length: 600, alt_protein_length: 600, protein_identical: true,
         premature_stop_aa: null, frameshift_count: 0, aa_changes: [],
         consequences: [], synonymous_count: 1,

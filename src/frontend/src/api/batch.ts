@@ -3,10 +3,31 @@
 
 import { api, saveBlobResponse } from './client'
 import type {
-  BatchDesignRequestPayload, BatchProgress, BatchStatus
+  BatchDesignRequestPayload, BatchProgress, BatchSubmitResponse
 } from '@/types'
 
-export async function submitBatchDesign(request: BatchDesignRequestPayload): Promise<BatchStatus> {
+export interface BatchHistorySummary {
+  batch_id: string
+  total: number
+  completed: number
+  failed: number
+  status: string
+  created_at: string | null
+  completed_at: string | null
+  sequence_preview: string[]
+}
+
+export async function listBatchDesigns(limit = 20): Promise<BatchHistorySummary[]> {
+  const response = await api.get('/design/batch', { params: { limit } })
+  return Array.isArray(response.data?.items) ? response.data.items : []
+}
+
+export async function deleteBatchDesign(batchId: string): Promise<{ deleted: boolean; batch_id: string; deleted_designs: number }> {
+  const response = await api.delete(`/design/batch/${encodeURIComponent(batchId)}`)
+  return response.data
+}
+
+export async function submitBatchDesign(request: BatchDesignRequestPayload): Promise<BatchSubmitResponse> {
   const response = await api.post('/design/batch', request)
   return response.data
 }

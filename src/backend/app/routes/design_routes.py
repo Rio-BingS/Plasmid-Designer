@@ -236,12 +236,21 @@ def run_design_task(design_id: str, request: DesignRequest, user_id: Optional[st
         # run_design 内部有 catch-all，这里兜的是它之外的意外（结果对象构造、
         # 存储交互等）——不接住的话任务静默死亡，前端轮询永久 pending
         logger.exception("design task %s crashed outside run_design", design_id)
+        fallback_vector_name = (
+            (request.vector.name if getattr(request, "vector", None) else None)
+            or request.vector_id
+            or ""
+        )
+        now_dt = datetime.now()
         result = DesignResult(
             design_id=design_id, status=DesignStatus.FAILED,
             input_sequence="", vector_id=request.vector_id,
+            vector_name=fallback_vector_name,
+            plasmid_name=request.sequence_name or None,
             cloning_method=request.cloning_method,
             errors=["设计任务异常终止，请重试；详情见服务端日志"],
-            completed_at=datetime.now(),
+            created_at=(pending.created_at if pending and pending.created_at else now_dt),
+            completed_at=now_dt,
         )
     # 保留创建时间与属主（后台续跑会重建 result 对象）
     if pending and pending.created_at:

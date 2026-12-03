@@ -72,8 +72,8 @@ SANGER_ALGORITHM_REPORT.md 第 1 节、第 2.7 节）：
 
 16. **删户后该用户的测序记录仅管理员可见**：`delete_user` 改为级联删除设计/批量任务后，`sequencing_analyses.owner_id` 仍指向已删用户，普通用户一律 403、仅管理员可见；记录靠 `SEQUENCING_DB_MAX_RECORDS` 上限自然淘汰。如需随户一并清理再改（涉及连删峰图数据，先挂账）。
 17. ~~**发信端点限额与登录同桶、无按地址冷却**~~ ✅ 已修（2026-12-03）：`verify-email` 与 `resend-verification` 拆入独立于登录的 `auth_verify` / `auth_send` / `auth_email_ip` 配额桶（按 `IP + 验证会话` 计数，与同出口 IP 登录互不挤占），并在受保护键表新增跨 IP、防洪泛淘汰的按目标邮箱发信冷却（`email_send_cooldown`）与日上限（`email_send_daily`），注册首发与重发共用。
-18. **`persist_record` 在 heavy 槽内落库**：分析完成后的落库（含峰图压缩）占用 heavy 并发槽时间；1 核 VPS 大批量时会拉长后续分析排队。不影响正确性，待并发治理时一并处理。
-19. **前端 `tsconfig` 不含 `tests/`**：vitest 单测的类型错误 `vue-tsc --noEmit` 查不到（检查范围不含测试目录）；前端工程化时统一收编。
+18. ~~**`persist_record` 在 heavy 槽内落库**~~ ✅ 已修（2026-12-04）：单样品分析、批量分析与分块上传 `finalize` 改为在 `_heavy_slot` 释放后经独立 `_persist_slot` 线程池执行 `persist_record` 与范围记忆写入，并在 `_PENDING_PERSIST_IDS` 保护下防止容量淘汰在落库前清空峰图，单核 VPS 大批量落库期间不再阻塞后续比对任务进槽。
+19. ~~**前端 `tsconfig` 不含 `tests/`**~~ ✅ 已修（2026-12-04）：`src/frontend/tsconfig.json` 已将 `tests/**/*.ts` 纳入检查范围并升级目标库至 `ES2022`，同步修正 `BatchSubmitResponse` / `AuthTokenResponse` 等前后端接口类型漂移与单测夹具，`vue-tsc --noEmit` 全目录零报错。
 20. ~~**证据包面板无重试按钮**~~ ✅ 已修（2026-12-03）：`EvidencePackPanel.vue` 在拉取或下载失败时展示内联「重试」按钮，且下载失败时保留已加载的位点证据包内容不被遮蔽。
 21. **兼容再导出与双跑期收尾**：分阶段重构留下的兼容再导出（app 层旧入口转发）与旧字段适配层仍在，等外发口径稳定后集中清理一次。
 22. **`abif_repair` 目录布局假设**：染料团修复按常见 3730/3100 的 ABIF 目录布局处理；非常见仪器/布局的异常文件未在真实数据核对过，遇到时按实测修。

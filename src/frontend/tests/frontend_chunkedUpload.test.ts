@@ -68,7 +68,7 @@ describe('runChunkedBatch', () => {
     expect(t.create).toHaveBeenCalledWith(
       [{ name: 'a.ab1', size: 1 }, { name: 'b.ab1', size: 1 }, { name: 'c.ab1', size: 1 }], excel)
     // 服务器下发的分块上限（2 个）生效
-    expect(t.upload.mock.calls.map((c: any[]) => [c[0], c[1].map((f: File) => f.name), c[2], c[3]])).toEqual([
+    expect(vi.mocked(t.upload).mock.calls.map((c: any[]) => [c[0], c[1].map((f: File) => f.name), c[2], c[3]])).toEqual([
       ['s1', ['a.ab1', 'b.ab1'], 0, 'tok'],
       ['s1', ['c.ab1'], 1, 'tok']
     ])
@@ -94,7 +94,7 @@ describe('runChunkedBatch', () => {
     })
     await runChunkedBatch([file('a.ab1', 1)], null, 20, t, fast)
     expect(t.upload).toHaveBeenCalledTimes(3)
-    expect(t.upload.mock.calls.map((c: any[]) => c[2])).toEqual([0, 0, 0])
+    expect(vi.mocked(t.upload).mock.calls.map((c: any[]) => c[2])).toEqual([0, 0, 0])
   })
 
   it('重试用尽后放弃，并删除服务器会话', async () => {

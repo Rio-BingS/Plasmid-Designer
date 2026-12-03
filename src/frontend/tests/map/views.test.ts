@@ -15,7 +15,6 @@ import MapViewer from '@/map/components/MapViewer.vue'
 import CircularMap from '@/map/components/CircularMap.vue'
 import LinearMap from '@/map/components/LinearMap.vue'
 import SequenceMap from '@/map/components/SequenceMap.vue'
-import { translate } from '@/map/core/seq'
 import MapThumbnail from '@/map/components/MapThumbnail.vue'
 import Minimap from '@/map/components/Minimap.vue'
 

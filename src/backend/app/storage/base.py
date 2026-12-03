@@ -1,7 +1,7 @@
 """存储层抽象基类"""
 
 from abc import ABC, abstractmethod
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from datetime import datetime
 
 
@@ -57,6 +57,10 @@ class DesignStoreBase(ABC):
             if d.get("user_id") == user_id
         ][:limit]
 
+    def delete(self, design_id: str) -> bool:
+        """删除单条设计记录（不存在返回 False）"""
+        return False
+
 
 class BatchStoreBase(ABC):
     """批量任务存储抽象基类"""
@@ -100,3 +104,11 @@ class BatchStoreBase(ABC):
     def increment_failed(self, batch_id: str) -> None:
         """增加失败计数"""
         pass
+
+    def list_batches_by_user(self, user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+        """列出指定属主的批量任务记录（按创建时间倒序）"""
+        return []
+
+    def delete_batch(self, batch_id: str) -> Tuple[bool, List[str]]:
+        """删除批量任务及关联记录，返回 (是否已删除, 关联子设计 ID 列表)"""
+        return False, []
