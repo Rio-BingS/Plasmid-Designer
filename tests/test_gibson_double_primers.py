@@ -137,3 +137,42 @@ def test_homology_arm_wraps_origin():
         GENE, bb, plan.left_cut, plan.right_cut, homology_arm=ARM,
         primer_name="g", circular=True)
     assert pair.forward.overhang == bb[-18:] + bb[:2]   # 20bp 跨原点
+
+
+def test_gibson_double_digest_mcs_fallback_anchors_both_mcs_boundaries():
+    """KNOWN_ISSUES #2：Gibson 双酶切所选酶不在载体上（如 KpnI/PstI 不在 pET-28a 上）
+    导致组装回退 MCS 区间替换时，正向/反向引物同源臂及全基因合成 oligo 必须同步锚定
+    MCS 左右边界（cut_start / cut_end），反向臂不得落进已被切除的 MCS 内部片段。"""
+    vector, backbone = _pet28a()
+    cut_start = vector.mcs.start - 1
+    cut_end = vector.mcs.end
+    assert cut_end > cut_start
+
+    # 1) PCR 引物模式
+    res_pcr = run_design("gdp_mcs_fb_pcr", _request(
+        enzyme_5="KpnI", enzyme_3="PstI", insert_source="pcr",
+    ))
+    assert res_pcr.status == DesignStatus.COMPLETED, res_pcr.errors
+    fwd, rev = res_pcr.primers[0], res_pcr.primers[1]
+    assert fwd.overhang.upper() == backbone[cut_start - ARM:cut_start]
+    assert rev.overhang.upper() == revcomp(backbone[cut_end:cut_end + ARM])
+    # 扩增产物全序列（左臂 + 基因 + 右臂）必须在回退构建体上完整连续出现
+    expected_amplicon = (
+        backbone[cut_start - ARM:cut_start]
+        + res_pcr.cloned_sequence.upper()
+        + backbone[cut_end:cut_end + ARM]
+    )
+    assert expected_amplicon in res_pcr.construct_sequence.upper()
+    assert any("MCS 区间" in w and "复现该构建体" in w for w in res_pcr.warnings)
+
+    # 2) 全基因合成 oligo 模式
+    res_syn = run_design("gdp_mcs_fb_syn", _request(
+        enzyme_5="KpnI", enzyme_3="PstI", insert_source="gene_synthesis",
+    ))
+    assert res_syn.status == DesignStatus.COMPLETED, res_syn.errors
+    cons_up = res_syn.construct_sequence.upper()
+    cons_rc = revcomp(cons_up)
+    for oligo in res_syn.primers:
+        seq = oligo.full_sequence.upper()
+        assert seq in cons_up or seq in cons_rc, f"{oligo.name} 未命中回退构建体"
+

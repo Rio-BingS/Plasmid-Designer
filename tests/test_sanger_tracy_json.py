@@ -39,7 +39,8 @@ def test_parse_tracy_json_documented_shape():
     bases, qual, calls = P._parse_tracy_json(text)
     assert bases == "ACGTA" and qual == [40, 41, 30, 20, 0]
     assert calls["secondary"] == "ACRTA"
-    assert calls["positions"] == [7, 19, 31, 43, 55]   # 0 基原值，与 PLOC 同口径（T24.1）
+    # tracy v0.9.1 实测 basecallPos 为 1-based，解析端减 1 对齐 0 基 PLOC
+    assert calls["positions"] == [6, 18, 30, 42, 54]
 
 
 @pytest.mark.parametrize("bad", [
@@ -48,6 +49,8 @@ def test_parse_tracy_json_documented_shape():
                 "basecallQual": [1, 2, 3, 4], "basecallPos": [1, 2, 3, 4]}),
     json.dumps({"primarySeq": "AC", "secondarySeq": "AC",
                 "basecallQual": ["x", 2], "basecallPos": [1, 2]}),
+    json.dumps({"primarySeq": "AC", "secondarySeq": "AC",                # 0 在 1-based 下越界
+                "basecallQual": [30, 30], "basecallPos": [0, 12]}),
 ])
 def test_parse_tracy_json_rejects_unknown_shape(bad):
     """结构漂移（未来/过旧版本）一律返回 None，由调用方退回 primary-only"""
@@ -283,3 +286,69 @@ def test_decompose_allele_annotate_and_verdict(tmp_path):
     am = [b for b in vd["blocking"] if b["kind"] == "allele_mismatch"]
     assert am and am[0]["refs"] == ["mix.ab1"] and "等位 2" in am[0]["detail"]
     assert vd["status"] == "pending"  # allele_mismatch ∈ PENDING_KINDS
+
+
+def test_decompose_parse_real_tracy_v091_json_and_align_blocks(tmp_path):
+    """线上容器 tracy v0.9.1 实测结构：
+    1) dec.json 输出 alt1align/alt2align（带首尾及内部 '-' gap）与 allele1fraction/allele2fraction；
+    2) .align1/.align2 首段 >Alt1/>Alt2 后紧跟 >ref 与 ALIGNMENT SCORE / #--- 文本比对框。
+    两者均应还原出无 gap 纯 ACGTN 等位序列并带出 fraction，且能正常走通比对与 CDS 判读。
+    """
+    from core.sanger.decompose import _parse_decompose_output, annotate_decomposed_allele
+
+    fx = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "tracy")
+    ref = json.load(open(os.path.join(fx, "decompose_ref.json")))["ref"]
+    wt_seg = ref[60:320]
+    del3_seg = ref[60:180] + ref[183:320]  # 3bp 缺失
+
+    # 1. 真实 tracy v0.9.1 JSON 形态
+    p_json = os.path.join(str(tmp_path), "v091_json")
+    real_json = {
+        "meta": {"program": "tracy", "version": "0.9.1"},
+        "pos": [1, 2, 3],
+        "alt1align": ("-" * 60) + wt_seg + ("-" * (len(ref) - 320)),
+        "ref1align": ref,
+        "alt2align": ("-" * 60) + ref[60:180] + "---" + ref[183:320] + ("-" * (len(ref) - 320)),
+        "ref2align": ref,
+        "allele1fraction": 0.64,
+        "allele1align": wt_seg,
+        "allele2fraction": 0.35,
+        "allele2align": ref[60:180] + "---" + ref[183:320],
+        "hetindel": 1,
+    }
+    with open(p_json + ".json", "w", encoding="utf-8") as fh:
+        json.dump(real_json, fh)
+    als_j = _parse_decompose_output(p_json)
+    assert len(als_j) == 2
+    assert als_j[0] == {"sequence": wt_seg, "source": "json", "fraction": 0.64}
+    assert als_j[1] == {"sequence": del3_seg, "source": "json", "fraction": 0.35}
+
+    feats = [dict(name="GeneX", type="CDS", start=100, end=280, strand="+")]
+    for al in als_j:
+        annotate_decomposed_allele(al, ref, feats)
+    assert als_j[0]["variants"] == []
+    assert any(v["type"] == "deletion" and v["length"] == 3 for v in als_j[1]["variants"])
+
+    # 2. 真实 tracy v0.9.1 .align1 / .align2 多段混合文件形态
+    p_aln = os.path.join(str(tmp_path), "v091_aln")
+    for idx, (seq_val, frac_val) in enumerate(((wt_seg, 0.64), (del3_seg, 0.35)), 1):
+        wrapped = "\n".join(seq_val[i:i + 60] for i in range(0, len(seq_val), 60))
+        content = (
+            f">Alt{idx} (Estimated allelic Fraction: {frac_val})\n"
+            f"{wrapped}\n"
+            f">ref\n{ref[:120]}\n"
+            "ALIGNMENT SCORE: 880\n"
+            "#-------------------------------------------------------------------------\n"
+            f"ALT         1 ----------{seq_val[:50]}\n"
+            "              ||||||||||||||||||||||||||||||||||||||||||||||||||\n"
+            f"REF        61 {ref[50:110]}\n"
+            "#-------------------------------------------------------------------------\n"
+        )
+        with open(f"{p_aln}.align{idx}", "w", encoding="utf-8") as fh:
+            fh.write(content)
+
+    als_a = _parse_decompose_output(p_aln)
+    assert len(als_a) == 2
+    assert als_a[0] == {"sequence": wt_seg, "source": ".align1", "fraction": 0.64}
+    assert als_a[1] == {"sequence": del3_seg, "source": ".align2", "fraction": 0.35}
+

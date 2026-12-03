@@ -22,22 +22,29 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 
 const pack = ref<EvidencePackData | null>(null)
 const loading = ref(false)
+const downloading = ref(false)
 const errorMsg = ref('')
+const lastFailedAction = ref<'load' | 'download'>('load')
 const current = ref<number | null>(null)   // 当前展示的位点 ref_pos
+
+async function loadPack(): Promise<void> {
+  loading.value = true
+  errorMsg.value = ''
+  lastFailedAction.value = 'load'
+  try {
+    pack.value = await getEvidencePack(props.analysisId)
+  } catch (e) {
+    errorMsg.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    loading.value = false
+  }
+}
 
 watch(() => props.focusRefPos, async (pos) => {
   if (pos == null) return
   current.value = pos
   if (!pack.value) {
-    loading.value = true
-    errorMsg.value = ''
-    try {
-      pack.value = await getEvidencePack(props.analysisId)
-    } catch (e) {
-      errorMsg.value = e instanceof Error ? e.message : String(e)
-    } finally {
-      loading.value = false
-    }
+    await loadPack()
   }
 }, { immediate: true })
 
@@ -65,11 +72,24 @@ function artifactText(a: string | null | undefined): string {
 
 async function download(): Promise<void> {
   // 下载失败写进既有 errorMsg 展示位（pack-error），不再静默无反馈
+  downloading.value = true
+  errorMsg.value = ''
+  lastFailedAction.value = 'download'
   try {
     await downloadEvidencePack(props.analysisId, props.sampleName)
   } catch (e) {
     errorMsg.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    downloading.value = false
   }
+}
+
+async function retry(): Promise<void> {
+  if (lastFailedAction.value === 'download' && pack.value) {
+    await download()
+    return
+  }
+  await loadPack()
 }
 </script>
 
@@ -79,12 +99,15 @@ async function download(): Promise<void> {
       <div class="pack-head">
         <h4 class="section-title">证据包{{ current ? `：位点 ${current}` : '' }}</h4>
         <div class="pack-actions">
-          <button class="btn btn-sm" :disabled="loading" @click="download">下载 Markdown 证据包</button>
+          <button class="btn btn-sm" :disabled="loading || downloading" @click="download">下载 Markdown 证据包</button>
           <button class="btn btn-sm" @click="emit('close')">关闭</button>
         </div>
       </div>
-      <div v-if="errorMsg" class="pack-error">{{ errorMsg }}</div>
-      <div v-else-if="loading" class="pack-loading">正在生成证据包…</div>
+      <div v-if="errorMsg" class="pack-error">
+        <span>{{ errorMsg }}</span>
+        <button class="btn btn-sm pack-retry-btn" :disabled="loading || downloading" @click="retry">重试</button>
+      </div>
+      <div v-if="loading" class="pack-loading">正在生成证据包…</div>
       <template v-else-if="pack">
         <div class="pack-sites">
           <button v-for="s in pack.sites" :key="`${s.ref_pos}-${s.kind}`"
@@ -144,5 +167,6 @@ async function download(): Promise<void> {
 .pack-svg-box :deep(svg) { width: 100%; height: auto; border: 1px solid var(--border, #e2e2e2);
   border-radius: 4px; }
 .pack-nosvg, .pack-empty, .pack-loading { color: var(--text-3, #888); font-size: 13px; }
-.pack-error { color: #d0342c; font-size: 13px; }
+.pack-error { color: #d0342c; font-size: 13px; display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.pack-retry-btn { flex-shrink: 0; }
 </style>

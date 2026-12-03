@@ -44,6 +44,9 @@ class ConstructAssembly:
     # 没有位点、与引物带入的位点不对应，酶切-连接复现不出该构建体（调用方
     # 据此追加显式告警，不静默）
     plan_used: bool = True
+    # 载体骨架上的左右连接边界（与 AssemblyPlan.left_cut / right_cut 同口径）
+    left_cut: Optional[int] = None
+    right_cut: Optional[int] = None
 
 
 # 载体库缓存迁至 app.vector_library_cache；此处 re-export 维持旧导入路径
@@ -556,7 +559,8 @@ def _assemble_by_mcs(backbone: str, vector, insert: str, insert_name: str,
 
     return ConstructAssembly(sequence=full, insert_start=insert_start,
                              insert_end=insert_end, features=features,
-                             warnings=warnings, plan_used=False)
+                             warnings=warnings, plan_used=False,
+                             left_cut=cut_start, right_cut=cut_end)
 
 
 def assemble_construct(
@@ -707,7 +711,8 @@ def assemble_construct(
             )
             return ConstructAssembly(
                 sequence=seq, insert_start=istart, insert_end=iend,
-                features=feats, warnings=warnings, junction=plan.junction)
+                features=feats, warnings=warnings, junction=plan.junction,
+                left_cut=plan.left_cut, right_cut=plan.right_cut)
 
     # plan 被打掉（骨架重切未确认等）：plan_warnings 里的原因说明一并带出，
     # 否则用户只看到「无法按双酶切建模」却不知道为什么
@@ -1737,11 +1742,18 @@ def _assembly_feasibility_warnings(
         return warnings
 
     if not getattr(assembly, "plan_used", True):
-        warnings.append(
-            f"警告：{e5}/{e3} 无法按双酶切建模（位点缺失或区间无法围出），"
-            "构建体是按 MCS 区间替换生成的——连接处没有这两个位点，"
-            "按引物引入位点酶切-连接无法复现该构建体；"
-            "请改用载体序列上真实存在的酶切位点，或核对导入的载体序列")
+        if request.cloning_method == CloningMethod.GIBSON:
+            warnings.append(
+                f"警告：{e5}/{e3} 无法按双酶切建模（位点缺失或区间无法围出），"
+                "构建体与 Gibson 引物同源臂已同步回退至 MCS 区间两端——"
+                f"但仅凭 {e5}/{e3} 酶切无法线性化出该边界（无法直接复现该构建体）；"
+                "请改用载体序列上真实存在的酶切位点，或按 MCS 边界做反向 PCR 线性化载体")
+        else:
+            warnings.append(
+                f"警告：{e5}/{e3} 无法按双酶切建模（位点缺失或区间无法围出），"
+                "构建体是按 MCS 区间替换生成的——连接处没有这两个位点，"
+                "按引物引入位点酶切-连接无法复现该构建体；"
+                "请改用载体序列上真实存在的酶切位点，或核对导入的载体序列")
         return warnings
 
     if request.cloning_method == CloningMethod.RESTRICTION:
@@ -2126,19 +2138,38 @@ def run_design(
             # 与 assemble_construct 用同一套参数重算（解析后的酶指派 +
             # 相同 window/join/keep_sites），保证引物/方案文本与构建体
             # 的切点、取向完全一致——用原始酶重算会在显式方向覆盖下
-            # 与实际组装各说各话
-            from core.construct_assembly import plan_restriction as _plan_restriction
-            gibson_double_plan = _plan_restriction(
-                backbone,
-                (resolved_ends.enzyme_5 if resolved_ends else "")
-                or (request.enzyme_5 or request.enzyme),
-                (resolved_ends.enzyme_3 if resolved_ends else "")
-                or (request.enzyme_3 or request.enzyme),
-                window=_mcs_window(vector),
-                circular=_vector_is_circular(vector),
-                warnings=[], join="gibson",
-                keep_sites=getattr(request, "keep_restriction_sites", True),
-                cut_pair=_pair)
+            # 与实际组装各说各话；若组装已回退 MCS 区间替换，则同步锚定
+            # MCS 左右边界（避免反向引物同源臂落进已被切除的 MCS 废片段）
+            from core.construct_assembly import (
+                AssemblyPlan as _AssemblyPlan,
+                plan_restriction as _plan_restriction,
+            )
+            if getattr(assembly, "plan_used", True):
+                gibson_double_plan = _plan_restriction(
+                    backbone,
+                    (resolved_ends.enzyme_5 if resolved_ends else "")
+                    or (request.enzyme_5 or request.enzyme),
+                    (resolved_ends.enzyme_3 if resolved_ends else "")
+                    or (request.enzyme_3 or request.enzyme),
+                    window=_mcs_window(vector),
+                    circular=_vector_is_circular(vector),
+                    warnings=[], join="gibson",
+                    keep_sites=getattr(request, "keep_restriction_sites", True),
+                    cut_pair=_pair)
+            if (gibson_double_plan is None
+                    and getattr(assembly, "left_cut", None) is not None
+                    and getattr(assembly, "right_cut", None) is not None):
+                gibson_double_plan = _AssemblyPlan(
+                    method="gibson",
+                    left_cut=int(assembly.left_cut),
+                    right_cut=int(assembly.right_cut),
+                    head="",
+                    tail="",
+                    junction=f"MCS 区间替换 ({int(assembly.left_cut) + 1}..{int(assembly.right_cut)})",
+                    insert_reverse=False,
+                    removed_bp=max(0, int(assembly.right_cut) - int(assembly.left_cut)),
+                    seamless=True,
+                )
         result.primers = design_primers_for_method(
             request, optimized_dna, vector, backbone, assembly=assembly,
             enzyme_5=resolved_ends.enzyme_5 if resolved_ends else None,

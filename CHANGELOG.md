@@ -8,6 +8,13 @@
 
 ## [Unreleased]
 
+### 修复
+
+- **`tracy v0.9.1` 生产实测对齐（`KNOWN_ISSUES` #5）**：在线上容器实测核对并修正两处结构与基准差异：① `tracy basecall -f json` 的 `basecallPos` 实为 1-based（与 JSON `pos` 同基准），`_parse_tracy_json` 改为减 `1` 对齐院内 0 基 `PLOC`；② `tracy decompose` 产出的 `dec.json` 实际键为 `alt1align`/`alt2align`/`allele1fraction`/`allele2fraction`，且回退 `.align1`/`.align2` 含 `>ref` 与底部 ASCII 比对框，`decompose.py` 已兼容实测 JSON 字段、仅截取首条等位 FASTA 记录并剥离比对 gap `'-'`。
+- **Gibson 双酶切回退引物边界同步（`KNOWN_ISSUES` #2）**：Gibson 双酶切因载体缺失位点回退 MCS 区间替换时，PCR 引物同源臂与全基因合成寡核苷酸同步锚定 MCS 左右连接边界，消除反向同源臂落入已切除 MCS 片段的脱节问题。
+- **邮箱验证分桶与按目标邮箱发送冷却（`KNOWN_ISSUES` #17）**：将 `/api/auth/verify-email` 与 `/api/auth/resend-verification` 拆入独立于登录的限流分桶，避免同出口 IP 登录请求挤占验证/重发配额；新增受保护键表内的跨 IP、跨删号重注目标邮箱发信冷却与 24 小时上限。
+- **证据包面板失败重试（`KNOWN_ISSUES` #20）**：`EvidencePackPanel.vue` 在证据包拉取或 Markdown 导出失败时提供「重试」按钮，且导出失败不遮蔽已加载的位点 SVG 面板。
+
 ## [2.37.0-alpha.7] - 2026-12-03
 
 > 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.6`。

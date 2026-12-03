@@ -245,3 +245,119 @@ def test_login_success_resets_account_failures(account_limit):
 def test_login_account_default_tier_configured():
     cfg = rate_limit.RATE_LIMITS["login_account"]
     assert 0 < cfg["requests"] <= 20 and cfg["window"] >= 300
+
+
+# ---------------- KNOWN_ISSUES #17：邮箱验证独立分桶 + 按目标邮箱发信冷却 ----------------
+
+def test_email_endpoints_isolated_from_login_buckets(monkeypatch):
+    """同出口 IP 登录配额打满（auth / auth_ip → 429）时，不得挤占验证码校验与重发桶（反之亦然）"""
+    assert rate_limit.classify_endpoint("POST", "/api/auth/verify-email") == "auth_verify"
+    assert rate_limit.classify_endpoint("POST", "/api/auth/resend-verification") == "auth_send"
+
+    monkeypatch.setitem(rate_limit.RATE_LIMITS, "auth", {"requests": 2, "window": 60})
+    monkeypatch.setitem(rate_limit.RATE_LIMITS, "auth_ip", {"requests": 2, "window": 60})
+    monkeypatch.setitem(rate_limit.RATE_LIMITS, "auth_verify", {"requests": 3, "window": 60})
+    monkeypatch.setitem(rate_limit.RATE_LIMITS, "auth_send", {"requests": 2, "window": 60})
+    monkeypatch.setitem(rate_limit.RATE_LIMITS, "auth_email_ip", {"requests": 10, "window": 60})
+    rate_limit.limiter._requests.clear()
+
+    c = TestClient(app, client=("127.0.0.1", 50000))
+    hdr = {"X-Real-IP": "198.51.100.77"}
+    # 把该 IP 的登录桶彻底打到 429
+    for _ in range(2):
+        c.post("/api/auth/login", json={"email": "u@example.com", "password": "wrong-pass-1"}, headers=hdr)
+    assert c.post("/api/auth/login", json={"email": "u@example.com", "password": "wrong-pass-1"}, headers=hdr).status_code == 429
+
+    # 同 IP 下 verify-email 与 resend-verification 独立分桶，不受登录 429 影响
+    rv = c.post("/api/auth/verify-email", json={"verify_token": "bad-token-a", "code": "123456"}, headers=hdr)
+    rr = c.post("/api/auth/resend-verification", json={"verify_token": "bad-token-a"}, headers=hdr)
+    assert rv.status_code == 400 and rr.status_code == 400
+
+
+def test_email_send_cooldown_survives_ip_rotation_account_recreate_and_key_flood(monkeypatch):
+    """按目标邮箱的发信冷却：跨 IP、删未验证号重注、普通 key 洪泛均不可绕过"""
+    import uuid
+    from app import site_settings
+    from app.auth import routes as auth_routes
+    from app.database import SessionLocal, delete_user, get_site_settings_row, get_user_by_email, save_site_settings_row
+
+    monkeypatch.setitem(rate_limit.RATE_LIMITS, "auth", {"requests": 100, "window": 60})
+    monkeypatch.setitem(rate_limit.RATE_LIMITS, "auth_ip", {"requests": 100, "window": 60})
+    monkeypatch.setitem(rate_limit.RATE_LIMITS, "email_send_cooldown", {"requests": 1, "window": 60})
+    monkeypatch.setitem(rate_limit.RATE_LIMITS, "email_send_daily", {"requests": 10, "window": 86400})
+    monkeypatch.setattr(rate_limit.limiter, "MAX_TRACKED_KEYS", 40)
+    rate_limit.limiter._requests.clear()
+
+    sent_to = []
+
+    async def _fake_send(to, subject, html):
+        sent_to.append(to)
+        return True
+
+    monkeypatch.setattr(auth_routes, "send_email", _fake_send)
+
+    target_email = f"cool-{uuid.uuid4().hex[:8]}@example.com"
+    other_email = f"other-{uuid.uuid4().hex[:8]}@example.com"
+    db = SessionLocal()
+    row = get_site_settings_row(db)
+    orig_open = bool(row.registration_open)
+    orig_verify = bool(row.email_verification_required)
+    try:
+        row.registration_open = True
+        row.email_verification_required = True
+        save_site_settings_row(db, row)
+        site_settings.invalidate_cache()
+        c = TestClient(app, client=("127.0.0.1", 50000))
+
+        # 第一次注册：成功发信
+        r1 = c.post("/api/auth/register", json={
+            "email": f"  {target_email.upper()} ",
+            "username": "u_cool_1",
+            "password": _GOOD_PASS,
+            "confirm_password": _GOOD_PASS,
+        }, headers={"X-Real-IP": "198.51.100.10"})
+        assert r1.status_code == 200 and r1.json()["requires_verification"] is True
+        assert len(sent_to) == 1
+
+        # 模拟删掉该未验证用户 + 洪泛大量普通限流 key + 换新 IP 立即重注同一目标邮箱
+        stored_email_1 = r1.json()["email"]
+        db.expire_all()
+        u = get_user_by_email(db, stored_email_1)
+        assert u is not None
+        delete_user(db, u.id)
+        for i in range(300):
+            rate_limit.limiter.is_allowed(f"rate:ip:2001:db8::{i:x}:default", 100, 60)
+
+        r2 = c.post("/api/auth/register", json={
+            "email": target_email,
+            "username": "u_cool_2",
+            "password": _GOOD_PASS,
+            "confirm_password": _GOOD_PASS,
+        }, headers={"X-Real-IP": "203.0.113.88"})
+        assert r2.status_code == 429
+        assert int(r2.headers.get("Retry-After", "0")) > 0
+        assert len(sent_to) == 1  # 未发出第二封邮件
+        assert get_user_by_email(db, target_email) is None  # 冷却拦截在建号之前
+
+        # 其他邮箱不受影响
+        r3 = c.post("/api/auth/register", json={
+            "email": other_email,
+            "username": "u_other_1",
+            "password": _GOOD_PASS,
+            "confirm_password": _GOOD_PASS,
+        }, headers={"X-Real-IP": "203.0.113.89"})
+        assert r3.status_code == 200 and len(sent_to) == 2
+    finally:
+        db.expire_all()
+        for em in (target_email, target_email.upper(), f"{target_email.split('@')[0].upper()}@example.com", other_email):
+            u_clean = get_user_by_email(db, em)
+            if u_clean is not None:
+                delete_user(db, u_clean.id)
+        row_restore = get_site_settings_row(db)
+        row_restore.registration_open = orig_open
+        row_restore.email_verification_required = orig_verify
+        save_site_settings_row(db, row_restore)
+        site_settings.invalidate_cache()
+        db.close()
+        rate_limit.limiter._requests.clear()
+

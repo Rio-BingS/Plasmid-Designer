@@ -1,26 +1,30 @@
 """tracy decompose 解卷积输出解析与等位判读（goal T10；A 3.6）
 
-tracy decompose 的产物是 outprefix.json（-f json）与 outprefix.align1/
-.align2（官方文档 gear-genomics.com/docs/tracy/cli），不产出 .1.fasta
-一类后缀——旧实现只找 fasta 后缀，「混合样品自动解卷积」对用户不可见
-地恒空。
+tracy v0.9.1 实测产物为 outprefix.json 与 outprefix.align1/.align2/.align3：
+- outprefix.json 含 alt1align/alt2align（等位对参考比对串，带 '-' gap）、
+  allele1align/allele2align（双等位比对串）与 allele1fraction/allele2fraction；
+- outprefix.align1/.align2 首段为 >Alt1 / >Alt2 FASTA 记录，随后紧跟 >ref
+  第二条记录及 ALIGNMENT SCORE / #--- 文本比对框。
 
-解析顺序：JSON 优先（形状宽容：alleles[] / allele1+allele2 /
-primary+secondary，序列校验 ACGTN-）→ 退回 outprefix.align1/.align2
-（FASTA）。两条等位各自走与主流程同一套比对 + CDS 判读
+解析顺序：JSON 优先（优先取 tracy v0.9.1 实测字段 alt1align/alt2align 或
+allele1align/allele2align，兼容旧形状 alleles[] / allele1+allele2 /
+primary+secondary；剥离比对 gap '-' 还原纯 ACGTN 等位序列）→ 退回
+outprefix.align1/.align2（仅读取首条 FASTA 记录并剥离 '-'，截断后续 >ref
+与 ASCII 比对块）。两条等位各自走与主流程同一套比对 + CDS 判读
 （annotate_decomposed_allele），直接回答「主/次克隆各自是否正确」；
 任一等位与设计不符由 verdict 记 allele_mismatch（pending）。
-
-生产镜像内置 tracy；本机无 tracy 时测试以桩模拟产物（fixtures 按
-tracy v0.9.1 文档格式存 tests/fixtures/tracy/decompose_*）。
 """
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
+
+
+_ALIGN_FRAC_RE = re.compile(r"Estimated allelic Fraction:\s*([0-9]*\.?[0-9]+)", re.IGNORECASE)
 
 
 def try_tracy_decompose(ab1_path: str, ref_fasta: str) -> Optional[List[Dict]]:
@@ -48,13 +52,68 @@ def try_tracy_decompose(ab1_path: str, ref_fasta: str) -> Optional[List[Dict]]:
         return None
 
 
-def _read_fasta_seq(path: str) -> str:
+def _clean_allele_seq(raw: str) -> str:
+    """去除空白与比对 gap '-'，仅当全为合法碱基 ACGTN 时返回非空串。"""
+    cleaned = "".join(str(raw).split()).upper()
+    if not cleaned or not (set(cleaned) <= set("ACGTN-")):
+        return ""
+    ungapped = cleaned.replace("-", "")
+    return ungapped if ungapped and set(ungapped) <= set("ACGTN") else ""
+
+
+def _read_first_fasta_record(path: str) -> Tuple[str, Optional[float]]:
+    """读取 .align1/.align2 中的首条等位 FASTA 记录（忽略后续 >ref 与文本比对框）。"""
+    chunks: List[str] = []
+    seen_header = False
+    fraction: Optional[float] = None
     with open(path, encoding="utf-8") as fh:
-        return "".join(line.strip() for line in fh if not line.startswith(">")).upper()
+        for raw_line in fh:
+            line = raw_line.strip()
+            if not line:
+                if chunks:
+                    break
+                continue
+            if line.startswith(">"):
+                if seen_header or chunks:
+                    break
+                seen_header = True
+                m = _ALIGN_FRAC_RE.search(line)
+                if m:
+                    try:
+                        fraction = round(float(m.group(1)), 4)
+                    except ValueError:
+                        fraction = None
+                continue
+            upper = line.upper()
+            if not (set(upper) <= set("ACGTN-")):
+                break
+            chunks.append(upper)
+    return _clean_allele_seq("".join(chunks)), fraction
+
+
+def _read_fasta_seq(path: str) -> str:
+    seq, _ = _read_first_fasta_record(path)
+    return seq
 
 
 def _alleles_from_json(data) -> List[Dict]:
-    """decompose JSON 的等位序列（形状按 tracy 版本有差异，做形状宽容）"""
+    """解析 decompose JSON 的等位序列（支持 tracy v0.9.1 实测字段及兼容形状）。"""
+    out: List[Dict] = []
+    if isinstance(data, dict):
+        # 1) tracy v0.9.1 实测结构：alt1align/alt2align（对参考比对串）或 allele1align/allele2align
+        for k1, k2 in (("alt1align", "alt2align"), ("allele1align", "allele2align")):
+            s1, s2 = data.get(k1), data.get(k2)
+            if isinstance(s1, str) and isinstance(s2, str):
+                u1, u2 = _clean_allele_seq(s1), _clean_allele_seq(s2)
+                if u1 and u2:
+                    for u, fk in ((u1, "allele1fraction"), (u2, "allele2fraction")):
+                        entry: Dict = {"sequence": u, "source": "json"}
+                        fv = data.get(fk)
+                        if isinstance(fv, (int, float)) and not isinstance(fv, bool):
+                            entry["fraction"] = round(float(fv), 4)
+                        out.append(entry)
+                    return out
+
     cands: List = []
     if isinstance(data, list):
         cands = data
@@ -65,18 +124,20 @@ def _alleles_from_json(data) -> List[Dict]:
             for k in ("allele1", "allele2", "primary", "secondary"):
                 if isinstance(data.get(k), str):
                     cands.append({"sequence": data[k]})
-    out: List[Dict] = []
     for e in cands:
-        seq = e if isinstance(e, str) else \
+        raw_seq = e if isinstance(e, str) else \
             (e.get("sequence") or e.get("seq") or "") if isinstance(e, dict) else ""
-        seq = "".join(str(seq).split()).upper()
-        if seq and set(seq) <= set("ACGTN-"):
-            out.append({"sequence": seq, "source": "json"})
+        seq = _clean_allele_seq(raw_seq)
+        if seq:
+            entry = {"sequence": seq, "source": "json"}
+            if isinstance(e, dict) and isinstance(e.get("fraction"), (int, float)):
+                entry["fraction"] = round(float(e["fraction"]), 4)
+            out.append(entry)
     return out
 
 
 def _parse_decompose_output(out_prefix: str) -> List[Dict]:
-    """产物解析：JSON 优先，退回 .align1/.align2（FASTA）"""
+    """产物解析：JSON 优先，退回 .align1/.align2（首条 FASTA 记录）"""
     jp = out_prefix + ".json"
     if os.path.isfile(jp):
         try:
@@ -90,9 +151,12 @@ def _parse_decompose_output(out_prefix: str) -> List[Dict]:
     for suffix in (".align1", ".align2"):
         p = out_prefix + suffix
         if os.path.isfile(p):
-            seq = _read_fasta_seq(p)
+            seq, frac = _read_first_fasta_record(p)
             if seq:
-                out.append({"sequence": seq, "source": suffix})
+                entry: Dict = {"sequence": seq, "source": suffix}
+                if frac is not None:
+                    entry["fraction"] = frac
+                out.append(entry)
     return out
 
 

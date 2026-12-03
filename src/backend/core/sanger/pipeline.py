@@ -370,9 +370,9 @@ def _parse_tracy_json(text: str) -> Optional[Tuple[str, List[int], Dict]]:
 
     字段（tracy v0.3.10+，src/json.h）：primarySeq / secondarySeq 等长，
     secondary 与 primary 相同为单峰，否则为其余过阈值碱基的 IUPAC 码；
-    basecallQual 为逐碱基 Q，basecallPos 为峰在 trace 采样点上的坐标。
-    T24.1 起与 PLOC 统一取 0 基原值（tracy 内部读同一 ABIF 的 PLOC；
-    本地无 tracy 无法实测核对，基准疑义挂 KNOWN_ISSUES「tracy 基准」。"""
+    basecallQual 为逐碱基 Q，basecallPos 为峰在 trace 采样点上的 1-based 坐标
+    （生产容器 tracy v0.9.1 实测：JSON pos 从 1 起算，basecallPos = 0 基 PLOC + 1），
+    此处减 1 统一对齐为院内 0 基 PLOC 口径。"""
     try:
         d = json.loads(text)
     except ValueError:
@@ -389,10 +389,10 @@ def _parse_tracy_json(text: str) -> Optional[Tuple[str, List[int], Dict]]:
         return None
     try:
         q = [int(x) for x in qual[:n]]
-        tp = [int(x) for x in pos[:n]]   # 0 基采样点，与 PLOC 原值同口径（T24.1）
+        tp = [int(x) - 1 for x in pos[:n]]   # tracy basecallPos 为 1-based，减 1 对齐 0 基 PLOC
     except (TypeError, ValueError):
         return None
-    if any(x < 0 for x in q):
+    if any(x < 0 for x in q) or any(x < 0 for x in tp):
         return None
     prim, sec = prim.upper(), sec.upper()
     return prim, q, {"primary": prim, "secondary": sec, "positions": tp}

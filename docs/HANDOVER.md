@@ -25,8 +25,8 @@
 
 ## 1. 一句话现状
 
-**2026-12-03 现状（`v2.37.0-alpha.7`，分支 `feat/matchmap-focus`，全链路审计收口 + Sanger `xfail` 清零 + 批量页组件化 + VPS 同步上线）**：① 质粒设计子系统全链路修复（[goal_plasmid_design_fix_v1.md](audit/goal_plasmid_design_fix_v1.md)，`PD1–PD22` 真值回归集，递增 `CODON_OPT_ALGO="v2.4"`、`ANALYSIS_ENZYMES_VERSION="v4"`、`MAP_ALGO_VERSION="9"` 及 `design:v2:`，`alpha.5`）；② 2026-11-18 全项目审核修复去重合并入库（`batch_control` 线性拓扑判据、分块轮询重试、重算/复核/阈值缓存浅拷贝持锁写回、`delete_user` 级联删除等，`alpha.6`）；③ 收敛全部 10 项 Sanger `xfail` 至 **0 xfailed**（修复 `xr1b` 重叠区相邻 ±5bp 不一致单 read indel 双双确证问题，经 `UNR_OVERLAP_DISCORDANCE` 硬阻断降为 `unresolved` 待核，`SANGER_ALGO_VERSION` `v17→v18`；更新 7 项二期零散双峰与本机 poly 大段缺失断言，修正 `CM3` 构造 1bp 偏移），同步本机仓库外 MX `测序.xlsx` 恢复 16 项本地真实数据回归全绿，并将 `BatchDesignView.vue` 从 1341 行拆分为 4 个独立子组件（主视图 617 行）；④ 线上 VPS 已完成 PG 备份与仓库重克隆部署，四容器健康运行。
-本机 Windows 实测：后端 **2360 passed / 49 skipped / 0 failed / 0 xfailed**，前端 Vitest **731 passed**（93 文件），
+**2026-12-03 现状（`v2.37.0-alpha.7` + 挂账清扫，分支 `feat/matchmap-focus`，全链路审计收口 + Sanger `xfail` 清零 + 批量页组件化 + `tracy` 实测对齐 + VPS 同步上线）**：① 质粒设计子系统全链路修复（[goal_plasmid_design_fix_v1.md](audit/goal_plasmid_design_fix_v1.md)，`PD1–PD22` 真值回归集，递增 `CODON_OPT_ALGO="v2.4"`、`ANALYSIS_ENZYMES_VERSION="v4"`、`MAP_ALGO_VERSION="9"` 及 `design:v2:`，`alpha.5`）；② 2026-11-18 全项目审核修复去重合并入库（`batch_control` 线性拓扑判据、分块轮询重试、重算/复核/阈值缓存浅拷贝持锁写回、`delete_user` 级联删除等，`alpha.6`）；③ 收敛全部 10 项 Sanger `xfail` 至 **0 xfailed**（修复 `xr1b` 重叠区相邻 ±5bp 不一致单 read indel 双双确证问题，经 `UNR_OVERLAP_DISCORDANCE` 硬阻断降为 `unresolved` 待核，`SANGER_ALGO_VERSION` `v17→v18`；更新 7 项二期零散双峰与本机 poly 大段缺失断言，修正 `CM3` 构造 1bp 偏移），同步本机仓库外 MX `测序.xlsx` 恢复 16 项本地真实数据回归全绿，并将 `BatchDesignView.vue` 从 1341 行拆分为 4 个独立子组件（主视图 617 行，`alpha.7`）；④ 线上 VPS 完成 PG 备份与仓库重克隆部署 `v2.37.0-alpha.7`，并在生产容器实测核对修正 `tracy v0.9.1` 1-based `basecallPos` 与 `decompose` 字段/多段解析，同步销账 `KNOWN_ISSUES` #2（Gibson 双酶切回退引物双侧锚定）、#5、#17（邮箱验证分桶与按目标邮箱冷却）、#20（证据包面板重试按钮）。
+本机 Windows 实测：后端 **2365 passed / 49 skipped / 0 failed / 0 xfailed**，前端 Vitest **733 passed**（94 文件），
 `vue-tsc --noEmit` **0 error**，`npm run build`、文档同步与真实数据守卫全绿。
 
 **2026-11-24 现状（真实数据守卫审核整改）**：纠正此前“严格防泄漏”的
@@ -357,7 +357,7 @@ run upgrade head          # 只跑新增的那一条
 | 2026-10-29 | [audit-round2-fixes](postmortems/2026-10-29-audit-round2-fixes.md) | 可控字符串进日志/头/路径前必须过白名单（4 处同型）；双层读取 `in`+`[]` 非原子一律 `get()`；静默降级必须留 warning |
 | 2026-10-31 | [audit-round3-fixes](postmortems/2026-10-31-audit-round3-fixes.md) | 审计报告逐条复核再动手（agent 自报 15 项有 4 项不成立）；死代码要查「有没有人用」不只「有没有错」；re-export 块是死导入重灾区 |
 | 2026-11-05 | [cds-mode-coverage-gate](postmortems/2026-11-05-cds-mode-coverage-gate.md) | 截段当参考必须带边界上下文锚定（零侧翼吞边界变异）；结论头 ✓ 是资格判定不是默认值（目标没测到不给 ✓） |
-| 2026-11-06 | [SANGER_AUDIT_2026-11-06.md](SANGER_AUDIT_2026-11-06.md) | Sanger 全链路只读审计（P0×5 复现 + P1×8 + P2×8）：证据模型缺「未决」第三态导致系统性漏报——修复清单与实施顺序在该文件，**尚未动手** |
+| 2026-11-06 | [SANGER_AUDIT_2026-11-06.md](SANGER_AUDIT_2026-11-06.md) | Sanger 全链路只读审计（P0×5 复现 + P1×8 + P2×8）：证据模型缺「未决」第三态导致系统性漏报——已于 2026-11-07 `goal_sanger_full_fix_v2`（T0–T25，`alpha.2`）全量修复落地（复核见 [VERIFY_2026-11-07](audit/VERIFY_2026-11-07.md)） |
 
 ## 8. 建议的下一步（按优先级）
 
@@ -369,7 +369,7 @@ run upgrade head          # 只跑新增的那一条
 | **已完成** | ~~**10 个 xfail 的口径差逐个定案**~~（2026-12-03 全量 `xfail` 清零） | 7 项二期零散双峰与 1 项本机 poly 大段缺失已更新为定案断言，`CM3` 修正 1bp 偏移转绿，`xr1b` 相邻不一致单 read indel 修复降 `unresolved`（`SANGER_ALGO_VERSION="v18"`） |
 | **P2** | **补样本**：二、三核苷酸 poly 的真实数据 | 现有对照样本里没有，PolyCall 对这类 poly 的计数与报警只靠单元测试兜底 |
 | **已完成** | ~~**拆分 BatchDesignView.vue**~~（2026-12-03，1341→617 行） | 已拆出 `BatchVectorPoolSection`、`BatchSequenceInputSection`、`BatchCommonParamsSection`、`BatchProgressSection` 四个独立子组件并补齐单测 |
-| **P0** | **Sanger 审计修复**（[SANGER_AUDIT_2026-11-06.md](SANGER_AUDIT_2026-11-06.md)）：P0×5 全部已复现——证据三态化+✓资格门 → verified 覆盖口径 → errors 进批量结论 → 混合互检对齐 `_region_ok` → `resolved_regions` 进 API 下发 | 5 项 P0 都是直接漏报（N 隐身、坏 read 判合格、真混合翻 ✓、低置信=伪影预判决、覆盖虚高），先固化探针为回归用例再修；改口径按 §6 约束 5 的纪律：先按旧口径取证、再改断言并递增结果版本 |
+| **已完成** | ~~**Sanger 审计修复**（[SANGER_AUDIT_2026-11-06.md](SANGER_AUDIT_2026-11-06.md)）~~（2026-11-07 `alpha.2` 已修，2026-12-03 核对销账） | 即 [VERIFY_2026-11-07](audit/VERIFY_2026-11-07.md)「审计 B」21 项，已随 `goal_sanger_full_fix_v2`（T0–T25）全量修复并纳入回归；生产镜像 `tracy v0.9.1` 基准与 `decompose` 结构差异亦于 2026-12-03 实测对齐（`KNOWN_ISSUES` #5 销账） |
 | **已解除** | 尺寸预算纪律（2026-11-10） | 项目处于**推进期**：为过行数门禁而先拆分，把资源花在结构调整上，反而拖慢功能推进。门禁改为**只提示不阻断**（`check_file_size.py` 永远退出码 0，`--top N` 看最大的几个）。大文件（pipeline.py 2871、design_service.py 2328、BatchDesignView.vue 1318 等）重构留到维护期集中做 |
 | P2 | **目的基因模式推广到批量测序页**（讨论已定：缺图谱兜底优先，按名从参考/设计拉 CDS；`core/sanger/cds_extract.py` 的候选/匹配/提取可直接复用） | 单样品已随 v2.37.0-alpha.1 上线，批量工作流是自然延伸 |
 | P3 | 多段 CDS（GenBank join）在目的基因模式下暂不加侧翼（纯编码序列拼接），接缝边界效应留观察 | 真实多段 CDS 数据出现后再议 |

@@ -29,7 +29,10 @@ from .jwt_auth import (
     set_auth_cookie, clear_auth_cookie,
 )
 from app.config import settings
-from app.rate_limit import acquire_login_attempt, login_account_too_many, reset_login_failures
+from app.rate_limit import (
+    acquire_email_send, acquire_login_attempt, login_account_too_many,
+    reset_email_send_cooldown, reset_login_failures,
+)
 from app.timeutil import utcnow_naive
 from app.database import (
     get_db, get_users, create_user as db_create_user, get_user_by_email, get_user_by_id,
@@ -120,6 +123,18 @@ async def _issue_verification_code(db: Session, user, is_resend: bool) -> bool:
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="今日验证码发送次数已达上限，请 24 小时后再试",
         )
+    retry_after, reason = acquire_email_send(user.email)
+    if retry_after > 0:
+        detail = (
+            f"验证码发送过于频繁，请 {retry_after} 秒后再试"
+            if reason == "cooldown"
+            else "今日验证码发送次数已达上限，请 24 小时后再试"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=detail,
+            headers={"Retry-After": str(retry_after)},
+        )
     code = _generate_code()
     create_email_verification(
         db, user_id=user.id, email=user.email,
@@ -132,6 +147,7 @@ async def _issue_verification_code(db: Session, user, is_resend: bool) -> bool:
         verification_email_html(code, CODE_TTL_MINUTES),
     )
     if not sent:
+        reset_email_send_cooldown(user.email)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="验证码邮件发送失败，请稍后重试或联系管理员检查邮件服务配置",
@@ -203,13 +219,26 @@ async def register(user_data: UserCreate, request: Request, response: Response,
         set_auth_cookie(response, request, token)
         return RegisterResponse(access_token=token, expires_in=24 * 3600, user=user)
 
-    # 开启邮箱验证：先建未验证账号，再发码
+    # 开启邮箱验证：先过目标邮箱维度发信冷却/日上限（跨 IP 与删号重注均保留），再建号发码
+    retry_after, reason = acquire_email_send(user_data.email)
+    if retry_after > 0:
+        detail = (
+            f"验证码发送过于频繁，请 {retry_after} 秒后再试"
+            if reason == "cooldown"
+            else "今日验证码发送次数已达上限，请 24 小时后再试"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=detail,
+            headers={"Retry-After": str(retry_after)},
+        )
     try:
         db_user = db_create_user(
             db=db, email=user_data.email, username=user_data.username,
             hashed_password=hashed_pw, email_verified=False,
         )
     except IntegrityError as e:
+        reset_email_send_cooldown(user_data.email)
         raise _duplicate_email_400(e) from e
     code = _generate_code()
     create_email_verification(
@@ -221,6 +250,8 @@ async def register(user_data: UserCreate, request: Request, response: Response,
         db_user.email, "Plasmid Designer 注册验证码",
         verification_email_html(code, CODE_TTL_MINUTES),
     )
+    if not sent:
+        reset_email_send_cooldown(db_user.email)
     return RegisterResponse(
         requires_verification=True,
         verify_token=create_verify_token(db_user.id),

@@ -9,8 +9,7 @@
 > + `test_real_data_regression.py` + `test_sanger_n_and_merged_zone.py`）。
 > **标注**：【已复现】= 有可复跑探针（探针在 /tmp 未入库，固化进 tests 见 §实施顺序）；
 > 【静态确认】= 代码路径确凿但未跑端到端。
-> **状态**：本文件是发现清单，**尚未修复**——修复前逐条复核（先取证再动手，
-> 教训见 postmortems/2026-10-31-audit-round3-fixes.md：自报 15 项有 4 项不成立）。
+> **状态**：**✅ 已全量修复落地**——本文即 [audit/VERIFY_2026-11-07.md](audit/VERIFY_2026-11-07.md) 中的「审计 B」（21 项），已于 2026-11-07 `goal_sanger_full_fix_v2`（T0–T25，`v2.37.0-alpha.2`）及后续 `alpha.3`/`alpha.4` 批次全部修复并纳入回归测试，见 [KNOWN_ISSUES.md](KNOWN_ISSUES.md) 修复历史「2026-11-07 Sanger 判读链路全量修复」。
 
 ---
 

@@ -70,7 +70,7 @@ class _KeyTable:
 
 
 # 受保护 key 前缀：普通 key 再多也不会把它们挤出去（见 _KeyTable）
-PROTECTED_KEY_PREFIXES: Tuple[str, ...] = ("rate:login_fail:",)
+PROTECTED_KEY_PREFIXES: Tuple[str, ...] = ("rate:login_fail:", "rate:email_send:")
 
 
 class InMemoryRateLimiter:
@@ -188,8 +188,17 @@ RATE_LIMITS = {
     # 批量测序分块上传的单个分块：一个批次只在建会话时计入 upload 档，
     # 分块另计（一批可拆成数十个分块，计入 upload 档会被 20 次/小时卡死）
     "upload_chunk": {"requests": 300, "window": 3600},
-    "auth": {"requests": 5, "window": 60},       # 5 次/分钟（同 IP + 同目标邮箱）
-    "auth_ip": {"requests": 20, "window": 60},   # 20 次/分钟（同 IP 全部认证写操作）
+    "auth": {"requests": 5, "window": 60},       # 5 次/分钟（登录/注册：同 IP + 同目标邮箱）
+    "auth_ip": {"requests": 20, "window": 60},   # 20 次/分钟（同 IP 登录/注册总量）
+    # 邮箱验证码提交与重发独立分桶（KNOWN_ISSUES #17）：避免同出口 IP 高频登录挤占
+    # 验证码校验/重发配额（反之亦然）
+    "auth_verify": {"requests": 10, "window": 60},     # 10 次/分钟（同 IP + 同验证会话）
+    "auth_send": {"requests": 3, "window": 60},        # 3 次/分钟（同 IP + 同验证会话重发）
+    "auth_email_ip": {"requests": 20, "window": 60},   # 20 次/分钟（同 IP 邮箱校验/重发总量）
+    # 按目标邮箱（规范化地址，不含 IP 维度）的发信冷却与日上限：换 IP 或删未验证号
+    # 重注也绕不过单邮箱轰炸防线（存入受保护 key 表，防洪泛冲掉）
+    "email_send_cooldown": {"requests": 1, "window": 60},    # 1 次/60 秒
+    "email_send_daily": {"requests": 10, "window": 86400},   # 10 次/24 小时
     # 按账号（规范化邮箱）的登录失败闸，不含 IP 维度：换 IP 也绕不过
     # 单账号的口令猜测（审查 02 H1）。登录成功清零；由 login 路由调用。
     "login_account": {"requests": 10, "window": 900},  # 10 次失败/15 分钟
@@ -318,9 +327,10 @@ def get_user_id(request: Request) -> Optional[str]:
     return None
 
 
-# 认证类端点不按令牌 sub 计数（登录/注册本就是未登录行为，携带任意令牌
-# 即可换桶），而是按「客户端 IP + 请求体里的目标邮箱」计数
-_AUTH_BUCKETS = ("auth",)
+# 认证类端点不按登录令牌 sub 计数（登录/注册本就是未登录行为，携带任意令牌
+# 即可换桶），而是按「客户端 IP + 请求体里的目标邮箱或验证会话标识」计数
+_AUTH_BUCKETS = ("auth", "auth_verify", "auth_send")
+_AUTH_EMAIL_BUCKETS = ("auth_verify", "auth_send")
 
 
 def normalize_email(value) -> str:
@@ -350,7 +360,7 @@ def get_rate_limit_key(request: Request, endpoint: str, identity: Optional[str] 
 
 
 async def _auth_identity(request: Request) -> str:
-    """从登录/注册请求体取规范化邮箱；体积过大或非 JSON 时返回空串"""
+    """从认证请求体取规范化邮箱或 verify_token 会话维度；体积过大或非 JSON 返回空串"""
     try:
         if int(request.headers.get("content-length") or 0) > 8192:
             return ""
@@ -360,7 +370,59 @@ async def _auth_identity(request: Request) -> str:
         data = json.loads(body or b"{}")
     except (ValueError, TypeError):
         return ""
-    return normalize_email(data.get("email")) if isinstance(data, dict) else ""
+    if not isinstance(data, dict):
+        return ""
+    email = normalize_email(data.get("email"))
+    if email:
+        return email
+    vt = data.get("verify_token")
+    if isinstance(vt, str) and vt.strip():
+        import hashlib
+        from app.auth.jwt_auth import decode_verify_token
+
+        uid = decode_verify_token(vt.strip())
+        if uid:
+            return f"uid:{uid}"
+        digest = hashlib.sha256(vt.strip().encode("utf-8", "ignore")).hexdigest()[:16]
+        return f"vt:{digest}"
+    return ""
+
+
+# ==================== 按目标邮箱的发信冷却与日上限（KNOWN_ISSUES #17） ====================
+
+def _email_cooldown_key(email) -> str:
+    return f"rate:email_send:cooldown:{normalize_email(email) or '-'}"
+
+
+def _email_daily_key(email) -> str:
+    return f"rate:email_send:daily:{normalize_email(email) or '-'}"
+
+
+def acquire_email_send(email) -> Tuple[int, str]:
+    """发验证码邮件前调用：按规范化目标邮箱检查冷却与日上限（与 IP / user_id 无关）。
+
+    返回 (0, "") 表示放行；否则返回 (retry_after_seconds, "cooldown" | "daily")。
+    """
+    cd_cfg = RATE_LIMITS.get("email_send_cooldown")
+    cd_key = _email_cooldown_key(email)
+    if cd_cfg:
+        ok, retry = limiter.is_allowed(cd_key, cd_cfg["requests"], cd_cfg["window"])
+        if not ok:
+            return retry, "cooldown"
+    day_cfg = RATE_LIMITS.get("email_send_daily")
+    if day_cfg:
+        ok, retry = limiter.is_allowed(
+            _email_daily_key(email), day_cfg["requests"], day_cfg["window"])
+        if not ok:
+            if cd_cfg:
+                limiter.reset(cd_key)
+            return retry, "daily"
+    return 0, ""
+
+
+def reset_email_send_cooldown(email) -> None:
+    """邮件服务自身投递失败时释放短期冷却，便于修复后立即重发。"""
+    limiter.reset(_email_cooldown_key(email))
 
 
 # ==================== 按账号的登录失败闸（审查 02 H1） ====================
@@ -461,8 +523,8 @@ _ENDPOINT_RULES: List[Tuple[str, str, str]] = [
     # "/auth" 回退才落 auth 档，更正为真实路径（SM 修复 2026-11-18）
     ("POST", "/api/auth/login", "auth"),
     ("POST", "/api/auth/register", "auth"),
-    ("POST", "/api/auth/verify-email", "auth"),
-    ("POST", "/api/auth/resend-verification", "auth"),
+    ("POST", "/api/auth/verify-email", "auth_verify"),
+    ("POST", "/api/auth/resend-verification", "auth_send"),
     # 登出不是爆破面：回落到 auth 档会让同一出口 IP 的他人把配额刷光，
     # 受害者登出 429、Cookie 不删、令牌不吊销（审查 01 M-1）
     ("POST", "/api/auth/logout", "default"),
@@ -573,14 +635,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         identity = None
         if endpoint in _AUTH_BUCKETS:
-            # 认证写操作：先过同 IP 总量闸，再按 IP+目标邮箱计数；不看令牌
-            ip_cfg = self.limits.get("auth_ip")
+            # 认证写操作：登录/注册走 auth_ip，验证码校验/重发走独立 auth_email_ip，
+            # 再按 IP+目标邮箱（或验证会话）计数，互不挤占；不看 Bearer 登录令牌
+            ip_bucket = "auth_email_ip" if endpoint in _AUTH_EMAIL_BUCKETS else "auth_ip"
+            ip_cfg = self.limits.get(ip_bucket)
             if ip_cfg:
                 ok, retry = limiter.is_allowed(
-                    f"rate:auth_ip:{get_client_key_ip(request)}",
+                    f"rate:{ip_bucket}:{get_client_key_ip(request)}",
                     ip_cfg["requests"], ip_cfg["window"])
                 if not ok:
-                    return self._too_many("auth_ip", ip_cfg, retry)
+                    return self._too_many(ip_bucket, ip_cfg, retry)
             identity = await _auth_identity(request)
         else:
             # 检查用户级别限制

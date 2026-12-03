@@ -12,23 +12,14 @@
 
 1. **poly 内部「缺第几个 A」信息论不可解**：同聚物内的缺失落点无法由峰图唯一
    确定，维持「计数确证但定位存疑」注记即正确答案，非 bug。
-2. **Gibson 双酶切 plan 落空时引物与组装语义脱节**：载体缺所选酶位点、组装回退
-   「MCS 区间替换」时，引物仍按单位点模型设计（同源臂锚 `resolve_gibson_insert_pos`）。
-   出现时结果带「按 MCS 区间替换」告警可察觉；修复需把回退语义传进引物设计。
+2. ~~**Gibson 双酶切 plan 落空时引物与组装语义脱节**~~ ✅ 已修（2026-12-03）：
+   `ConstructAssembly` 显式记录骨架左右连接边界（`left_cut`/`right_cut`），Gibson 双酶切因位点缺失等回退 MCS 区间替换时，PCR 引物同源臂与全基因合成 oligo 同步锚定 MCS 左右边界，反向引物不再落入已被切除的 MCS 内部废片段。
 3. **custom_arms 负链装配的融合克隆检测不覆盖**（正链已做，2026-10-25）：
    负链臂落进 minus CDS 时不做融合判定，起始密码子按载体 ATG 常规处理。
 4. **custom_arms 模式不产出载体线性化引物**（背靠背引物）：默认用户自行
    双酶切/购买线性化载体，引物只覆盖插入片段两端。
-5. **tracy 产物格式未在真实环境核对**（2026-11-07，goal T10/T24）：
-   本机无 tracy，decompose 按官方文档（v0.9.1：`outprefix.json` 优先，退回
-   `.align1`/`.align2`）实现并以文档格式 fixtures 锁定
-   （`core/sanger/decompose.py`、`tests/fixtures/tracy/`）；basecall 的
-   `basecallPos` 已与 PLOC 统一为 0 基采样点原值（T24.1，不再减 1），
-   但该基准同样未在本地实测核对（tracy 内部读同一 ABIF 的 PLOC，理论
-   一致）。需在生产镜像内 `tracy --version` 确认版本并用真实混合样品跑
-   一次 decompose + basecall，核对产物字段形状与 basecallPos 基准；若与
-   文档不符按实际格式修正（goal §7 停止条件「tracy 实际输出格式与文档
-   都对不上」届时由人取舍）。
+5. ~~**tracy 产物格式未在真实环境核对**~~ ✅ 已修（2026-12-03）：
+   在线上生产容器（`tracy v0.9.1`）用精确高斯合成 `.ab1` 与公开基准 `3730.ab1` 实测核对并修正两处真实差异：① `tracy basecall -f json` 的 `basecallPos` 实为 1-based（与 JSON `pos: 1..N` 同基准），`pipeline._parse_tracy_json` 改为减 `1` 对齐院内 0 基 `PLOC`；② `tracy decompose` 产出的 `dec.json` 实际键为 `alt1align`/`alt2align`（及 `allele1align`/`allele2align`、`allele1fraction`/`allele2fraction`），且 `.align1`/`.align2` 首条等位记录后紧跟 `>ref` 与 ASCII 比对框，`core/sanger/decompose.py` 已按实测结构解析并剥离 gap `'-'` 还原纯 `ACGTN` 序列。
 6. **Sanger 基准集阈值为合成语料标定**（2026-11-07，goal T23）：
    `test_sanger_benchmark.py` 的位点级敏感度 ≥0.95 / 特异度 ≥0.99 /
    混合 FPR=0 来自 35 项合成场景 + 3 个无设计参考的 Biopython 真实 AB1
@@ -45,7 +36,7 @@
    |---|---|---|
    | `core/sanger/pipeline.py` | ~2630 | 2026-11 分阶段重构已拆出 S0/S4/S6/S7 各模块；剩下的比对编排 / 共识构建 / CDS 判读可继续按阶段外移 |
    | `app/design_service.py` | ~2330 | 载体组装 / 引物 / 校验 三段 |
-   | `views/BatchDesignView.vue` | ~1320 | 预览表 / 载体池 / 参数区 |
+   | `views/BatchDesignView.vue` | 617（已于 2026-12-03 拆出 4 个子组件） | 载体池 / 序列输入与预览表 / 公共参数 / 进度区 |
    | `views/DesignView.vue` | ~1260 | 同上 |
    | `core/clone_strategy.py`、`core/primer_designer.py` | ~1050 | 策略与评分分开 |
 
@@ -80,10 +71,10 @@ SANGER_ALGORITHM_REPORT.md 第 1 节、第 2.7 节）：
 **2026-11-18 全项目审核挂账**（16–22；确认可修的已于 2026-12-03 去重落地，见「修复历史」，以下为暂不处理的）：
 
 16. **删户后该用户的测序记录仅管理员可见**：`delete_user` 改为级联删除设计/批量任务后，`sequencing_analyses.owner_id` 仍指向已删用户，普通用户一律 403、仅管理员可见；记录靠 `SEQUENCING_DB_MAX_RECORDS` 上限自然淘汰。如需随户一并清理再改（涉及连删峰图数据，先挂账）。
-17. **发信端点限额与登录同桶、无按地址冷却**：`verify-email` / `resend-verification` 的 `auth` 档来自限流规则（端点表死条目已更正为真实路由）。邮箱轰炸只有每 IP 一层防线，且同 IP 高频登录会与发信配额互相挤占；多租户/开放注册部署前建议补按目标邮箱地址的发送冷却。
+17. ~~**发信端点限额与登录同桶、无按地址冷却**~~ ✅ 已修（2026-12-03）：`verify-email` 与 `resend-verification` 拆入独立于登录的 `auth_verify` / `auth_send` / `auth_email_ip` 配额桶（按 `IP + 验证会话` 计数，与同出口 IP 登录互不挤占），并在受保护键表新增跨 IP、防洪泛淘汰的按目标邮箱发信冷却（`email_send_cooldown`）与日上限（`email_send_daily`），注册首发与重发共用。
 18. **`persist_record` 在 heavy 槽内落库**：分析完成后的落库（含峰图压缩）占用 heavy 并发槽时间；1 核 VPS 大批量时会拉长后续分析排队。不影响正确性，待并发治理时一并处理。
 19. **前端 `tsconfig` 不含 `tests/`**：vitest 单测的类型错误 `vue-tsc --noEmit` 查不到（检查范围不含测试目录）；前端工程化时统一收编。
-20. **证据包面板无重试按钮**：拉取/下载失败已展示错误信息，但失败后只能关闭重开面板重试；加「重试」按钮即可。
+20. ~~**证据包面板无重试按钮**~~ ✅ 已修（2026-12-03）：`EvidencePackPanel.vue` 在拉取或下载失败时展示内联「重试」按钮，且下载失败时保留已加载的位点证据包内容不被遮蔽。
 21. **兼容再导出与双跑期收尾**：分阶段重构留下的兼容再导出（app 层旧入口转发）与旧字段适配层仍在，等外发口径稳定后集中清理一次。
 22. **`abif_repair` 目录布局假设**：染料团修复按常见 3730/3100 的 ABIF 目录布局处理；非常见仪器/布局的异常文件未在真实数据核对过，遇到时按实测修。
 
