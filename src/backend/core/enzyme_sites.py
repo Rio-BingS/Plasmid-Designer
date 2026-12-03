@@ -281,12 +281,22 @@ def find_enzyme_sites(
 
     for spec in specs:
         for a, strand, cut_fwd, cut_rev in scan_sites(seq, spec, circular):
+            if circular:
+                cf = ((cut_fwd - 1) % seq_len) + 1
+                cr = ((cut_rev - 1) % seq_len) + 1
+            else:
+                # 线性序列：切割位置越出分子范围 [0, seq_len] 的 Type IIS 末端位点
+                # 物理上无法切割，不作环形取模绕回对端；首碱基前切口保持 0
+                if cut_fwd < 0 or cut_fwd > seq_len or (cut_rev - 1) < 0 or (cut_rev - 1) > seq_len:
+                    continue
+                cf = cut_fwd
+                cr = cut_rev
             results.append({
                 "name": spec["name"],
                 "position": a + 1,
                 "strand": strand,
-                "cut_fwd": ((cut_fwd - 1) % seq_len) + 1,
-                "cut_rev": ((cut_rev - 1) % seq_len) + 1,
+                "cut_fwd": cf,
+                "cut_rev": cr,
                 "overhang": spec["overhang"],
                 "recognition": spec["site"],
             })

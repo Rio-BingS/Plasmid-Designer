@@ -41,9 +41,19 @@ const insertStrand = computed(() => {
   return ''
 })
 
-/** 「插入方向和载体启动子相反」这类告警要顶到结果最上面，别埋在页尾 */
+const isGeneSynthesis = computed(() => {
+  const r = result.value
+  if (!r) return false
+  return r.insert_source === 'gene_synthesis'
+    || r.cloning_method === 'gene_synthesis'
+    || (r.primers ?? []).some((p) => p.target_start != null)
+})
+
+/** 「插入方向和载体启动子相反」/「CDS 方向与启动子相反」这类告警要顶到结果最上面，别埋在页尾 */
 const orientationAlert = computed(
-  () => (result.value?.warnings ?? []).find((w) => w.includes('插入方向和载体启动子相反')) ?? '',
+  () => (result.value?.warnings ?? []).find(
+    (w) => w.includes('插入方向和载体启动子相反') || w.includes('CDS 方向与启动子相反')
+  ) ?? '',
 )
 
 function goToSequencing() {
@@ -51,18 +61,21 @@ function goToSequencing() {
 }
 
 let pollInterval: number | null = null
+let unmounted = false
 
 function apiError(e: any): string {
   return formatApiError(e, '请求失败')
 }
 
 async function fetchResult() {
+  const reqId = props.designId
   try {
-    const data = await getDesign(props.designId)
+    const data = await getDesign(reqId)
+    if (unmounted || props.designId !== reqId) return
     result.value = data
 
     if (data.status === 'pending' || data.status === 'running') {
-      if (!pollInterval) {
+      if (!pollInterval && !unmounted) {
         pollInterval = window.setInterval(fetchResult, 2000)
       }
     } else if (pollInterval) {
@@ -72,6 +85,7 @@ async function fetchResult() {
 
     loading.value = false
   } catch (e: any) {
+    if (unmounted || props.designId !== reqId) return
     error.value = apiError(e)
     loading.value = false
     if (pollInterval) {
@@ -186,15 +200,20 @@ function goRedesign() {
 watch(() => props.designId, () => {
   if (pollInterval) { clearInterval(pollInterval); pollInterval = null }
   error.value = ''
+  showMap.value = false
+  mapDoc.value = null
+  mapError.value = ''
   loading.value = true
   fetchResult()
 })
 
 onMounted(() => {
+  unmounted = false
   fetchResult()
 })
 
 onUnmounted(() => {
+  unmounted = true
   if (pollInterval) {
     clearInterval(pollInterval)
     pollInterval = null
@@ -323,11 +342,11 @@ onUnmounted(() => {
 
       <!-- 引物信息 -->
       <div class="result-section">
-        <h2 v-if="result.cloning_method === 'gene_synthesis'">寡核苷酸设计</h2>
+        <h2 v-if="isGeneSynthesis">寡核苷酸设计</h2>
         <h2 v-else>引物设计</h2>
 
         <div class="primers-toolbar">
-          <span v-if="result.cloning_method === 'gene_synthesis'" class="oligo-summary">
+          <span v-if="isGeneSynthesis" class="oligo-summary">
             共 {{ result.primers.length }} 条寡核苷酸（正反链交替重叠组装）
           </span>
           <span v-else class="oligo-summary">共 {{ result.primers.length }} 条引物</span>

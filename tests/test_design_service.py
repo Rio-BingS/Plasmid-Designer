@@ -553,7 +553,9 @@ def test_gibson_site_anchor_resolves_cut_position():
         cloning_method=CloningMethod.GIBSON,
         gibson_site=target.enzyme_name,
     )
-    assert resolve_gibson_insert_pos(req, vector) == target.cut_position_5 - 1
+    from core.construct_assembly import physical_sites
+    expected_cut = physical_sites(vector.sequence, target.enzyme_name, circular=True)[0]["cut_fwd"]
+    assert resolve_gibson_insert_pos(req, vector) == expected_cut
 
     req2 = DesignRequest(sequence="MKVLWAALLVTFLAGCDDAKRVRELTY",
                          cloning_method=CloningMethod.GIBSON)

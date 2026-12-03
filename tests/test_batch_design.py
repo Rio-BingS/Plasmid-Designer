@@ -381,7 +381,7 @@ class TestBatchPrimerTsv:
         assert header.split("\t") == [
             "#", "基因名", "引物名", "类型", "序列(5'→3')", "长度", "Tm", "GC%", "备注"]
         row = text.splitlines()[1].split("\t")
-        assert row[0] == "geneA_S01" and row[1] == "geneA"   # 首列=引物名（行标识）
+        assert row[0] == "1" and row[1] == "geneA" and row[2] == "geneA_S01"
         assert row[4] == "ACGTACGTAC"                        # 订购口径 = full_sequence
 
     def test_type_labels(self):

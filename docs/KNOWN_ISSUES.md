@@ -947,3 +947,20 @@ MX 真实批次（仓库外 `..\plasmid-designer V1.01\sequencing results`）三
 
 核心判定零漂移：2 处确证差异（5076 插入移码 + 5269 C>T 同义）、6653/6666
 互检排除、CDS「不一致」结论、覆盖 27.3% 全程不变。
+
+---
+
+### 2026-12-03 质粒设计全链路审计与修复（goal_plasmid_design_fix_v1，PD1–PD22）
+
+依据：质粒设计子系统全链路审计（P0×10、P1×11、P2×8、P3×4），规格与分波闸门见
+[goal_plasmid_design_fix_v1](audit/goal_plasmid_design_fix_v1.md)，后端真值回归锁见
+`tests/test_plasmid_design_audit_fixes.py`（23 项全绿），前端交互回归锁见
+`src/frontend/tests/plasmid_design_audit_fixes.test.ts`（全绿）。
+
+| 批次 | 修复要点 |
+|---|---|
+| G1 组装与引物几何 | Golden Gate 自动提取内向 `(-,+)` 双位点真实 4 nt 粘端并消除右端 +4 bp 重复，单切点回退 MCS、外向位点告警重切；Gibson `single_site` 真正消费 `gibson_site` 真实 `cut_fwd`；Gibson 双酶切 PCR 引物退火区纯化为 100% 基因模板匹配（位点残留移入 `overhang`）；`NcoI`（`CCATGG`）`MA...` 保框裁 `ATGG` / 非 `G` 显式报 +1 移码；多切点回退前禁止提前删基因 `ATG`；`cut_pair` 在限制性与 Gibson 双酶切及预览全链路同源；环状 `custom_arms` 跨原点防删主链；引物/排除酶全面接入 REBASE 商业酶，线性扫描禁越界回绕，拦截超短模板 |
+| G2 接头/拓扑/导出/交接 | 固定接头收紧为纯 `ACGT` 且在 ORF 三联体校验后拼接（5 bp Kozak 正常通过、信号肽接头保 `ATG`、非编码接头不外扩 CDS）；`DesignResult` 持久化真实 `topology` 与 `insert_source`；`create_export_data_from_design` 输出完整构建体，`SnapGeneExporter` 重写为标准 TLV 二进制并通过 `parse_file` 往返；订购单 TSV 递增行号并区分 PCR `Forward/Reverse` 与合成 `Sense/Antisense`，`PrimerInfo.length == len(full_sequence)`；全基因合成克隆方案改为 PCA 重叠延伸步骤；Sanger 交接透传 `topology`/`plasmid_name`/`cloning_enzymes` 与环状跨原点接合区 |
+| G3 优化器/批量/门禁/载体库 | 氨基酸密码子优化自动避让本次限制性/Golden Gate 克隆酶，修复多处同位点局部消去，终止符 `*` 不入 ramp 与 CAI，物种词边界匹配防误撞 CHO；复杂批量解析对齐 `gibson_linearization`/`insert_direction`/`target_species` 并开启 `RowParams(extra="forbid")`；流式请求体守卫覆盖 `/api/design` 与 `/api/design/batch`，`/parse-spreadsheet` 精确归入 `upload` 档；修正内置载体库 YAML `NotI`/`NdeI` 粘端、`pET` 负链 `RBS`、虚假标签与 `pET-28a` 缺失位点 |
+| G4 Vue3 前端同步 | `EnzymeAutocomplete` 单选失焦精确匹配自动提交、残缺输入回退旧值；`DesignView` 自动剥离 FASTA 头并回填名称、预览代次防旧请求覆盖、手动方向下拉选择后常驻可切回自动、Gibson 双酶切透传 `cut_pair`/`allow_backbone_cuts`/`insert_direction`；`BatchDesignView` 补齐 Gibson 双酶切位点输入、清空示例旧改名覆盖、拦截未上传内联载体；`ResultView` 正确识别 `insert_source='gene_synthesis'` 寡核苷酸表头与负链方向警告 |
+

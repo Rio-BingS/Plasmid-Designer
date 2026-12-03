@@ -72,10 +72,19 @@ export async function checkCompatibility(
 }
 
 // 缓存 — 设计缓存失效
-export async function fetchDesignGenbankFile(designId: string): Promise<File> {
+export async function fetchDesignGenbankFile(designId: string, plasmidName?: string): Promise<File> {
   const response = await api.get(`/design/${encodeURIComponent(designId)}/download/genbank`, { responseType: 'blob' })
   assertBlobIsGenbank(response.data, designId)
-  return new File([response.data], `${designId}.gb`, { type: 'application/octet-stream' })
+  let filename = plasmidName ? `${plasmidName}.gb` : `${designId}.gb`
+  const cd = String(response.headers?.['content-disposition'] || '')
+  const utf8Match = cd.match(/filename\*=UTF-8''([^;\s]+)/i)
+  const plainMatch = cd.match(/filename="?([^";\r\n]+)"?/i)
+  if (utf8Match?.[1]) {
+    try { filename = decodeURIComponent(utf8Match[1]) } catch { /* 保留兜底名 */ }
+  } else if (plainMatch?.[1]) {
+    filename = plainMatch[1]
+  }
+  return new File([response.data], filename, { type: 'application/octet-stream' })
 }
 
 /** 深链取参考序列时校验响应确实是 GenBank 文本——401/404 时错误 JSON 会被包成

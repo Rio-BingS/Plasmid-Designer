@@ -17,6 +17,8 @@ export interface DesignDraft {
   sequenceType?: string
   sequence?: string
   sequenceName?: string
+  upstreamFlank?: string
+  downstreamFlank?: string
   vectorId?: string
   vectorMode?: string
   adhocVector?: unknown
@@ -31,11 +33,16 @@ export interface DesignDraft {
   enzyme?: string
   enzyme5?: string
   enzyme3?: string
+  reverseInsert?: boolean
+  manualStrand?: '' | 'plus' | 'minus'
+  autoTrimStartCodon?: boolean
   gibsonSite?: string
   gibsonSingleSite?: boolean
   gibsonLinearization?: 'double_digest' | 'single_site' | 'custom_arms'
   customArm5?: string
   customArm3?: string
+  keepRestrictionSites?: boolean
+  vectorNamePrefix?: boolean
   excludeEnzymes?: string[]
   oligoLengthMin?: number
   oligoLengthMax?: number

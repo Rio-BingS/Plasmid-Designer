@@ -106,8 +106,29 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
+function commitOrRevertSingle() {
+  if (props.multiple) return
+  const q = query.value.trim()
+  const current = (props.modelValue as string) || ''
+  if (!q || q === current) return
+  const exact = names.value.find((n) => n.toLowerCase() === q.toLowerCase())
+  if (exact) {
+    choose(exact)
+  } else {
+    query.value = current
+  }
+}
+
+function onBlur() {
+  commitOrRevertSingle()
+  open.value = false
+}
+
 function onClickOutside(e: MouseEvent) {
-  if (rootEl.value && !rootEl.value.contains(e.target as Node)) open.value = false
+  if (rootEl.value && !rootEl.value.contains(e.target as Node)) {
+    commitOrRevertSingle()
+    open.value = false
+  }
 }
 onMounted(() => document.addEventListener('click', onClickOutside))
 onBeforeUnmount(() => document.removeEventListener('click', onClickOutside))
@@ -141,6 +162,7 @@ function highlightMatch(name: string): { pre: string; hit: string; post: string 
         :placeholder="multiple && selectedNames.length ? '继续添加…' : placeholder"
         @focus="open = true"
         @input="open = true"
+        @blur="onBlur"
         @keydown="onKeydown"
       />
     </div>

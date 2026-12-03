@@ -124,14 +124,32 @@ class Scope:
             remembered=bool(data.get("remembered")),
         )
 
-    def normalized(self, ref_length: int) -> "Scope":
-        """裁剪到 [1, L] 并按起点排序合并（跨原点段保留 start > end 形态）"""
+    def normalized(self, ref_length: int, *, circular: bool = False) -> "Scope":
+        """裁剪到 [1, L] 并按起点排序合并（circular=True 时负值/超界窗口绕回环对端）"""
         if not ref_length:
             return self
+        def _wrap_list(items: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+            if not circular or ref_length <= 0:
+                return items
+            wrapped: List[Tuple[int, int]] = []
+            for s, e in items:
+                if e - s + 1 >= ref_length:
+                    wrapped.append((1, ref_length))
+                elif s < 1:
+                    wrapped.append((ref_length + s, ref_length))
+                    if e >= 1:
+                        wrapped.append((1, min(ref_length, e)))
+                elif e > ref_length:
+                    if s <= ref_length:
+                        wrapped.append((max(1, s), ref_length))
+                    wrapped.append((1, e - ref_length))
+                else:
+                    wrapped.append((s, e))
+            return wrapped
         if self.ranges:
-            self.ranges = _normalize_ranges(self.ranges, ref_length)
+            self.ranges = _normalize_ranges(_wrap_list(self.ranges), ref_length)
         if self.junctions:
-            self.junctions = _normalize_ranges(self.junctions, ref_length)
+            self.junctions = _normalize_ranges(_wrap_list(self.junctions), ref_length)
         return self
 
     def merged_ranges(self) -> List[Tuple[int, int]]:
@@ -333,7 +351,8 @@ def parse_scope_cell(text: str, features: List[Dict], ref_length: int = 0,
 def resolve_scope(scope, features: List[Dict], ref_length: int = 0,
                   insert_range: Optional[Tuple[int, int]] = None,
                   normalize: bool = True, *, infer: bool = False,
-                  ref_stem: str = "", read_names: Optional[List[str]] = None
+                  ref_stem: str = "", read_names: Optional[List[str]] = None,
+                  circular: bool = False
                   ) -> Tuple[Optional[Scope], Optional[str]]:
     """S0b 唯一范围入口：None / Scope / dict / str → (Scope | None, 错误说明)。
 
@@ -362,7 +381,7 @@ def resolve_scope(scope, features: List[Dict], ref_length: int = 0,
     else:
         return None, None
     if out is not None and normalize and ref_length:
-        out = out.normalized(ref_length)
+        out = out.normalized(ref_length, circular=circular)
     return out, err
 
 

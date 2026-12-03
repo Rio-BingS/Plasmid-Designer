@@ -171,14 +171,22 @@ def enumerate_cut_pairs(
         band_bp = _forward_dist(a, b, length, circular)
         if band_bp <= 0 or band_bp >= length:
             continue
-        # 回收这条带 = 基因插进带的两端 = 规划上切走**补集**。cut_pair 语义
-        # 是「切走 (l→r]」，故对带 (a→b] 取反向 (b, a)——补集才是被丢的。
-        out.append({
-            "left_enzyme": tb, "left_cut": b,
-            "right_enzyme": ta, "right_cut": a,
-            "removed_bp": length - band_bp,   # 规划切走的补集
-            "kept_bp": band_bp,               # 用户回收的这条带
-        })
+        if circular:
+            # 环状：回收这条带 = 基因插进带的两端 = 规划上切走补集 (b, a)
+            out.append({
+                "left_enzyme": tb, "left_cut": b,
+                "right_enzyme": ta, "right_cut": a,
+                "removed_bp": length - band_bp,   # 规划切走的补集
+                "kept_bp": band_bp,               # 用户回收的这条带
+            })
+        else:
+            # 线性：切开 a 与 b 丢弃中间小段 (a, b]，保留左右两臂与基因连接
+            out.append({
+                "left_enzyme": ta, "left_cut": a,
+                "right_enzyme": tb, "right_cut": b,
+                "removed_bp": band_bp,
+                "kept_bp": length - band_bp,
+            })
     # 自动评分：与 _best_ordered_pair 同口径（首位 = 默认选择）
     scored: List[Tuple[Tuple[int, int, int], Dict]] = []
     for item in out:

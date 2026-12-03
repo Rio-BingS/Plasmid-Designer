@@ -120,51 +120,58 @@ class GenBankExporter:
 
 
 class SnapGeneExporter:
-    """SnapGene .dna 格式导出器"""
-    
+    """SnapGene .dna 标准 TLV 二进制格式导出器"""
+
     @staticmethod
     def export(data: ExportData) -> bytes:
-        """
-        导出为 SnapGene .dna 格式
-        
-        SnapGene .dna 文件格式：
-        - 包含序列数据和特征注释
-        - 使用特定的二进制结构
-        """
-        # SnapGene .dna 文件结构
+        """导出为标准 SnapGene .dna 二进制格式（兼容 Bio.SeqIO 与 snapgene_reader）。"""
+        from xml.sax.saxutils import escape, quoteattr
+
         output = io.BytesIO()
-        
-        # 文件头
-        output.write(b'SnapGene\x00')
-        output.write(struct.pack('<I', 1))  # 版本号
-        
-        # 序列数据
-        seq_bytes = data.sequence.encode('utf-8')
-        output.write(struct.pack('<I', len(seq_bytes)))
-        output.write(seq_bytes)
-        
-        # 拓扑结构 (1 = circular, 0 = linear)
-        output.write(struct.pack('B', 1 if data.is_circular else 0))
-        
-        # 特征数据
-        output.write(struct.pack('<I', len(data.features)))
-        for feature in data.features:
-            name_bytes = feature.name.encode('utf-8')
-            output.write(struct.pack('<I', len(name_bytes)))
-            output.write(name_bytes)
-            
-            type_bytes = feature.feature_type.encode('utf-8')
-            output.write(struct.pack('<I', len(type_bytes)))
-            output.write(type_bytes)
-            
-            output.write(struct.pack('<I', feature.start - 1))  # 0-indexed
-            output.write(struct.pack('<I', feature.end))
-            output.write(struct.pack('B', 1 if feature.strand == '+' else 0))
-            
-            color_bytes = feature.color.encode('utf-8')
-            output.write(struct.pack('<I', len(color_bytes)))
-            output.write(color_bytes)
-        
+        # Packet 0x09: Cookie (magic "SnapGene", seq_type=1 DNA, exp=6, imp=3)
+        cookie_body = struct.pack(">8sHHH", b"SnapGene", 1, 6, 3)
+        output.write(b"\x09" + struct.pack(">I", len(cookie_body)) + cookie_body)
+
+        # Packet 0x00: DNA sequence (bit 0 = circular, bit 1 = double-stranded)
+        seq_clean = (data.sequence or "").upper().encode("ascii", errors="ignore")
+        flags = (0x01 if data.is_circular else 0x00) | 0x02
+        output.write(b"\x00" + struct.pack(">I", 1 + len(seq_clean)) + struct.pack(">B", flags) + seq_clean)
+
+        # Packet 0x06: Notes XML (Type, LastModified, Comments)
+        dt_str = (data.created_at or datetime.now()).strftime("%Y.%m.%d")
+        comments = " ".join(x for x in (data.name, data.description, data.comment) if x).strip()
+        notes_xml = (
+            "<Notes>"
+            "<Type>Synthetic</Type>"
+            f"<LastModified>{escape(dt_str)}</LastModified>"
+            + (f"<Comments>{escape(comments)}</Comments>" if comments else "")
+            + "</Notes>"
+        ).encode("utf-8")
+        output.write(b"\x06" + struct.pack(">I", len(notes_xml)) + notes_xml)
+
+        # Packet 0x0A: Features XML
+        seq_len = max(1, len(seq_clean))
+        if data.features:
+            feat_nodes: List[str] = []
+            for feat in data.features:
+                start = max(1, min(int(feat.start or 1), seq_len))
+                end = max(1, min(int(feat.end or start), seq_len))
+                direction = "2" if feat.strand == "-" else ("1" if feat.strand == "+" else "0")
+                ftype = feat.feature_type or "misc_feature"
+                fname = feat.name or "feature"
+                fcolor = feat.color or "#4A90D9"
+                quals = [f"<Q name=\"label\"><V text={quoteattr(fname)}/></Q>"]
+                if feat.description:
+                    quals.append(f"<Q name=\"note\"><V text={quoteattr(feat.description)}/></Q>")
+                feat_nodes.append(
+                    f"<Feature name={quoteattr(fname)} directionality={quoteattr(direction)} type={quoteattr(ftype)}>"
+                    f"<Segment range=\"{start}-{end}\" color={quoteattr(fcolor)} type=\"standard\"/>"
+                    + "".join(quals)
+                    + "</Feature>"
+                )
+            feats_xml = ("<Features>" + "".join(feat_nodes) + "</Features>").encode("utf-8")
+            output.write(b"\x0a" + struct.pack(">I", len(feats_xml)) + feats_xml)
+
         return output.getvalue()
 
 
@@ -362,30 +369,66 @@ class ExportManager:
 
 # 导出辅助函数
 def create_export_data_from_design(design_result: Dict) -> ExportData:
-    """从设计结果创建导出数据"""
-    features = []
-    
-    # 添加引物特征
-    for primer in design_result.get("primers", []):
+    """从设计结果创建导出数据（优先使用完整构建体序列、特征与真实拓扑）"""
+    from core.seq_utils import revcomp
+
+    sequence = (
+        design_result.get("construct_sequence")
+        or design_result.get("optimized_sequence")
+        or ""
+    )
+    seq_up = sequence.upper()
+    seq_rc = revcomp(seq_up) if seq_up else ""
+    is_circular = str(design_result.get("topology") or "circular").lower() != "linear"
+    features: List[SequenceFeature] = []
+
+    for feat in design_result.get("construct_features") or []:
+        features.append(SequenceFeature(
+            name=feat.get("name", "feature"),
+            feature_type=feat.get("type", "misc_feature"),
+            start=int(feat.get("start", 1) or 1),
+            end=int(feat.get("end", 1) or 1),
+            strand="-" if str(feat.get("strand", "+")) in ("-", "-1") else "+",
+            color=feat.get("color", "#4A90D9"),
+            description=feat.get("description", "") or "",
+        ))
+
+    # 添加引物真实结合位置特征（避免一律叠在 1..len）
+    for primer in design_result.get("primers") or []:
+        p_full = (primer.get("full_sequence") or primer.get("sequence") or "").upper()
+        p_core = (primer.get("sequence") or p_full).upper()
+        probe = p_core[-20:] if len(p_core) > 20 else p_core
+        p_start, p_end, p_strand = 1, max(1, len(p_core)), "+"
+        if probe and seq_up:
+            idx = seq_up.find(probe)
+            if idx != -1:
+                p_start = idx + 1
+                p_end = idx + len(probe)
+                p_strand = "+"
+            elif seq_rc:
+                idx_rc = seq_rc.find(probe)
+                if idx_rc != -1:
+                    p_start = len(seq_up) - idx_rc - len(probe) + 1
+                    p_end = len(seq_up) - idx_rc
+                    p_strand = "-"
         features.append(SequenceFeature(
             name=primer.get("name", "primer"),
             feature_type="primer_bind",
-            start=1,
-            end=len(primer.get("sequence", "")),
-            strand="+",
+            start=p_start,
+            end=p_end,
+            strand=p_strand,
             color="#FF6B6B",
-            description=f"Tm: {primer.get('tm', 0):.1f}°C"
+            description=f"Tm: {primer.get('tm', 0):.1f}°C",
         ))
-    
-    sequence = design_result.get("optimized_sequence", "") or ""
-    enz_feats, comment = design_enzyme_annotations(design_result, sequence, True)
+
+    enz_feats, comment = design_enzyme_annotations(design_result, sequence, is_circular)
     features.extend(enz_feats)
     return ExportData(
-        name=design_result.get("design_id", "design"),
+        name=design_result.get("plasmid_name") or design_result.get("design_id", "design"),
         sequence=sequence,
         features=features,
         description=f"Designed with Plasmid Designer - {design_result.get('vector_name', '')}",
-        is_circular=True,
+        is_circular=is_circular,
         comment=comment,
     )
 
@@ -445,5 +488,5 @@ def create_export_data_from_vector(vector: Dict) -> ExportData:
         sequence=vector.get("sequence", ""),
         features=features,
         description=vector.get("description", ""),
-        is_circular=True
+        is_circular=str(vector.get("topology") or "circular").lower() != "linear"
     )

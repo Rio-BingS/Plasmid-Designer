@@ -67,7 +67,7 @@ export interface DesignRequest {
   gc_min: number
   gc_max: number
   homology_arm: number
-  enzyme: string
+  enzyme?: string
   /** 双酶切：restriction 方法 5'/3' 端限制酶 */
   enzyme_5?: string
   enzyme_3?: string
@@ -189,6 +189,8 @@ export interface PrimerInfo {
   gc_content: number
   length: number
   overhang?: string
+  target_start?: number | null
+  target_end?: number | null
   notes?: string
 }
 
@@ -199,6 +201,14 @@ export interface DesignResult {
   start_codon_removed?: boolean
   /** 克隆工作序列（组装/引物退火用）：位点自带 ATG 时已去掉开头 ATG，比优化序列短 3bp */
   cloned_sequence?: string
+  /** 构建体拓扑：随载体真实拓扑保留 */
+  topology?: 'circular' | 'linear'
+  /** 插入片段来源：pcr | gene_synthesis */
+  insert_source?: InsertSource
+  /** 实际使用的克隆酶 */
+  cloning_enzymes?: string[]
+  /** 排除的限制酶 */
+  exclude_enzymes?: string[]
   design_id: string
   status: DesignStatus
   input_sequence: string

@@ -30,7 +30,9 @@ def test_reverse_strand_site_coordinate():
     # HindIII AAGCTT 回文；AvaI CYCGRG 含模糊码。取非回文酶 PstI CTGCAG（回文）…
     # 用构造的非回文场景：BsaI GGTCTC 的 revcomp 为 GAGACC
     seq = "AAAGAGACCCAA"
-    sites = [s for s in find_enzyme_sites(seq) if s["name"] == "BsaI" and s["strand"] == "-"]
+    # 线性模式下该短序列左端不足 5 bp，Type IIS 切点越出末端不报告切割；环状模式下回绕识别
+    assert not [s for s in find_enzyme_sites(seq, circular=False) if s["name"] == "BsaI" and s["strand"] == "-"]
+    sites = [s for s in find_enzyme_sites(seq, circular=True) if s["name"] == "BsaI" and s["strand"] == "-"]
     assert sites, "反向链位点应被识别"
     assert sites[0]["position"] == 4  # GAGACC 从第 4 位开始
     # BsaI 切在识别序列外 (7,11)：反向链切点镜像到正向链

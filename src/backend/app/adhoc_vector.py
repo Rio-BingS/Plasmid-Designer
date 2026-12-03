@@ -58,11 +58,13 @@ def _strand(value) -> str:
         return "+"
 
 
-def design_features(features: Optional[Iterable[Dict]], length: int) -> Tuple[List[Dict], int]:
+def design_features(
+    features: Optional[Iterable[Dict]], length: int, *, circular: bool = True
+) -> Tuple[List[Dict], int]:
     """解析结果 features → 可回传的载体元件（丢弃坐标非法/越界的条目）
 
-    返回 (元件列表, 丢弃条数)。跨原点复合特征（segments）按整体跨度收下，
-    与 app/vector_import.record_to_vector_dict 的口径一致。
+    返回 (元件列表, 丢弃条数)。环状载体的跨原点复合特征（start > end）保留，
+    线性载体要求 start <= end。
     """
     out: List[Dict] = []
     dropped = 0
@@ -73,7 +75,10 @@ def design_features(features: Optional[Iterable[Dict]], length: int) -> Tuple[Li
         except (TypeError, ValueError):
             dropped += 1
             continue
-        if start < 1 or end < 1 or start > end or end > length:
+        if start < 1 or end < 1 or start > length or end > length:
+            dropped += 1
+            continue
+        if not circular and start > end:
             dropped += 1
             continue
         out.append({
@@ -148,7 +153,13 @@ def overhang_bases(sequence: str, site: Dict, *, circular: bool = True) -> str:
     c1, c2 = spec.get("cut") or (0, 0)
     if abs(c2 - c1) != 4:
         return ""
-    start = int(site.get("cut_fwd") or 0)
+    raw_cut = site.get("cut_fwd")
+    if raw_cut is None:
+        return ""
+    try:
+        start = int(raw_cut)
+    except (TypeError, ValueError):
+        return ""
     if start < 0:
         return ""
     seq = sequence.upper()
@@ -242,7 +253,7 @@ def build_vector(
     """
     seq = clean_sequence(sequence, max_length)
     circular = str(topology or "").lower() != "linear"
-    feats, dropped = design_features(features, len(seq))
+    feats, dropped = design_features(features, len(seq), circular=circular)
     warnings: List[str] = []
     if dropped:
         warnings.append(f"{dropped} 个元件的坐标非法或越界（序列 {len(seq)} bp），已忽略")

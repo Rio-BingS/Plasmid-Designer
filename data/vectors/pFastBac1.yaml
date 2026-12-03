@@ -14,9 +14,7 @@ description: 'pFastBac1 is a baculovirus expression vector for high-level
   in insect cells using the Bac-to-Bac system.
 
   '
-tags:
-- N-His6
-- GST
+tags: []
 features:
 - name: f1 ori
   type: origin

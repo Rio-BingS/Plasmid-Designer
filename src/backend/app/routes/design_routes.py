@@ -97,7 +97,7 @@ async def create_design(request: DesignRequest, background_tasks: BackgroundTask
         created_at=datetime.now(),
         user_id=user.id if user else None,
     )
-    _persist(result)
+    await run_in_threadpool(_persist, result)
     # 属主在创建时随参数传入：后台续跑前镜像可能已淘汰该条目（BoundedMirror
     # 容量/TTL 淘汰），届时新建的 result 若不带 user_id 会落成「无属主公开」
     background_tasks.add_task(run_design_task, design_id, request,
@@ -185,7 +185,7 @@ async def download_primers(design_id: str, user: Optional[User] = Depends(get_cu
     if result.status != DesignStatus.COMPLETED:
         raise HTTPException(status_code=400, detail="Design not completed")
 
-    tsv_content = generate_primer_tsv(result.primers)
+    tsv_content = await run_in_threadpool(generate_primer_tsv, result.primers)
     return PlainTextResponse(
         content=tsv_content,
         media_type="text/tab-separated-values",

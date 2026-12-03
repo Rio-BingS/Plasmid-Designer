@@ -91,14 +91,28 @@ def format_locus_line(
 # 此前 ORIGIN 排版循环在 export_formats / design_service / sequencing_routes
 # 三处逐字复制（第二轮审计 C1）。改这里的排版 = 改全部导出口径。
 
+_FEATURE_KEY_REMAP = {
+    "multiple_cloning_site": "misc_feature",
+    "signalling_peptide": "sig_peptide",
+}
+
+
 def format_feature_line(feature_type: str, location: str) -> str:
     """FEATURES 表里的一行特征键 + 位置（键列宽 16，GenBank 平面文件规范）"""
-    return f"     {(feature_type or 'misc_feature')[:15]:<15} {location}"
+    raw = (feature_type or "misc_feature").strip()
+    mapped = _FEATURE_KEY_REMAP.get(raw.lower(), raw)
+    if len(mapped) > 15:
+        mapped = "misc_feature"
+    return f"     {mapped:<15} {location}"
 
 
 def format_qualifier(key: str, value: str) -> str:
-    """FEATURES 表里的一行限定词（/key="value"）"""
-    return f'                     /{key}="{value}"'
+    """FEATURES 表里的一行限定词（/key="value"），转义双引号并处理多行缩进"""
+    safe = str(value if value is not None else "").replace('"', '""')
+    safe = safe.replace("\r\n", "\n").replace("\r", "\n")
+    if "\n" in safe:
+        safe = ("\n" + " " * 21).join(safe.split("\n"))
+    return f'                     /{key}="{safe}"'
 
 
 def render_origin_block(seq: str) -> list:

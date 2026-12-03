@@ -332,9 +332,10 @@ def test_gibson_double_digest_primers_use_homology_arms():
     fwd, rev = result.primers[0], result.primers[1]
     # 同源臂（overhang）非空且来自线性化末端
     assert fwd.overhang and rev.overhang
-    # 基因段（引物主体）以位点残留开头：pET-28a 反向排布下 PCR 分子
-    # = XhoI 残留(TCGAG) + 基因反向互补 + NdeI 残留，正向引物锚定分子 5′ 端
-    assert fwd.sequence.upper().startswith("TCGAG")
+    # 同源臂（overhang）覆盖载体线性化末端 + 复原位点残留（pET-28a 反向排布下左端为 XhoI 残留 TCGAG），
+    # 而退火区（sequence）严格匹配基因模板本身，不含非模板残留碱基
+    assert fwd.overhang.upper().endswith("TCGAG")
+    assert not fwd.sequence.upper().startswith("TCGAG")
 
 
 def test_gibson_double_digest_protocol_mentions_digest():

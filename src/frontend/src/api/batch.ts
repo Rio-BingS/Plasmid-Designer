@@ -56,11 +56,14 @@ export interface SpreadsheetRow {
     vector_source?: 'library' | 'inline'
     cloning_method?: string
     insert_source?: string
+    gibson_linearization?: string
     linearization?: string
     enzyme?: string
     enzyme_5?: string
     enzyme_3?: string
+    insert_direction?: string
     direction?: string
+    target_species?: string
     species?: string
     /** 排除酶切位点（多列合并） */
     exclude_enzymes?: string[]

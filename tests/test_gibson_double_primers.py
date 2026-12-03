@@ -67,16 +67,16 @@ def test_arms_anchor_both_junctions_on_pet28a():
     assert result.status == DesignStatus.COMPLETED, result.errors
     fwd, rev = result.primers[0], result.primers[1]
     L, R = plan.left_cut, plan.right_cut
-    assert fwd.overhang.upper() == backbone[L - ARM:L]
-    assert rev.overhang.upper() == revcomp(backbone[R:R + ARM])
+    assert fwd.overhang.upper() == backbone[L - ARM:L] + plan.head
+    assert rev.overhang.upper() == revcomp(backbone[R:R + ARM]) + revcomp(plan.tail)
     # 审计实证的错误来源（左切点下游 = 废片段内部）绝不允许再出现
-    assert rev.overhang.upper() != revcomp(backbone[L:L + ARM])
-    assert rev.overhang.upper() == "GGTGCCGCGCGGCAGCCATA"   # 探针推导的精确值
+    assert not rev.overhang.upper().startswith(revcomp(backbone[L:L + ARM]))
+    assert rev.overhang.upper().startswith("GGTGCCGCGCGGCAGCCATA")   # 探针推导的精确值
 
 
 def test_minus_strand_fragment_matches_construct_strand():
     """pET-28a 负链装配：构建体 CDS 在负链，PCR 片段基因必须是反向互补
-    （正向引物退火区 = 位点残留 + revcomp(基因) 前缀，反向引物贴片段尾部）"""
+    （overhang 末尾带位点残留，引物退火区 sequence 严格匹配基因模板本身）"""
     vector, backbone = _pet28a()
     plan = _pet28a_plan(backbone, vector)
     assert plan.insert_reverse is True
@@ -86,12 +86,12 @@ def test_minus_strand_fragment_matches_construct_strand():
     assert cds["strand"] == "-"
     gene_rc = revcomp(result.cloned_sequence)   # 克隆工作序列（位点 ATG 已裁）
     fwd, rev = result.primers[0], result.primers[1]
-    # 片段 = head(TCGAG) + revcomp(基因) + tail(CA)
-    assert fwd.sequence.upper().startswith(plan.head)
-    assert gene_rc.startswith(fwd.sequence.upper()[len(plan.head):])
+    # 片段 = head(TCGAG) + revcomp(基因) + tail(CA)：head/tail 在 overhang，退火区 100% 匹配基因模板
+    assert fwd.overhang.upper().endswith(plan.head)
+    assert gene_rc.startswith(fwd.sequence.upper())
+    assert rev.overhang.upper().endswith(revcomp(plan.tail))
     rc_rev = revcomp(rev.sequence.upper())
-    assert rc_rev.endswith(plan.tail)
-    assert gene_rc.endswith(rc_rev[:max(0, len(rc_rev) - len(plan.tail))])
+    assert gene_rc.endswith(rc_rev)
 
 
 def test_forward_assembly_arms_and_body_unit():

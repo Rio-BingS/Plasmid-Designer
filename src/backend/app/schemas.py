@@ -146,12 +146,10 @@ class DesignOptions(BaseModel):
         seq = normalize_dna_text(value)
         if not seq:
             return None
-        from core.plasmid_map.parsers import _IUPAC_DNA
-
-        bad = sorted(set(seq) - _IUPAC_DNA)
+        bad = sorted(set(seq) - set("ACGT"))
         if bad:
             raise ValueError(
-                f"接头序列含非法字符：{''.join(bad[:10])}（只接受 IUPAC DNA 碱基）")
+                f"接头序列含非法或简并字符：{''.join(bad[:10])}（只接受确定碱基 A/T/G/C）")
         return seq
 
     @model_validator(mode="after")
@@ -388,6 +386,9 @@ class DesignResult(BaseModel):
     # NcoI），标签曾按「切点数多优先隐藏」被挤掉，图谱读起来像插入落在
     # 别的巧合单切点酶之间
     cloning_enzymes: Optional[List[str]] = None
+    exclude_enzymes: Optional[List[str]] = None
+    topology: Literal["circular", "linear"] = "circular"
+    insert_source: Literal["pcr", "gene_synthesis"] = "pcr"
 
     # 引物
     primers: List[PrimerInfo] = Field(default_factory=list)
@@ -445,15 +446,13 @@ class VectorInfo(BaseModel):
 
 # ==================== 批量设计 ====================
 
-class RowParams(BaseModel):
-    """批量设计中单条序列的参数覆盖（全 Optional）。
+from pydantic import AliasChoices as _AliasChoices, ConfigDict as _ConfigDict
 
-    非 None 字段覆盖批量级统一参数（Excel 参数列经 alias 归一后填进来）；
-    None = 继承批级。合法性不在本模型校验——行级 DesignRequest 构造时
-    复用 DesignOptions 的同一套校验器，失败落该行 errors 而非炸整批。
-    vector 字段是载体库的载体名/ID 字符串（Excel 列），合并时解析成
-    vector_id；一次性载体体积大不进表格，仍走批量级 vector 字段整批共用。
-    """
+
+class RowParams(BaseModel):
+    """批量设计中单条序列的参数覆盖（全 Optional，拒绝未知参数键防静默丢失）。"""
+    model_config = _ConfigDict(extra="forbid", populate_by_name=True)
+
     vector: Optional[str] = Field(default=None, max_length=120,
                                   description="载体名/ID（行级覆盖；按 vector_source 解析）")
     vector_source: Optional[Literal["library", "inline"]] = Field(
@@ -462,13 +461,17 @@ class RowParams(BaseModel):
     cloning_method: Optional[CloningMethod] = None
     insert_source: Optional[Literal["pcr", "gene_synthesis"]] = None
     gibson_linearization: Optional[Literal[
-        "double_digest", "single_site", "custom_arms"]] = None
+        "double_digest", "single_site", "custom_arms"]] = Field(
+        default=None, validation_alias=_AliasChoices("gibson_linearization", "linearization"))
     enzyme: Optional[str] = Field(default=None, min_length=1, max_length=40)
     enzyme_5: Optional[str] = Field(default=None, max_length=40)
     enzyme_3: Optional[str] = Field(default=None, max_length=40)
     insert_direction: Optional[Literal[
-        "auto", "reverse", "plus", "minus"]] = None
-    target_species: Optional[str] = Field(default=None, max_length=20)
+        "auto", "reverse", "plus", "minus"]] = Field(
+        default=None, validation_alias=_AliasChoices("insert_direction", "direction"))
+    target_species: Optional[str] = Field(
+        default=None, max_length=20,
+        validation_alias=_AliasChoices("target_species", "species"))
     exclude_enzymes: Optional[List[str]] = Field(
         default=None, max_length=10,
         description="需从该行优化序列排除的限制酶（覆盖批量级 exclude_enzymes）")

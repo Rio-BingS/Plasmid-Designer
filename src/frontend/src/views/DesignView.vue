@@ -10,7 +10,8 @@ import EnzymeAutocomplete from '@/components/EnzymeAutocomplete.vue'
 import DesignVectorPicker from '@/components/DesignVectorPicker.vue'
 import RestrictionPreviewCard from '@/components/RestrictionPreview.vue'
 import {
-  AMINO_ACID_CHARS, describeUnsupportedChars, findUnsupportedChars, normalizeSequenceInput, IUPAC_DNA_CHARS
+  AMINO_ACID_CHARS, cleanSequence, DEFINITE_DNA_CHARS, describeUnsupportedChars,
+  findUnsupportedChars, normalizeSequenceInput, parseNamedSequence,
 } from '@/utils/sequence'
 import { clearDesignDraft, loadDesignDraft, saveDesignDraft } from '@/utils/designDraft'
 
@@ -77,6 +78,7 @@ const previewError = ref('')
 const allowBackboneCuts = ref(false)  // 多切点知情确认（防抖 watch 里重置）
 const selectedCutPair = ref<[number, number] | null>(null)  // 回收片段（null=自动推荐）
 let previewTimer: ReturnType<typeof setTimeout> | null = null
+let previewGen = 0
 // 250ms 防抖取预览，别每次按键都打后端
 const schedulePreview = () => {
   clearTimeout(previewTimer!)
@@ -85,7 +87,7 @@ const schedulePreview = () => {
 
 /** 基因长度估计：氨基酸按 aa×3，DNA 按碱基数（提交后以优化结果为准） */
 const estimatedInsertLength = computed(() => {
-  const raw = sequence.value.replace(/\s+/g, '')
+  const raw = cleanSequence(sequence.value)
   if (!raw) return undefined
   const length = sequenceType.value === 'amino_acid'
     ? raw.replace(/\*/g, '').length * 3
@@ -111,15 +113,16 @@ const previewApplicable = computed(() => {
 })
 
 async function fetchPreview() {
+  const gen = ++previewGen
   if (!previewApplicable.value) {
-    preview.value = null; previewError.value = ''
+    preview.value = null; previewError.value = ''; previewLoading.value = false
     return
   }
   previewLoading.value = true; previewError.value = ''
   const isGibson = cloningMethod.value === 'gibson' && gibsonLinearization.value === 'double_digest'
   const isArms = cloningMethod.value === 'gibson' && gibsonLinearization.value === 'custom_arms'
   try {
-    preview.value = await getRestrictionPreview({
+    const res = await getRestrictionPreview({
       ...(selectedCutPair.value && { cut_pair: selectedCutPair.value }),
       ...(isArms
         ? { homology_arm_5: customArm5.value.trim(), homology_arm_3: customArm3.value.trim() }
@@ -132,10 +135,13 @@ async function fetchPreview() {
       cloning_method: isArms ? 'custom_arms' : isGibson ? 'gibson' : 'restriction',
       ...(isGibson ? { keep_restriction_sites: keepRestrictionSites.value } : {}),
     })
+    if (gen !== previewGen) return
+    preview.value = res
   } catch (e: any) {
+    if (gen !== previewGen) return
     preview.value = null; previewError.value = formatApiError(e, '预览失败，不影响提交')
   } finally {
-    previewLoading.value = false
+    if (gen === previewGen) previewLoading.value = false
   }
 }
 
@@ -164,7 +170,6 @@ const excludeEnzymes = ref<string[]>([])
 const excludeEnzymesApplicable = computed(() =>
   sequenceType.value === 'amino_acid'
   && optimizeCodons.value
-  && insertSource.value === 'gene_synthesis'
 )
 const oligoLengthMin = ref(40)
 const oligoLengthMax = ref(80)
@@ -213,6 +218,7 @@ function currentDraft() {
     enzyme3: enzyme3.value,
     reverseInsert: reverseInsert.value,
     manualStrand: manualStrand.value,
+    autoTrimStartCodon: autoTrimStartCodon.value,
     gibsonSite: gibsonSite.value,
     gibsonLinearization: gibsonLinearization.value,
     customArm5: customArm5.value,
@@ -245,6 +251,7 @@ function applyDraft(d: Record<string, any>) {
   if (typeof d.sequenceName === 'string' && d.sequenceName) sequenceName.value = d.sequenceName
   if (typeof d.upstreamFlank === 'string') upstreamFlank.value = d.upstreamFlank
   if (typeof d.downstreamFlank === 'string') downstreamFlank.value = d.downstreamFlank
+  if (upstreamFlank.value || downstreamFlank.value) showFlanks.value = true
   if (typeof d.vectorId === 'string' && d.vectorId) vectorId.value = d.vectorId
   vectorMode.value = oneOf(d.vectorMode, ['library', 'upload', 'online'] as const, 'library')
   adhocVector.value = isAdhocVectorDraft(d.adhocVector) ? d.adhocVector : null
@@ -263,6 +270,7 @@ function applyDraft(d: Record<string, any>) {
   if (typeof d.enzyme3 === 'string' && d.enzyme3) enzyme3.value = d.enzyme3
   if (typeof d.reverseInsert === 'boolean') reverseInsert.value = d.reverseInsert
   manualStrand.value = oneOf(d.manualStrand, ['', 'plus', 'minus'] as const, '')
+  if (typeof d.autoTrimStartCodon === 'boolean') autoTrimStartCodon.value = d.autoTrimStartCodon
   if (typeof d.gibsonSite === 'string') gibsonSite.value = d.gibsonSite
   gibsonLinearization.value = oneOf(d.gibsonLinearization,
     ['double_digest', 'single_site', 'custom_arms'] as const, 'double_digest')
@@ -312,6 +320,7 @@ function clearForm() {
   sequenceName.value = 'insert'
   upstreamFlank.value = ''
   downstreamFlank.value = ''
+  showFlanks.value = false
   sequenceType.value = 'amino_acid'
   vectorMode.value = 'library'
   vectorId.value = availableVectors.value[0]?.id || 'pET-28a'
@@ -323,11 +332,16 @@ function clearForm() {
   gcMin.value = 40
   gcMax.value = 60
   homologyArm.value = 20
+  enzyme.value = Object.keys(ggEnzymeMap.value)[0] || 'BsaI'
   enzyme5.value = 'BamHI'
   enzyme3.value = 'EcoRI'
   reverseInsert.value = false
   manualStrand.value = ''
+  autoTrimStartCodon.value = true
   preview.value = null
+  previewError.value = ''
+  allowBackboneCuts.value = false
+  selectedCutPair.value = null
   gibsonSite.value = ''
   gibsonLinearization.value = 'double_digest'
   customArm5.value = ''; customArm3.value = ''
@@ -339,9 +353,19 @@ function clearForm() {
 }
 
 // ==================== 序列字符归一与前置校验 ====================
-/** 全角/异体星号 → '*'（中文输入法 Shift+8 打出的是 ＊，后端会当成非法字符） */
+/** 全角/异体星号 → '*'，并自动提取 FASTA 头行名称避免 >Header 被当成序列字符拦截 */
 function normalizeSequence() {
-  const fixed = normalizeSequenceInput(sequence.value)
+  let fixed = normalizeSequenceInput(sequence.value)
+  const parsed = parseNamedSequence(fixed)
+  if (parsed.name) {
+    fixed = parsed.sequence
+    if (!sequenceName.value.trim() || sequenceName.value === 'insert') {
+      sequenceName.value = parsed.name
+    }
+  }
+  if (sequenceType.value === 'dna') {
+    fixed = fixed.replace(/u/g, 't').replace(/U/g, 'T')
+  }
   if (fixed !== sequence.value) sequence.value = fixed
 }
 
@@ -409,23 +433,33 @@ async function handleSubmit() {
     return
   }
   const isAa = sequenceType.value === 'amino_acid'
-  const bad = findUnsupportedChars(sequence.value, isAa ? AMINO_ACID_CHARS : 'ATGC')
+  const bad = findUnsupportedChars(sequence.value, isAa ? AMINO_ACID_CHARS : DEFINITE_DNA_CHARS)
   if (bad.length) {
     error.value = describeUnsupportedChars(bad, isAa ? 'amino_acid' : 'dna')
     return
   }
-  // 接头是既定 DNA：非法字符在这里拦下，别等后端 422。
-  // 字符集用 IUPAC（含模糊码）与后端口径一致——Kozak 共识 GCCRCCATGG 里的
-  // R 是合法写法，曾按 A/T/G/C 校验把它误拒
+  // 接头会直接拼入合成引物/寡核苷酸：只接受确定碱基 A/T/G/C（含自动转 T 的 U），与后端一致
   for (const [label, flank] of [['5′ 前置', upstreamFlank.value], ['3′ 尾随', downstreamFlank.value]] as const) {
-    const flankBad = findUnsupportedChars(flank, IUPAC_DNA_CHARS)
+    const flankBad = findUnsupportedChars(flank, DEFINITE_DNA_CHARS)
     if (flankBad.length) {
-      error.value = `${label}序列含无法识别的字符「${flankBad[0].char}」（第 ${flankBad[0].index} 位）；接头接受 IUPAC DNA 碱基（A/T/G/C 及模糊码 R/Y/S/W/K/M/B/D/H/V/N）`
+      error.value = `${label}序列含无法识别或简并的字符「${flankBad[0].char}」（第 ${flankBad[0].index} 位）；固定接头只接受确定碱基 A/T/G/C`
       return
     }
   }
-  if (cloningMethod.value === 'restriction' && enzyme5.value === enzyme3.value) {
-    error.value = '双酶切请选择两种不同的限制酶'
+  const needTwoEnzymes = cloningMethod.value === 'restriction'
+    || (cloningMethod.value === 'gibson' && gibsonLinearization.value === 'double_digest')
+  if (needTwoEnzymes) {
+    if (!enzyme5.value.trim() || !enzyme3.value.trim()) {
+      error.value = '请选择两个限制酶切位点'
+      return
+    }
+    if (enzyme5.value === enzyme3.value) {
+      error.value = '双酶切请选择两种不同的限制酶'
+      return
+    }
+  }
+  if (cloningMethod.value === 'golden_gate' && !enzyme.value.trim()) {
+    error.value = '请选择 Golden Gate 使用的 Type IIS 酶'
     return
   }
   if (vectorMode.value !== 'library' && !adhocVector.value) {
@@ -451,7 +485,7 @@ async function handleSubmit() {
       gc_min: gcMin.value,
       gc_max: gcMax.value,
       homology_arm: homologyArm.value,
-      enzyme: enzyme.value,
+      ...(cloningMethod.value === 'golden_gate' ? { enzyme: enzyme.value } : {}),
       oligo_length_min: oligoLengthMin.value,
       oligo_length_max: oligoLengthMax.value,
       overlap_length: overlapLength.value,
@@ -470,10 +504,13 @@ async function handleSubmit() {
     if (downstreamFlank.value.trim()) request.downstream_flank = downstreamFlank.value.trim()
     if (cloningMethod.value === 'gibson') {
       request.trim_redundant_start = autoTrimStartCodon.value
+      request.insert_direction = insertDirection.value
       request.gibson_linearization = gibsonLinearization.value
       if (gibsonLinearization.value === 'double_digest') {
         request.keep_restriction_sites = keepRestrictionSites.value
         request.enzyme_5 = enzyme5.value; request.enzyme_3 = enzyme3.value
+        if (preview.value?.backbone_cut_risk && allowBackboneCuts.value) request.allow_backbone_cuts = true
+        if (selectedCutPair.value) request.cut_pair = selectedCutPair.value
       } else if (gibsonLinearization.value === 'single_site') {
         if (gibsonSite.value) request.gibson_site = gibsonSite.value
       } else {
@@ -710,11 +747,6 @@ function loadExample() {
             <input v-model.number="overlapLength" type="number" class="form-input" min="10" max="40" />
             <p class="hint-text">相邻寡核苷酸共享的互补重叠区大小，GC 含量高的基因可适当加大</p>
           </div>
-          <div v-if="excludeEnzymesApplicable" class="form-group">
-            <label class="form-label">排除的限制酶位点（可选）</label>
-            <EnzymeAutocomplete v-model="excludeEnzymes" :enzymes="enzymeMap" multiple placeholder="输入以搜索要排除的酶…" />
-            <p class="hint-text">仅对氨基酸输入且启用密码子优化时生效；DNA 输入或关闭优化时会自动忽略</p>
-          </div>
         </div>
       </div>
 
@@ -795,6 +827,23 @@ function loadExample() {
               载体用两把酶切开、两位点之间的片段被切除（与限制性克隆同一几何），
               插入片段以同源臂与载体末端连接。方向由载体表达盒自动判定。
             </p>
+            <div class="direction-row">
+              <label class="checkbox-label">
+                <input v-model="reverseInsert" type="checkbox" />
+                <span>反向插入（反义构建：基因与载体启动子反向）</span>
+              </label>
+              <label
+                v-if="manualStrand !== '' || preview?.ambiguous || preview?.source === 'default'"
+                class="direction-manual"
+              >
+                <span>手动指定方向</span>
+                <select v-model="manualStrand" class="direction-select">
+                  <option value="">自动</option>
+                  <option value="plus">正链（5′ 端接上游切点）</option>
+                  <option value="minus">负链（5′ 端接下游切点）</option>
+                </select>
+              </label>
+            </div>
             <RestrictionPreviewCard
               v-model:allow-backbone-cuts="allowBackboneCuts"
               v-model:cut-pair="selectedCutPair"
@@ -911,7 +960,7 @@ function loadExample() {
               <span>反向插入（反义构建：基因与载体启动子反向）</span>
             </label>
             <label
-              v-if="preview?.ambiguous || preview?.source === 'default'"
+              v-if="manualStrand !== '' || preview?.ambiguous || preview?.source === 'default'"
               class="direction-manual"
             >
               <span>手动指定方向</span>
@@ -969,6 +1018,12 @@ function loadExample() {
               <input v-model.number="gcMin" type="range" min="20" max="50" />
               <input v-model.number="gcMax" type="range" min="50" max="80" />
             </div>
+          </div>
+
+          <div v-if="excludeEnzymesApplicable" class="form-group">
+            <label class="form-label">排除的限制酶位点（可选）</label>
+            <EnzymeAutocomplete v-model="excludeEnzymes" :enzymes="enzymeMap" multiple placeholder="输入以搜索要排除的酶…" />
+            <p class="hint-text">仅对氨基酸输入且启用密码子优化时生效；DNA 输入或关闭优化时会自动忽略</p>
           </div>
         </div>
       </div>

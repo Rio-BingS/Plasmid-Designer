@@ -550,10 +550,13 @@ async def export_design(design_id: str, format: str = "genbank",
         format: genbank / snapgene / benchling / fasta / sbol
     """
     from app.routes.design_routes import _ensure_design_access, _load
+    from app.schemas import DesignStatus
 
     # 属主校验（终审 B-01：此前匿名可导出他人完整构建序列——IDOR）；
     # _load 走存储层（SQLite/PG），移交线程池避免阻塞事件循环（同文件 2.1 口径）
     result = _ensure_design_access(await run_in_threadpool(_load, design_id), user)
+    if result.status != DesignStatus.COMPLETED:
+        raise HTTPException(status_code=400, detail="Design not completed")
 
     data = create_export_data_from_design(result.model_dump(mode="json"))
     try:
@@ -580,6 +583,7 @@ async def export_vector(vector_id: str, format: str = "genbank"):
     data = create_export_data_from_vector({
         "name": vector.name,
         "sequence": vector.sequence,
+        "topology": getattr(vector, "topology", "circular"),
         "description": vector.description or "",
         "features": [
             {

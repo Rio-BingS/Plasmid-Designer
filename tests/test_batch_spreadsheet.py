@@ -154,7 +154,7 @@ class TestParamColumns:
         out = _parse(rows)
         assert out[0]["params"] == {
             "vector": "pET-28a", "cloning_method": "restriction",
-            "enzyme_5": "NdeI", "enzyme_3": "XhoI", "direction": "auto"}
+            "enzyme_5": "NdeI", "enzyme_3": "XhoI", "insert_direction": "auto"}
         # 只填克隆方法的行：params 只含该键（其余留空 = 继承批级）
         assert out[1]["params"] == {"cloning_method": "gibson"}
 
@@ -166,8 +166,8 @@ class TestParamColumns:
         out = _parse(rows)
         assert out[0]["params"] == {
             "vector": "pET-21a", "cloning_method": "golden_gate",
-            "insert_source": "gene_synthesis", "linearization": "double_digest",
-            "direction": "reverse", "species": "human"}
+            "insert_source": "gene_synthesis", "gibson_linearization": "double_digest",
+            "insert_direction": "reverse", "target_species": "human"}
 
     def test_single_enzyme_column(self):
         """单「酶」列：更具体的酶5/酶3 列先被占用，剩余列归 enzyme"""
@@ -214,7 +214,7 @@ class TestParamColumns:
         assert rows[1]["params"] == {"vector_source": "inline",
                                      "vector": "pET-21a",
                                      "cloning_method": "gibson",
-                                     "linearization": "double_digest",
+                                     "gibson_linearization": "double_digest",
                                      "exclude_enzymes": ["EcoRI", "BamHI"]}
 
 

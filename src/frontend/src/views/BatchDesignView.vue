@@ -85,8 +85,10 @@ async function onFileChange(ev: Event) {
       spreadsheetRows.value.push(...res.sequences)
     } else {
       const text = await file.text()
-      // 与粘贴内容合并（文件内容在前），用户可在预览表里删改
-      sequencesText.value = (sequencesText.value ? sequencesText.value.trimEnd() + '\n\n' : '') + text
+      // 先将已有文本行的改名固化为 FASTA 头，避免合并后索引偏移错配
+      const baked = textRows.value.map((r) => `>${r.name}\n${r.sequence}`).join('\n\n')
+      nameOverrides.value = {}
+      sequencesText.value = (baked ? baked + '\n\n' : '') + text
     }
   } catch (e: any) {
     error.value = formatApiError(e, '文件读取失败')
@@ -112,6 +114,7 @@ function removeRow(i: number) {
 
 function loadExamples() {
   spreadsheetRows.value = []
+  nameOverrides.value = {}
   sequencesText.value = [
     '>A01-1\nMKVLWAALLTFLGCAATSGSQAPDRRNRLALASLLRLQGVSSVQIRCRDSDMNADADATIRR',
     '>A01-2\nMGVSGAVPKLFVGKTLYFSVFCFVCCFQVVSLSYAYVTLPIAVMVVCTFQQSRQGAAKIF',
@@ -241,6 +244,7 @@ async function startPolling(id: string) {
   const poll = async () => {
     try {
       const data = await getBatchProgress(id)
+      if (batchId.value !== id) return
       pollFailures = 0
       progress.value = data
       if (data.status === 'completed') {
@@ -269,14 +273,29 @@ async function handleSubmit() {
     error.value = `第 ${invalidRows.value.map((i) => i + 1).join('、')} 行序列含所选类型的非法字符`
     return
   }
-  if (cloningMethod.value === 'restriction' && enzyme5.value === enzyme3.value) {
-    error.value = '双酶切请选择两种不同的限制酶'; return
+  const needTwoEnzymes = cloningMethod.value === 'restriction'
+    || (cloningMethod.value === 'gibson' && gibsonLinearization.value === 'double_digest')
+  if (needTwoEnzymes) {
+    if (!enzyme5.value.trim() || !enzyme3.value.trim()) {
+      error.value = '请选择两个限制酶切位点'; return
+    }
+    if (enzyme5.value === enzyme3.value) {
+      error.value = '双酶切请选择两种不同的限制酶'; return
+    }
   }
   if (cloningMethod.value === 'golden_gate' && !enzyme.value.trim()) {
     error.value = '请选择 Golden Gate 使用的 Type IIS 酶'; return
   }
   if (isArmsMode.value && (!homologyArm5.value.trim() || !homologyArm3.value.trim())) {
     error.value = '自定义同源臂模式需填写两条重组臂序列'; return
+  }
+  const allRowsOverrideVector = designMode.value === 'complex'
+    && parsedSequences.value.every((r) => !!r.params?.vector)
+  if (vectorMode.value !== 'library' && !adhocVector.value && !allRowsOverrideVector) {
+    error.value = vectorMode.value === 'upload'
+      ? '请先上传载体文件，或切回「载体库」选择载体'
+      : '请先在线导入载体，或切回「载体库」选择载体'
+    return
   }
   if (designMode.value === 'complex') {
     // 「自己上传载体」的行：名字必须已在载体池里（库载体无法在前端校验，
@@ -316,6 +335,9 @@ async function handleSubmit() {
       ...(cloningMethod.value === 'gibson' ? {
         gibson_linearization: gibsonLinearization.value,
         keep_restriction_sites: keepRestrictionSites.value,
+        ...(gibsonLinearization.value === 'double_digest' ? {
+          enzyme_5: enzyme5.value, enzyme_3: enzyme3.value,
+        } : {}),
         ...(gibsonLinearization.value === 'custom_arms' ? {
           homology_arm_5: homologyArm5.value, homology_arm_3: homologyArm3.value,
         } : {}),
@@ -631,7 +653,7 @@ onUnmounted(() => {
             </select>
           </div>
 
-          <div class="form-group" v-if="cloningMethod === 'gibson' && gibsonLinearization === 'double_digest'">
+          <div class="form-group" v-if="cloningMethod === 'gibson' && (gibsonLinearization === 'double_digest' || gibsonLinearization === 'single_site')">
             <label class="form-label">同源臂长度 (bp)</label>
             <input v-model.number="homologyArm" type="number" class="form-input" min="15" max="40" />
           </div>
@@ -645,20 +667,21 @@ onUnmounted(() => {
               <label class="form-label">3′ 重组臂序列</label>
               <input v-model="homologyArm3" type="text" class="form-input" placeholder="载体右连接点外侧序列" />
             </div>
-            <div class="form-group">
-              <label class="checkbox-label">
-                <input type="checkbox" v-model="keepRestrictionSites" />
-                <span>保留连接处酶切位点（关闭为无缝连接）</span>
-              </label>
-            </div>
           </template>
 
-          <div class="form-group" v-if="cloningMethod === 'restriction'">
+          <div class="form-group" v-if="cloningMethod === 'gibson' && gibsonLinearization === 'double_digest'">
+            <label class="checkbox-label">
+              <input type="checkbox" v-model="keepRestrictionSites" />
+              <span>保留连接处酶切位点（关闭为无缝连接）</span>
+            </label>
+          </div>
+
+          <div class="form-group" v-if="cloningMethod === 'restriction' || (cloningMethod === 'gibson' && gibsonLinearization === 'double_digest')">
             <label class="form-label">酶切位点一</label>
             <EnzymeAutocomplete v-model="enzyme5" :enzymes="enzymeMap" placeholder="如 NdeI" />
           </div>
 
-          <div class="form-group" v-if="cloningMethod === 'restriction'">
+          <div class="form-group" v-if="cloningMethod === 'restriction' || (cloningMethod === 'gibson' && gibsonLinearization === 'double_digest')">
             <label class="form-label">酶切位点二</label>
             <EnzymeAutocomplete v-model="enzyme3" :enzymes="enzymeMap" placeholder="如 XhoI" />
           </div>

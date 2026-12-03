@@ -358,9 +358,13 @@ async def analyze_design_sequencing(
     # 纯插入片段）或仅优化序列 → 线性片段
     circular = False
     if result.construct_sequence:
-        vector = get_vector_library().get_vector(result.vector_id)
-        circular = (_vector_is_circular(vector)
-                    if vector is not None else result.insert_start != 1)
+        res_topo = getattr(result, "topology", None)
+        if res_topo in ("circular", "linear"):
+            circular = res_topo == "circular"
+        else:
+            vector = get_vector_library().get_vector(result.vector_id)
+            circular = (_vector_is_circular(vector)
+                        if vector is not None else result.insert_start != 1)
     # W10（PL §C5）：设计流把插入边界作为 design_insert 来源传入——
     # 声明范围后结论只对「插入片段 ± 接合区」负责；插入边界未知或即
     # 全长时不声明（退回未声明口径）
@@ -369,11 +373,18 @@ async def analyze_design_sequencing(
     if _is and _ie and not (_is == 1 and _ie == len(reference)):
         from core.sanger.scope import resolve_scope
         scope_obj, _ = resolve_scope(None, [], len(reference),
-                                     insert_range=(int(_is), int(_ie)), infer=True)
+                                     insert_range=(int(_is), int(_ie)), infer=True,
+                                     circular=circular)
+    design_enzymes = (
+        ",".join(result.cloning_enzymes)
+        if getattr(result, "cloning_enzymes", None)
+        else None
+    )
     return await _analyze_endpoint(
-        reference, result.vector_name or "Construct",
+        reference, result.plasmid_name or result.vector_name or "Construct",
         list(result.construct_features or []), files, min_q, allow_decompose, user=user,
         circular=circular, zone=zone, scope=scope_obj, poly_thresholds=poly_th,
+        enzymes=design_enzymes,
     )
 
 @router.post(
@@ -402,10 +413,10 @@ async def analyze_vector_sequencing(
          "end": e.end, "strand": e.strand, "description": e.description}
         for e in vector.elements
     ]
-    # 载体库条目均为环状质粒
+    # 载体拓扑按库内记录真实值传递
     return await _analyze_endpoint(
         vector.sequence, vector.name, features, files, min_q, allow_decompose, user=user,
-        circular=True, zone=zone, poly_thresholds=poly_th,
+        circular=_vector_is_circular(vector), zone=zone, poly_thresholds=poly_th,
     )
 
 @router.get("/sequencing/analyses")

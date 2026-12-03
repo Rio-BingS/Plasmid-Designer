@@ -108,27 +108,27 @@ def restriction_site(enzyme: str) -> str:
         return ""
 
 
-def sticky_overhang(enzyme: str) -> str:
-    """酶切产生的突出单链序列（5'→3' 字母）；平末端返回空串。
+def sticky_overhang_spec(enzyme: str) -> Tuple[str, str]:
+    """酶切突出端 (极性 '5prime'|'3prime'|'', 突出单链 5'→3' 序列)。
 
-    cut=(c1,c2)：c2>c1 为 5' 突出（顶链 site[c1:c2]）；c1>c2 为 3' 突出，
-    突出的是底链，其 5'→3' 字母为 site[c2:c1] 的反向互补。连接配对只看
-    突出链的 5'→3' 序列（回文粘端如 TCGA/TA 任意两端互配），因此两把酶
-    粘端相同 = 连接方向不唯一。
-
-    不可用于双酶切建模的酶（Type IIS 等）返回空串——调用方只在双酶切
-    方案成立时才用它做方向性检查。
+    5' 突出只能与同序列 5' 突出配对，3' 突出只能与同序列 3' 突出配对
+    （HindIII 5'-AGCT 与 SacI 3'-AGCT 物理上不可连接）。
     """
     try:
         site, c1, c2 = _enzyme_cut(enzyme)
     except ValueError:
-        return ""
+        return "", ""
     if c1 == c2:
-        return ""
+        return "", ""
     if c2 > c1:
-        return site[c1:c2].upper()
+        return "5prime", site[c1:c2].upper()
     from core.seq_utils import revcomp as _rc
-    return _rc(site[c2:c1])
+    return "3prime", _rc(site[c2:c1])
+
+
+def sticky_overhang(enzyme: str) -> str:
+    """酶切产生的突出单链序列（5'→3' 字母）；平末端返回空串。"""
+    return sticky_overhang_spec(enzyme)[1]
 
 
 def gibson_junction_fusion(elements, pos: int) -> Optional[Dict]:
@@ -285,16 +285,86 @@ def plan_restriction(
             "都超过半圈时才会这样切，请核对酶切方案")
     return plan
 
+def extract_gg_site_pair(
+    sequence: str, enzyme: str, *,
+    window: Optional[Tuple[int, int]] = None, circular: bool = True,
+) -> Optional[Dict]:
+    """定位载体上的一对 Type IIS 切点并提取真实 4 nt 突出端。
+
+    标准 Golden Gate 目的载体的左位点在负链（识别序列位于切点右侧废片段内）、
+    右位点在正链（识别序列位于切点左侧废片段内），连接后成品不含识别序列；
+    优先挑选该内向配对，不存在时回退任意方向配对并标记 inward_ok=False。
+    """
+    length = len(sequence or "")
+    if length <= 0:
+        return None
+    sites = physical_sites(sequence, enzyme, circular=circular)
+    if len(sites) < 2:
+        return None
+    geo = golden_gate_geometry(enzyme)
+    oh_len = int(geo["overhang_len"]) if geo else 4
+
+    minus_cuts = sorted({int(s["cut_fwd"]) for s in sites if s.get("strand") == "-"})
+    plus_cuts = sorted({int(s["cut_fwd"]) for s in sites if s.get("strand") == "+"})
+
+    picked = None
+    inward_ok = False
+    if minus_cuts and plus_cuts:
+        cand = pick_flanking(minus_cuts, plus_cuts, window=window, length=length, circular=circular)
+        if cand is not None:
+            cand_l, cand_r_start, _pen = cand
+            cand_r = (cand_r_start + oh_len) % length if (circular and cand_r_start + oh_len > length) else (cand_r_start + oh_len)
+            if circular or cand_r <= length:
+                excised = _forward_dist(cand_l, cand_r, length, circular)
+                if not circular or excised * 2 <= length:
+                    picked = cand
+                    inward_ok = True
+
+    if picked is None:
+        all_cuts = sorted({int(s["cut_fwd"]) for s in sites})
+        if len(all_cuts) < 2:
+            return None
+        picked = pick_flanking(all_cuts, all_cuts, window=window, length=length, circular=circular)
+        if picked is None:
+            return None
+
+    left_cf, right_cf, penalty = picked
+    left = 0 if (circular and left_cf == length) else left_cf
+    if right_cf + oh_len <= length:
+        right = right_cf + oh_len
+    elif circular:
+        right = (right_cf + oh_len) % length
+    else:
+        return None
+
+    seq2 = sequence.upper() + sequence.upper()
+    oh5 = seq2[left_cf : left_cf + oh_len]
+    oh3 = seq2[right_cf : right_cf + oh_len]
+    cut_length = _forward_dist(left, right, length, circular)
+    return {
+        "left": left,
+        "right": right,
+        "oh5": oh5,
+        "oh3": oh3,
+        "penalty": penalty,
+        "cut_length": cut_length,
+        "inward_ok": inward_ok,
+    }
+
+
 def plan_golden_gate(
     sequence: str, enzyme: str, overhang_5: str, overhang_3: str, *,
     window: Optional[Tuple[int, int]] = None, circular: bool = True,
     warnings: List[str],
 ) -> Optional[AssemblyPlan]:
-    """Golden Gate：两个 Type IIS 切点之间被切走，两端补 4 nt overhang"""
-    length = len(sequence)
+    """Golden Gate：两个 Type IIS 切点（含两侧 4 nt 突出端区间）被切走，两端补 overhang"""
     sites = physical_sites(sequence, enzyme, circular=circular)
     if not sites:
         warnings.append(f"载体上没有 {enzyme} 位点：无法按 Golden Gate 线性化，"
+                        "已按 MCS 区间替换构建体")
+        return None
+    if len(sites) < 2:
+        warnings.append(f"载体上仅有 1 个 {enzyme} 位点（Golden Gate 需至少 2 个位点围出可切除区间），"
                         "已按 MCS 区间替换构建体")
         return None
     geo = golden_gate_geometry(enzyme)
@@ -302,27 +372,37 @@ def plan_golden_gate(
             geo["site"] != str(sites[0]["recognition"]):
         warnings.append(f"{enzyme} 在 REBASE 中记为上游切割，切点按扫描位置近似")
 
-    cuts = sorted({s["cut_fwd"] for s in sites})
-    if len(cuts) >= 2:
-        picked = pick_flanking(cuts, cuts, window=window, length=length, circular=circular)
-        if picked is None:
-            warnings.append(f"{enzyme} 的位点排布无法围出可切除区间，已按 MCS 区间替换")
-            return None
-        left, right, penalty = picked
-        cut_length = _forward_dist(left, right, length, circular)
-        if penalty == 2:
-            warnings.append(f"{enzyme} 的两个切点都不在 MCS 区间内"
-                            f"（将切除 {cut_length} bp），请核对酶切方案")
+    pair_info = extract_gg_site_pair(sequence, enzyme, window=window, circular=circular)
+    if pair_info is None:
+        warnings.append(f"{enzyme} 的位点排布无法围出可切除区间，已按 MCS 区间替换")
+        return None
+
+    left = pair_info["left"]
+    right = pair_info["right"]
+    cut_length = pair_info["cut_length"]
+    if pair_info["penalty"] == 2:
+        warnings.append(f"{enzyme} 的两个切点都不在 MCS 区间内"
+                        f"（将切除 {cut_length} bp），请核对酶切方案")
+
+    oh5 = overhang_5 or pair_info["oh5"]
+    oh3 = overhang_3 or pair_info["oh3"]
+
+    # 检查切除后保留骨架是否仍残留该 Type IIS 酶识别序列（朝向外侧会导致持续重切）
+    if right >= left:
+        retained_probe = sequence[:left] + oh5 + "ATGAAATAA" + oh3 + sequence[right:]
     else:
-        left = right = cuts[0]
-        cut_length = 0
-        warnings.append(f"载体上只有 1 个 {enzyme} 位点，按单切点纯插入组装")
+        retained_probe = sequence[right:left] + oh5 + "ATGAAATAA" + oh3
+    if physical_sites(retained_probe, enzyme, circular=circular):
+        warnings.append(
+            f"警告：载体上所选 {enzyme} 位点朝向使识别序列保留在成品骨架中，"
+            f"Golden Gate 边切边连循环会重切组装产物；标准目的载体的两个 {enzyme} 识别序列应朝向被切除片段内侧"
+        )
 
     return AssemblyPlan(
-        "golden_gate", left, right, head=overhang_5, tail=overhang_3,
+        "golden_gate", left, right, head=oh5, tail=oh3,
         removed_bp=cut_length,
         junction=(f"{enzyme} 切点 {left}/{right}"
-                  f"（切除 {cut_length} bp，overhang {overhang_5}/{overhang_3}）"),
+                  f"（切除 {cut_length} bp，overhang {oh5}/{oh3}）"),
         warnings=warnings,
     )
 
@@ -408,31 +488,59 @@ def plan_custom_arms(
     pa, rc_a = _locate(a, "臂①（原 5′ 臂栏）")
     pb, rc_b = _locate(b, "臂②（原 3′ 臂栏）")
 
-    # 按位置分左右：上游同源区 = 臂5 侧，下游 = 臂3 侧（栏位顺序无关）
-    if pa + len(a) <= pb:
-        left_pos, left_len, left_rc = pa, len(a), rc_a
-        right_pos, right_len, right_rc = pb, len(b), rc_b
-        left_label, right_label = "臂①", "臂②"
-    elif pb + len(b) <= pa:
-        left_pos, left_len, left_rc = pb, len(b), rc_b
-        right_pos, right_len, right_rc = pa, len(a), rc_a
-        left_label, right_label = "臂②", "臂①"
-    else:
+    # 检查两臂同源区自身不得重叠
+    end_a, end_b = pa + len(a), pb + len(b)
+    overlaps = not (end_a <= pb or end_b <= pa)
+    if overlaps:
         raise ValueError(
             "两条重组臂的相对位置无法围出插入区间："
             f"臂① 匹配在 {pa + 1}（{'负链' if rc_a else '正链'}）、"
             f"臂② 匹配在 {pb + 1}（{'负链' if rc_b else '正链'}）——"
             "两臂同源区重叠，请确认各自位于插入区间的两侧")
 
+    if circular:
+        # 环状载体：只有不跨原点的直连区间超过半圈（> length/2，即误把主链当废片段）时，
+        # 才走跨原点的短切除弧；两方向均不超半圈时保持直连区间不翻转
+        if end_a <= pb:
+            direct = pb - end_a
+            wrap = (pa - end_b) % length
+            take_ab = not (direct * 2 > length and wrap < direct)
+        else:
+            direct = pa - end_b
+            wrap = (pb - end_a) % length
+            take_ab = (direct * 2 > length and wrap < direct)
+        if take_ab:
+            left_pos, left_len, left_rc = pa, len(a), rc_a
+            right_pos, right_len, right_rc = pb, len(b), rc_b
+            left_label, right_label = "臂①", "臂②"
+            removed = (pb - end_a) % length
+        else:
+            left_pos, left_len, left_rc = pb, len(b), rc_b
+            right_pos, right_len, right_rc = pa, len(a), rc_a
+            left_label, right_label = "臂②", "臂①"
+            removed = (pa - end_b) % length
+    elif end_a <= pb:
+        left_pos, left_len, left_rc = pa, len(a), rc_a
+        right_pos, right_len, right_rc = pb, len(b), rc_b
+        left_label, right_label = "臂①", "臂②"
+        removed = pb - end_a
+    else:
+        left_pos, left_len, left_rc = pb, len(b), rc_b
+        right_pos, right_len, right_rc = pa, len(a), rc_a
+        left_label, right_label = "臂②", "臂①"
+        removed = pa - end_b
+
     left = left_pos + left_len
     right = right_pos
-    removed = right - left
 
     # 装配链向：显式方向 > 启动子 > 粘贴链向共识 > 默认正链
-    # （相邻臂 = 纯插入时区间为空，cassette_hint 会提前返回——用
-    # right_hint 技巧给一个 1bp 伪区间，让启动子判定照常工作）
-    right_hint = right if right > left else left + 1
-    hint = cassette_hint(elements or [], left, right_hint)
+    if right < left and circular:
+        hint = cassette_hint(elements or [], 0, max(1, left - right),
+                             plasmid_length=length, circular=circular)
+    else:
+        right_hint = right if right > left else left + 1
+        hint = cassette_hint(elements or [], left, right_hint,
+                             plasmid_length=length, circular=circular)
     hint_strand = hint.get("strand")
     if direction == "plus":
         strand = "+"
@@ -577,7 +685,35 @@ def apply_plan(
                         if plan.insert_reverse else "Designed insert"),
     }]
     for el in elements or []:
-        span = clamp_span(el.get("start", 1), el.get("end", 1), length)
+        raw_s = int(el.get("start", 1))
+        raw_e = int(el.get("end", 1))
+        if circular and raw_s > raw_e and 1 <= raw_s <= length and 1 <= raw_e <= length:
+            # 环状载体跨原点元件（start > end）：切除区间 [left+1..right] 在单圈内部
+            item = {
+                "name": el.get("name") or "feature",
+                "type": el.get("type") or "other",
+                "start": raw_s,
+                "end": raw_e,
+                "strand": el.get("strand") or "+",
+                "description": el.get("description") or "",
+            }
+            orig_len = (length - raw_s + 1) + raw_e
+            if raw_s > right and raw_e <= left:
+                item["start"] = raw_s + delta
+                features.append(item)
+            elif raw_s <= right and raw_e <= left and ((length - right) + raw_e) * 2 >= orig_len:
+                item["start"] = right + 1 + delta
+                features.append(item)
+                warnings.append(f"载体元件 {item['name']} 跨过切点，已移位到 {item['start']}–{item['end']}")
+            elif raw_s > right and raw_e > left and ((length - raw_s + 1) + left) * 2 >= orig_len:
+                item["start"] = raw_s + delta
+                item["end"] = left
+                features.append(item)
+                warnings.append(f"载体元件 {item['name']} 跨过切点，已截到 {left} bp")
+            else:
+                warnings.append(f"载体元件 {item['name']} 基本落在被切除区间，已从图谱移除")
+            continue
+        span = clamp_span(raw_s, raw_e, length)
         if span is None:
             continue
         s, e = span
@@ -611,6 +747,18 @@ def apply_plan(
             features.append(item)
             warnings.append(f"载体元件 {item['name']} 跨过切点，已移位到 "
                             f"{item['start']}–{item['end']}")
+        elif s < left and right < e and ((left - s) + (e - right)) * 2 >= (e - s + 1):
+            # 小切除区间落在元件正中（左右单侧各接近一半但合计保留 ≥50%）：保留较长侧
+            if (left - s) >= (e - right):
+                item["end"] = left
+                features.append(item)
+                warnings.append(f"载体元件 {item['name']} 跨过切点，已截到 {left} bp")
+            else:
+                item["start"] = right + 1 + delta
+                item["end"] = e + delta
+                features.append(item)
+                warnings.append(f"载体元件 {item['name']} 跨过切点，已移位到 "
+                                f"{item['start']}–{item['end']}")
         else:
             # 与切除区间重叠的部分太大（如整个 MCS 被切掉）→ 直接移除，
             # 截成 1–2 bp 的碎片只会让图谱更难读
@@ -655,6 +803,17 @@ def _is_terminator(element: Dict) -> bool:
     return "terminator" in name or "终止" in name
 
 
+_MARKER_PROMOTER_TOKENS = (
+    "ampr", "bla ", "bla_", "kanr", "cmr", "chloramphenicol",
+    "tetr", "gmr", "hygr", "puror", "neor", "zeor", "laci", "repressor", "rop",
+)
+
+
+def _is_marker_promoter(element: Dict) -> bool:
+    name = str(element.get("name") or "").strip().lower()
+    return any(tok in name for tok in _MARKER_PROMOTER_TOKENS)
+
+
 def cassette_hint(
     elements: Optional[Sequence[Dict]],
     left_cut: int,
@@ -663,6 +822,8 @@ def cassette_hint(
     max_gap: int = 3000,
     rbs_gap: int = 120,
     terminator_gap: int = 800,
+    plasmid_length: int = 0,
+    circular: bool = True,
 ) -> Dict:
     """按载体注释推断基因该读哪条链 → 判定结果
 
@@ -717,12 +878,18 @@ def cassette_hint(
             continue
         start, end = span
         if is_promoter(element):
+            if _is_marker_promoter(element):
+                continue
             if str(element.get("strand") or "+") == "-":
                 gap = start - right_cut
+                if gap <= 0 and circular and plasmid_length > 0 and end <= left_cut:
+                    gap = (start - right_cut) % plasmid_length
                 if 0 < gap <= max_gap:
                     minus_promoters.append((gap, element))
             else:
                 gap = left_cut - end
+                if gap < 0 and circular and plasmid_length > 0 and start > right_cut:
+                    gap = (left_cut - end) % plasmid_length
                 if 0 <= gap <= max_gap:
                     plus_promoters.append((gap, element))
         elif _is_rbs(element):

@@ -441,6 +441,8 @@ _WRITE_EXACT_RULES: List[Tuple[str, str, str]] = [
     # 双酶切实时预览：每次改酶名都会调一次，只是读载体算布局不落库，
     # 吃 design 写配额会让用户连选几次酶就被 429
     ("POST", "/api/design/restriction-preview", "default"),
+    # 批量表格解析（上传 Excel/CSV 预览）：避免被下方 /api/design/batch 前缀规则遮蔽进 batch 档
+    ("POST", "/api/design/batch/parse-spreadsheet", "upload"),
 ]
 
 
@@ -452,7 +454,6 @@ _ENDPOINT_RULES: List[Tuple[str, str, str]] = [
     ("POST", "/api/vectors/{id}/sequencing/analyze", "upload"),
     # 批量设计
     ("POST", "/api/design/batch", "batch"),
-    ("POST", "/api/design/batch/parse-spreadsheet", "upload"),
     # 单条设计
     ("POST", "/api/design", "design"),
     # 认证写操作（登录爆破面）

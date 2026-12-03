@@ -333,6 +333,38 @@ class CloningStrategy:
         return '\n'.join(lines)
 
 
+def _pca_insert_step(
+    insert_name: str,
+    insert_len: int,
+    *,
+    oligo_length: int = 60,
+    overlap_length: int = 20,
+    notes_en: str = "",
+    notes_zh: str = "",
+) -> CloningStep:
+    step = max(10, oligo_length - overlap_length)
+    num_oligos = max(2, math.ceil(max(1, insert_len) / step))
+    return CloningStep(
+        step_number=1,
+        action="Assembly PCR",
+        description=(f"Assemble {num_oligos} overlapping synthetic oligos into full-length "
+                     f"dsDNA {insert_name} by PCA (no template DNA required)"),
+        description_zh=(f"通过重叠延伸PCR（PCA）将订购的 {num_oligos} 条重叠合成寡核苷酸组装为"
+                        f"全长双链片段 {insert_name}（无需外部质粒/cDNA 模板）"),
+        reagents=["Oligo pool", "PCR Master Mix", "Assembly buffer"],
+        reagents_zh=["合成寡核苷酸池", "高保真PCR预混液", "组装缓冲液"],
+        conditions={
+            "Initial denaturation": "98°C, 30s",
+            "Cycling (15 cycles)": "98°C 10s, 55°C 15s, 72°C 30s/kb",
+            "Final extension": "72°C, 5min",
+        },
+        duration="~2 hours",
+        duration_zh="约2小时",
+        notes=notes_en or "Synthetic oligos already carry cloning ends; assemble directly without outer primers",
+        notes_zh=notes_zh or "合成寡核苷酸已包含两端克隆序列，重叠延伸拼出全长分子后直接进入下游组装/酶切",
+    )
+
+
 class GibsonAssemblyStrategy:
     """Gibson Assembly 策略生成器"""
 
@@ -345,7 +377,10 @@ class GibsonAssemblyStrategy:
         insert_position: int,
         homology_arm: int = 20,
         enzyme_5: str = "",
-        enzyme_3: str = ""
+        enzyme_3: str = "",
+        insert_source: str = "pcr",
+        oligo_length: int = 60,
+        overlap_length: int = 20,
     ) -> CloningStrategy:
         """生成Gibson Assembly策略
 
@@ -356,8 +391,14 @@ class GibsonAssemblyStrategy:
         vector_len = len(vector_seq)
         product_size = vector_len + insert_len
 
-        steps = [
-            CloningStep(
+        first_step = (
+            _pca_insert_step(
+                insert_name, insert_len, oligo_length=oligo_length, overlap_length=overlap_length,
+                notes_en=f"Synthetic oligos already include {homology_arm}bp vector homology arms",
+                notes_zh=f"合成寡核苷酸两端已直接包含 {homology_arm}bp 载体同源臂，组装产物可直接用于 Gibson 重组",
+            )
+            if insert_source == "gene_synthesis"
+            else CloningStep(
                 step_number=1,
                 action="PCR amplify insert",
                 description=f"Amplify {insert_name} with Gibson primers",
@@ -373,7 +414,11 @@ class GibsonAssemblyStrategy:
                 duration_zh="约1.5小时",
                 notes=f"Primers contain {homology_arm}bp homology arms",
                 notes_zh=f"引物包含{homology_arm}bp同源臂"
-            ),
+            )
+        )
+
+        steps = [
+            first_step,
             CloningStep(
                 step_number=2,
                 action="Linearize vector",
@@ -471,15 +516,24 @@ class GoldenGateStrategy:
         vector_name: str,
         enzyme: str = "BsaI",
         overhang_5: str = "AATG",
-        overhang_3: str = "GCTT"
+        overhang_3: str = "GCTT",
+        insert_source: str = "pcr",
+        oligo_length: int = 60,
+        overlap_length: int = 20,
     ) -> CloningStrategy:
         """生成Golden Gate策略"""
         insert_len = len(insert_seq)
         vector_len = len(vector_seq)
         product_size = vector_len + insert_len
 
-        steps = [
-            CloningStep(
+        first_step = (
+            _pca_insert_step(
+                insert_name, insert_len, oligo_length=oligo_length, overlap_length=overlap_length,
+                notes_en=f"Assemble synthetic oligos then amplify with outer {enzyme} Golden Gate primers",
+                notes_zh=f"先由合成寡核苷酸重叠延伸组装全长基因，再用外侧 Golden Gate 引物引入 {enzyme} 位点与粘端",
+            )
+            if insert_source == "gene_synthesis"
+            else CloningStep(
                 step_number=1,
                 action="PCR amplify insert",
                 description=f"Amplify {insert_name} with Golden Gate primers",
@@ -495,7 +549,11 @@ class GoldenGateStrategy:
                 duration_zh="约1.5小时",
                 notes=f"Primers contain {enzyme} site and custom overhangs",
                 notes_zh=f"引物包含{enzyme}位点和自定义overhang"
-            ),
+            )
+        )
+
+        steps = [
+            first_step,
             CloningStep(
                 step_number=2,
                 action="Golden Gate reaction",
@@ -599,16 +657,11 @@ def _feature_label(feature: dict) -> str:
     return _ELEMENT_TYPE_LABELS.get(ftype, "注释元件")
 
 
-def _scan_enzyme_sites(vector_seq: str, enzyme: str) -> List[dict]:
-    """扫描载体（按环状质粒）上某把酶的全部位点，返回按切点排序的列表。
-
-    统一走 core.enzyme_sites（REBASE 参数），默认菜单之外的商业酶按名
-    同样可扫；未知酶返回空列表。
-    条目形如 {name, position, cut_fwd, recognition, strand}（1-based）。
-    """
+def _scan_enzyme_sites(vector_seq: str, enzyme: str, *, circular: bool = True) -> List[dict]:
+    """扫描载体上某把酶的全部位点，返回按切点排序的列表。"""
     from core.enzyme_sites import find_enzyme_sites
 
-    hits = find_enzyme_sites(vector_seq, enzymes=[enzyme], circular=True)
+    hits = find_enzyme_sites(vector_seq, enzymes=[enzyme], circular=circular)
     return _dedupe_cuts(hits)
 
 
@@ -633,25 +686,20 @@ class RestrictionCloningStrategy:
         enzyme_3: str,
         dephosphorylate: bool = True,
         vector_features: Optional[List[dict]] = None,
+        insert_source: str = "pcr",
+        oligo_length: int = 60,
+        overlap_length: int = 20,
+        circular: bool = True,
     ) -> CloningStrategy:
-        """生成限制性酶切克隆策略
-
-        终审 A-09：组装点描述此前只有「酶切」没有坐标——补上载体内真实
-        切割位置（find_enzyme_sites 扫描，取每酶第一个切点）；同时检查
-        切点是否落在载体的必需元件（CDS/复制起点/抗性/启动子）内部，
-        落入即告警「该元件会被切断」，此前用户要到图谱里自己找。
-        """
+        """生成限制性酶切克隆策略"""
         insert_len = len(insert_seq)
         vector_len = len(vector_seq)
         product_size = vector_len + insert_len
 
-        # 真实切点：扫描载体（环状质粒）上这两把酶的全部位点。
-        # 只取第一个切点会漏掉后续切点——多切点既影响酶切可行性，
-        # 也会漏报落在必需元件内的切割
         cut_points: Dict[str, List[dict]] = {enzyme_5: [], enzyme_3: []}
         for enzyme in (enzyme_5, enzyme_3):
             try:
-                cut_points[enzyme] = _scan_enzyme_sites(vector_seq, enzyme)
+                cut_points[enzyme] = _scan_enzyme_sites(vector_seq, enzyme, circular=circular)
             except Exception:  # noqa: BLE001 扫描失败只降级为「不显示坐标」，不阻断方案
                 cut_points[enzyme] = []
 
@@ -673,8 +721,16 @@ class RestrictionCloningStrategy:
             f"酶切{vector_name}"
         )
 
-        steps = [
-            CloningStep(
+        first_step = (
+            _pca_insert_step(
+                insert_name, insert_len, oligo_length=oligo_length, overlap_length=overlap_length,
+                notes_en=(f"Synthetic oligos include {enzyme_5}/{enzyme_3} sites and 6nt flanking bases "
+                          "for efficient end digestion"),
+                notes_zh=(f"合成寡核苷酸已包含 {enzyme_5}/{enzyme_3} 酶切位点及两端各 6nt 侧翼保护序列，"
+                          "组装产物可直接进行双酶切"),
+            )
+            if insert_source == "gene_synthesis"
+            else CloningStep(
                 step_number=1,
                 action="PCR amplify insert",
                 description=f"Amplify {insert_name} with restriction site primers",
@@ -683,8 +739,6 @@ class RestrictionCloningStrategy:
                 reagents_zh=["PCR预混液", "模板DNA", "正向引物", "反向引物"],
                 conditions={
                     "Initial denaturation": "98°C, 30s",
-                    # 退火温度按 Tm-5°C 原则给出通用参考（PCR 步骤尚未知引物 Tm），
-                    # 需按实际引物 Tm 调整——不再是未填充的字面量占位符
                     "Cycling (30 cycles)": "98°C 10s, 55-65°C（按引物 Tm-5°C 调整）15s, 72°C 30s/kb",
                     "Final extension": "72°C, 5min"
                 },
@@ -697,14 +751,20 @@ class RestrictionCloningStrategy:
                 notes_zh=f"引物包含{enzyme_5}和{enzyme_3}酶切位点；PCR 产物末端的位点"
                          "等效平末端、几乎切不动，5′ 端已加 6nt 保护碱基保证酶切效率"
                          "（保护碱基在酶切后随小片段去除，不进构建体）"
-            ),
+            )
+        )
+        insert_substrate_en = "assembled synthetic dsDNA" if insert_source == "gene_synthesis" else "Insert PCR product"
+        insert_substrate_zh = "合成组装双链产物" if insert_source == "gene_synthesis" else "插入片段PCR产物"
+
+        steps = [
+            first_step,
             CloningStep(
                 step_number=2,
                 action="Digest insert",
-                description=f"Digest PCR product with {enzyme_5} and {enzyme_3}",
-                description_zh=f"使用{enzyme_5}和{enzyme_3}酶切PCR产物",
-                reagents=[enzyme_5, enzyme_3, "Insert PCR product", "CutSmart buffer"],
-                reagents_zh=[enzyme_5, enzyme_3, "插入片段PCR产物", "CutSmart缓冲液"],
+                description=f"Digest {insert_substrate_en} with {enzyme_5} and {enzyme_3}",
+                description_zh=f"使用{enzyme_5}和{enzyme_3}酶切{insert_substrate_zh}",
+                reagents=[enzyme_5, enzyme_3, insert_substrate_en, "CutSmart buffer"],
+                reagents_zh=[enzyme_5, enzyme_3, insert_substrate_zh, "CutSmart缓冲液"],
                 conditions={
                     "Temperature": "37°C",
                     "Time": "1-2 hours"
@@ -1017,7 +1077,10 @@ def generate_cloning_strategy(
             insert_position=kwargs.get('insert_position', 0),
             homology_arm=kwargs.get('homology_arm', 20),
             enzyme_5=kwargs.get('enzyme_5', ''),
-            enzyme_3=kwargs.get('enzyme_3', '')
+            enzyme_3=kwargs.get('enzyme_3', ''),
+            insert_source=kwargs.get('insert_source', 'pcr'),
+            oligo_length=kwargs.get('oligo_length', 60),
+            overlap_length=kwargs.get('overlap_length', 20),
         )
 
     elif method == CloningMethod.GOLDEN_GATE:
@@ -1026,7 +1089,10 @@ def generate_cloning_strategy(
             insert_seq, insert_name, vector_seq, vector_name,
             enzyme=kwargs.get('enzyme', 'BsaI'),
             overhang_5=kwargs.get('overhang_5', 'AATG'),
-            overhang_3=kwargs.get('overhang_3', 'GCTT')
+            overhang_3=kwargs.get('overhang_3', 'GCTT'),
+            insert_source=kwargs.get('insert_source', 'pcr'),
+            oligo_length=kwargs.get('oligo_length', 60),
+            overlap_length=kwargs.get('overlap_length', 20),
         )
 
     elif method == CloningMethod.RESTRICTION:
@@ -1037,6 +1103,10 @@ def generate_cloning_strategy(
             enzyme_3=kwargs.get('enzyme_3', 'XhoI'),
             dephosphorylate=kwargs.get('dephosphorylate', True),
             vector_features=kwargs.get('vector_features'),
+            insert_source=kwargs.get('insert_source', 'pcr'),
+            oligo_length=kwargs.get('oligo_length', 60),
+            overlap_length=kwargs.get('overlap_length', 20),
+            circular=kwargs.get('circular', True),
         )
 
     elif method == CloningMethod.GENE_SYNTHESIS:

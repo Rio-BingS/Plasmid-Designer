@@ -62,14 +62,19 @@ def api_body_limit(path: str) -> Optional[int]:
         return map_body_limit(path)
     if path.startswith(DESIGN_VECTOR_PREFIX):
         return design_vector_body_limit(path)
-    if path.startswith("/api/design/"):
+    if (
+        path == "/api/design/batch"
+        or path.startswith("/api/design/batch/")
+        or path == "/api/batch"
+        or path.startswith("/api/batch/")
+    ):
+        return BATCH_JSON_BYTES
+    if path == "/api/design" or path.startswith("/api/design/"):
         # POST /api/design 的内联载体与 /api/design/vector 同一上限
         return M.MAP_MAX_JSON_BYTES
-    if path.startswith("/api/analysis/"):
+    if path == "/api/analysis" or path.startswith("/api/analysis/"):
         return ANALYSIS_JSON_BYTES
-    if path.startswith("/api/batch/"):
-        return BATCH_JSON_BYTES
-    if path.startswith("/api/auth/"):
+    if path == "/api/auth" or path.startswith("/api/auth/"):
         return AUTH_JSON_BYTES
     return None
 

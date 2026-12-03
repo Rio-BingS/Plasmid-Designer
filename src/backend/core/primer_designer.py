@@ -413,11 +413,16 @@ class PrimerDesigner:
                     f"不能用于经典双酶切克隆；请改用 Golden Gate，"
                     f"或选择 EcoRI/BamHI/XhoI 等在识别序列内切割的酶"
                 )
-        site5 = RESTRICTION_ENZYMES.get(enzyme_5, (None,))[0]
-        site3 = RESTRICTION_ENZYMES.get(enzyme_3, (None,))[0]
+        spec5 = get_enzyme(enzyme_5)
+        spec3 = get_enzyme(enzyme_3)
+        site5 = (spec5["site"] if spec5 else None) or RESTRICTION_ENZYMES.get(enzyme_5, (None,))[0]
+        site3 = (spec3["site"] if spec3 else None) or RESTRICTION_ENZYMES.get(enzyme_3, (None,))[0]
         if not site5 or not site3:
             missing = enzyme_5 if not site5 else enzyme_3
             raise ValueError(f"未知限制酶: {missing}")
+        for enz, s_site in ((enzyme_5, site5), (enzyme_3, site3)):
+            if not set(s_site.upper()) <= set("ACGT"):
+                raise ValueError(f"{enz} 识别序列 {s_site} 含简并碱基，无法生成确定性的克隆引物尾")
 
         anneal = min(anneal_length, len(seq))
         if anneal < 6:
@@ -545,12 +550,11 @@ class PrimerDesigner:
             # 如果没找到完美引物，放宽条件（边界钳制在模板内）
             fb_start = max(0, start_pos)
             seq = template[fb_start:fb_start + 20]
-            # 普通 PCR 不能给出短于最短长度的"引物"；锚定的克隆引物
-            # 退火区可覆盖整个短插入片段（另有 5' 尾），仅空片段报错
-            if not seq or (not anchor and len(seq) < self.length_min):
+            min_req = 6 if anchor else self.length_min
+            if not seq or len(seq) < min_req:
                 raise ValueError(
                     f"模板过短：位置 {start_pos} 起仅剩 {len(seq)}bp，"
-                    f"不足最短引物长度 {self.length_min}bp"
+                    f"不足最短引物退火长度 {min_req}bp"
                 )
             start_pos = fb_start
             best_primer = Primer(
@@ -632,10 +636,11 @@ class PrimerDesigner:
             fb_end = min(end_pos, len(template))
             fb_start = max(0, fb_end - 20)
             seq = template[fb_start:fb_end]
-            if not seq or (not anchor and len(seq) < self.length_min):
+            min_req = 6 if anchor else self.length_min
+            if not seq or len(seq) < min_req:
                 raise ValueError(
                     f"模板过短：位置 {end_pos} 前仅有 {len(seq)}bp，"
-                    f"不足最短引物长度 {self.length_min}bp"
+                    f"不足最短引物退火长度 {min_req}bp"
                 )
             seq_rc = self._reverse_complement(seq)
             best_primer = Primer(
@@ -845,8 +850,8 @@ class PrimerDesigner:
         max_span = oligo_length_max - overlap_length
         if max_span <= 0:
             raise ValueError("oligo_length_max 必须大于 overlap_length")
-        if seq_len == 0:
-            raise ValueError("序列为空")
+        if seq_len < 6:
+            raise ValueError(f"序列过短 ({seq_len}bp)，无法切分重叠合成寡核苷酸")
 
         # 片数取不小于理论最小值的偶数（满足偶数条要求）
         n_min = max(2, math.ceil((seq_len - overlap_length) / max_span))

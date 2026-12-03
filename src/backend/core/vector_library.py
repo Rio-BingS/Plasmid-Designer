@@ -396,19 +396,15 @@ class VectorCompatibilityChecker:
         conflicts = []
         safe_enzymes = []
         
+        from core.enzyme_sites import find_enzyme_sites
+
         for site in vector.mcs.sites:
-            # 检查插入序列中是否存在该酶切位点
-            pattern = site.recognition_seq.upper()
-            # 处理简并碱基
-            pattern = pattern.replace('N', '[ATGC]')
-            
-            matches = list(re.finditer(pattern, insert_seq))
-            
-            if matches:
+            hits = find_enzyme_sites(insert_seq, [site.enzyme_name], circular=False)
+            if hits:
                 conflicts.append({
                     'enzyme': site.enzyme_name,
                     'recognition_seq': site.recognition_seq,
-                    'positions': [m.start() for m in matches]
+                    'positions': sorted({h["position"] - 1 for h in hits}),
                 })
             elif site.is_unique:
                 safe_enzymes.append(site.enzyme_name)
@@ -478,8 +474,8 @@ COMMON_ENZYMES = {
     'SalI': {'seq': 'GTCGAC', 'overhang': 'TCGA', 'type': 'sticky_5'},
     'PstI': {'seq': 'CTGCAG', 'overhang': 'TGCA', 'type': 'sticky_3'},
     'KpnI': {'seq': 'GGTACC', 'overhang': 'GTAC', 'type': 'sticky_3'},
-    'SacI': {'seq': 'GAGCTC', 'overhang': 'GAGCT', 'type': 'sticky_3'},
-    'NotI': {'seq': 'GCGGCCGC', 'overhang': 'GGCCGC', 'type': 'sticky_5'},
+    'SacI': {'seq': 'GAGCTC', 'overhang': 'AGCT', 'type': 'sticky_3'},
+    'NotI': {'seq': 'GCGGCCGC', 'overhang': 'GGCC', 'type': 'sticky_5'},
     'SmaI': {'seq': 'CCCGGG', 'overhang': '', 'type': 'blunt'},
     'SspI': {'seq': 'AATATT', 'overhang': '', 'type': 'blunt'},
     # Type IIS enzymes for Golden Gate

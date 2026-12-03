@@ -213,6 +213,7 @@ const evidenceText = computed(() => {
 
 const riskWarnings = computed(() => {
   const noisy = ['推测 MCS', '已按 MCS 区间替换', '基本落在被切除区间', '跨过切点']
+  if (props.preview?.backbone_cut_risk) noisy.push('保留骨架')
   return (props.preview?.warnings || []).filter((w) => !noisy.some((n) => w.includes(n))).slice(0, 3)
 })
 

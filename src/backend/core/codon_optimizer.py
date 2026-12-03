@@ -97,30 +97,42 @@ def resolve_codon_table_file(species: str) -> Optional[Path]:
     if not table_dir:
         return None
 
-    # 文件名匹配
     files = list(table_dir.glob("*.yaml")) + list(table_dir.glob("*.yml"))
     if not files:
         return None
 
+    def _norm_id(s: str) -> str:
+        return re.sub(r"[\s._\-()/]+", "", s.lower())
+
+    tokens = {t for t in re.split(r"[\s._\-()/]+", species_key) if t}
+    norm_species = _norm_id(species_key)
+
+    def _matches_alias(alias: str) -> bool:
+        na = _norm_id(alias)
+        return bool(na) and (norm_species == na or alias.lower() in tokens or na in tokens)
+
     def score_file(path: Path) -> int:
         stem = path.stem.lower()
-        # 精确别名
+        stem_tokens = {t for t in re.split(r"[\s._\-()/]+", stem) if t}
+        norm_stem = _norm_id(stem)
         for key, names in _SPECIES_ALIASES.items():
-            if species_key == key or any(a in species_key for a in names):
-                if any(a in stem for a in names) or key in stem:
+            if _matches_alias(key) or any(_matches_alias(a) for a in names):
+                if norm_stem == _norm_id(key) or key in stem_tokens or any(
+                    _norm_id(a) == norm_stem or a.lower() in stem_tokens or a.lower() in stem
+                    for a in names
+                ):
                     return 100
-        if species_key in stem:
+        if norm_species and (norm_species == norm_stem or species_key in stem_tokens):
             return 50
         return 0
 
     ranked = sorted(files, key=score_file, reverse=True)
-    if score_file(ranked[0]) == 0 and species_key not in ("ecoli", "e.coli"):
-        # 无匹配时不强制用错误物种表
+    if score_file(ranked[0]) == 0 and norm_species != "ecoli":
+        # 无匹配时不强制用错误物种表（避免 trichoderma 因含子串 cho 误撞 CHO 表）
         return None
 
     target = ranked[0]
     if score_file(target) == 0:
-        # ecoli 默认：优先 Ecoli*
         ecoli_files = [f for f in files if "ecoli" in f.stem.lower() or "coli" in f.stem.lower()]
         target = ecoli_files[0] if ecoli_files else files[0]
     return target
@@ -205,36 +217,7 @@ class CodonOptimizer:
             self.codon_table_used = "custom"
     
     def _load_codon_frequency(self, species: str) -> Dict[str, float]:
-        """
-        加载物种特异性密码子使用频率表。
-        优先从 data/codon_tables/*.yaml 读取，失败则回退内置 E. coli 表。
-        """
-        from pathlib import Path
-
-        ecoli_freq = {
-            'TTT': 0.58, 'TTC': 0.42,
-            'TTA': 0.14, 'TTG': 0.13, 'CTT': 0.12, 'CTC': 0.10, 'CTA': 0.04, 'CTG': 0.47,
-            'ATT': 0.49, 'ATC': 0.39, 'ATA': 0.12,
-            'ATG': 1.00,
-            'GTT': 0.28, 'GTC': 0.20, 'GTA': 0.17, 'GTG': 0.35,
-            'TCT': 0.17, 'TCC': 0.15, 'TCA': 0.14, 'TCG': 0.14, 'AGT': 0.16, 'AGC': 0.25,
-            'CCT': 0.18, 'CCC': 0.13, 'CCA': 0.20, 'CCG': 0.49,
-            'ACT': 0.19, 'ACC': 0.40, 'ACA': 0.17, 'ACG': 0.25,
-            'GCT': 0.18, 'GCC': 0.26, 'GCA': 0.23, 'GCG': 0.33,
-            'TAT': 0.59, 'TAC': 0.41,
-            'CAT': 0.57, 'CAC': 0.43,
-            'CAA': 0.34, 'CAG': 0.66,
-            'AAT': 0.49, 'AAC': 0.51,
-            'AAA': 0.74, 'AAG': 0.26,
-            'GAT': 0.63, 'GAC': 0.37,
-            'GAA': 0.68, 'GAG': 0.32,
-            'TGT': 0.46, 'TGC': 0.54,
-            'TGG': 1.00,
-            'CGT': 0.36, 'CGC': 0.36, 'CGA': 0.07, 'CGG': 0.11, 'AGA': 0.07, 'AGG': 0.04,
-            'GGT': 0.35, 'GGC': 0.37, 'GGA': 0.13, 'GGG': 0.15,
-            'TAA': 0.61, 'TAG': 0.09, 'TGA': 0.30,
-        }
-
+        """从 data/codon_tables/*.yaml 加载物种特异性密码子使用频率表；未知物种显式报错。"""
         yaml_freq, table_name = self._load_codon_frequency_from_yaml(species)
         if yaml_freq:
             self._resolved_table_name = table_name
@@ -339,19 +322,17 @@ class CodonOptimizer:
         # 其余位置选最高频密码子
         dna_sequence = self._initial_optimization(amino_acid_sequence, use_ramp=True)
 
-        # 告警收集：迭代优化的未满足约束也会写入（见 _iterative_optimization）
+        # 告警收集：统一在精修与收尾平滑之后按最终序列评估一次，避免精修前后重复/矛盾告警
         warnings: List[str] = []
 
         # 迭代优化
-        dna_sequence, unsatisfied = self._iterative_optimization(
+        dna_sequence, _ = self._iterative_optimization(
             dna_sequence,
             amino_acid_sequence,
             all_avoid,
             gc_target,
             optimize_level
         )
-        if unsatisfied:
-            warnings.extend(unsatisfied)
 
         # GeneOptimizer 式变窗多参数精修（跳过 5' 起始区，保持 ramp 设计）
         dna_sequence = self._sliding_window_refinement(
@@ -370,13 +351,16 @@ class CodonOptimizer:
         gc_content = self._calculate_gc_content(dna_sequence)
         gc_distribution = self._calculate_gc_distribution(dna_sequence)
 
-        # 检查并记录警告
+        # 检查并记录最终警告
         final_motifs = self._find_motifs(dna_sequence, all_avoid)
         if final_motifs:
             warnings.append(f"警告：序列中仍存在需要避免的motif: {final_motifs}")
 
         if gc_content < gc_target[0] or gc_content > gc_target[1]:
             warnings.append(f"警告：GC含量 {gc_content:.1%} 超出目标范围 {gc_target[0]:.0%}-{gc_target[1]:.0%}")
+
+        if self._has_poly_x(dna_sequence, 4):
+            warnings.append("警告：序列中仍存在 ≥4 连续同聚碱基（poly-X）")
 
         score = self._optimization_score(dna_sequence, cai, gc_content, gc_target, final_motifs)
 
@@ -427,6 +411,9 @@ class CodonOptimizer:
             for i in range(start, start + window):
                 aa = aa_seq[i]
                 cur = dna[i * 3:(i + 1) * 3]
+                if aa == '*':
+                    pool.append([cur])
+                    continue
                 ranked = sorted(CODON_TABLE[aa], key=lambda c: -self.codon_freq.get(c, 0))
                 alts = [c for c in ranked if c != cur][:2]
                 pool.append([cur] + alts)
@@ -463,7 +450,7 @@ class CodonOptimizer:
         for i in range(0, len(seq), 3):
             codon = seq[i:i + 3]
             aa = AMINO_ACID_TABLE.get(codon)
-            if aa:
+            if aa and aa != '*':
                 ws.append(self._w_value(codon, aa))
         local_cai = (
             math.exp(sum(math.log(max(w, 0.01)) for w in ws) / len(ws)) if ws else 1.0
@@ -516,7 +503,7 @@ class CodonOptimizer:
                 raise ValueError(f"无法找到氨基酸 {aa} 的密码子")
 
             ranked = sorted(available_codons, key=lambda c: -self.codon_freq.get(c, 0))
-            if use_ramp and idx < RAMP_CODONS and len(ranked) > 1:
+            if use_ramp and aa != '*' and idx < RAMP_CODONS and len(ranked) > 1:
                 freqs = sorted(self.codon_freq.get(c, 0.0) for c in ranked)
                 mid = (len(freqs) - 1) // 2
                 freq_median = (freqs[mid] + freqs[mid + 1]) / 2 \
@@ -558,16 +545,22 @@ class CodonOptimizer:
         for iteration in range(max_iterations):
             improved = False
 
-            # 1. 检查并移除需要避免的motif
+            # 1. 检查并移除需要避免的motif（支持同一 motif 在序列中多处出现时逐个消除）
             for motif in avoid_motifs:
-                motif_pos = self._find_motif_position(''.join(dna_list), motif)
-                if motif_pos != -1:
+                guards = 0
+                while guards < len(aa_seq) + 5:
+                    guards += 1
+                    cur_dna = ''.join(dna_list)
+                    motif_pos = self._find_motif_position(cur_dna, motif)
+                    if motif_pos == -1:
+                        break
                     new_seq = self._replace_codon_at_motif(
-                        dna_list, aa_seq, motif_pos, motif
+                        dna_list, aa_seq, motif_pos, motif, avoid_motifs
                     )
-                    if new_seq:
-                        dna_list = list(new_seq)
-                        improved = True
+                    if not new_seq or new_seq == cur_dna:
+                        break
+                    dna_list = list(new_seq)
+                    improved = True
 
             # 2. 5' 端发夹削弱（起始区稳定结构抑制翻译）
             if self._five_prime_hairpin_count(''.join(dna_list)) > HAIRPIN_TOLERANCE:
@@ -678,32 +671,40 @@ class CodonOptimizer:
         dna_list: List[str],
         aa_seq: str,
         pos: int,
-        motif: str
+        motif: str,
+        avoid_motifs: Optional[List[str]] = None,
     ) -> Optional[str]:
-        """在motif位置尝试替换密码子"""
-        # 找到motif重叠的密码子范围
+        """在 motif 命中处替换同义密码子（按局部窗口判定该处已消除且不新引入其他禁用位点）"""
         start_codon = pos // 3
         end_codon = (pos + len(motif) - 1) // 3
-        
-        # 尝试替换每个重叠密码子
+        all_m = [m.upper() for m in (avoid_motifs or [motif])]
+        margin = max((len(m) for m in all_m), default=len(motif)) + 3
+        orig_str = ''.join(dna_list).upper()
+        lo = max(0, start_codon * 3 - margin)
+        hi = min(len(orig_str), (end_codon + 1) * 3 + margin)
+        orig_local = orig_str[lo:hi]
+        target_m = motif.upper()
+
         for codon_idx in range(start_codon, min(end_codon + 1, len(aa_seq))):
             aa = aa_seq[codon_idx]
-            current_codon = ''.join(dna_list[codon_idx*3:(codon_idx+1)*3])
-            
-            # 获取该氨基酸的其他密码子
+            if aa == '*':
+                continue
+            current_codon = ''.join(dna_list[codon_idx * 3:(codon_idx + 1) * 3])
             alternatives = [c for c in CODON_TABLE[aa] if c != current_codon]
-            
-            # 按频率排序，尝试替换
+
             for alt_codon in sorted(alternatives, key=lambda c: -self.codon_freq.get(c, 0)):
-                # 测试替换
                 test_seq = dna_list.copy()
                 for i, nt in enumerate(alt_codon):
-                    test_seq[codon_idx*3 + i] = nt
-                
-                # 检查motif是否消失
-                if motif.upper() not in ''.join(test_seq).upper():
-                    return ''.join(test_seq)
-        
+                    test_seq[codon_idx * 3 + i] = nt
+                cand_str = ''.join(test_seq)
+                cand_local = cand_str[lo:hi].upper()
+                # 该处 target_m 计数严格下降，且未在局部新引入其他需避让的 motif
+                if cand_local.count(target_m) >= orig_local.count(target_m):
+                    continue
+                if any(cand_local.count(m) > orig_local.count(m) for m in all_m if m != target_m):
+                    continue
+                return cand_str
+
         return None
     
     def _smooth_gc(
@@ -728,6 +729,8 @@ class CodonOptimizer:
 
             best = None  # (efficiency, codon_idx, alt)
             for i, aa in enumerate(aa_seq):
+                if aa == '*':
+                    continue
                 start = i * 3
                 current = dna[start:start + 3]
                 cur_gc = (current.count('G') + current.count('C')) / 3
@@ -883,14 +886,19 @@ class CodonOptimizer:
             if aa != '*':
                 max_freq[aa] = max(self.codon_freq.get(c, 0) for c in codons)
 
-        # 计算每个密码子的w值
+        # 计算每个密码子的w值（终止符 * 不计入编码密码子 CAI，遵循 Sharp & Li 1987 标准）
         w_values = []
         for i, aa in enumerate(aa_seq):
+            if aa == '*':
+                continue
             codon = dna_seq[i*3:(i+1)*3]
             freq = self.codon_freq.get(codon, 0.01)
             max_f = max_freq.get(aa, 1)
             w = freq / max_f if max_f > 0 else 0.01
             w_values.append(max(w, _CAI_W_FLOOR))
+
+        if not w_values:
+            return 1.0
 
         # 计算几何平均
         log_sum = sum(math.log(w) for w in w_values)

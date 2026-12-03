@@ -37,13 +37,13 @@ PARAM_HEADER_HINTS: List[Tuple[str, Tuple[str, ...]]] = [
     ("vector", ("载体", "vector")),
     ("cloning_method", ("克隆方法", "克隆方式", "cloning", "assembly_method")),
     ("insert_source", ("插入来源", "片段来源", "insert_source")),
-    ("linearization", ("线性化", "linearization", "linearization_mode")),
+    ("gibson_linearization", ("线性化", "gibson_linearization", "linearization", "linearization_mode")),
     ("exclude_enzymes", ("排除酶切位点", "排除酶", "排除位点", "exclude_enzyme")),
     ("enzyme_5", ("酶1", "酶5", "1'酶", "5'酶", "1′酶", "5′酶", "enzyme_1", "enzyme_5", "enzyme1")),
     ("enzyme_3", ("酶2", "酶3", "2'酶", "3'酶", "2′酶", "3′酶", "enzyme_2", "enzyme_3", "enzyme2")),
     ("enzyme", ("酶", "enzyme")),
-    ("direction", ("方向", "direction")),
-    ("species", ("物种", "species")),
+    ("insert_direction", ("方向", "insert_direction", "direction")),
+    ("target_species", ("目标物种", "物种", "target_species", "species")),
 ]
 # 允许出现在多个列的参数键（值合并为列表）
 MULTI_COL_PARAM_KEYS = {"exclude_enzymes"}
@@ -251,14 +251,33 @@ def _find_columns(header: List[str]) -> Tuple[Optional[int], Optional[int],
     name_col = seq_col = None
     param_cols: Dict[str, object] = {}
     used: set = set()
+    non_seq_exact = {"序列名", "序列名称", "基因名", "基因名称", "seqname", "sequencename", "genename"}
+    exact_name_hints = {_norm(h) for h in NAME_HEADER_HINTS}
+    exact_seq_hints = {_norm(h) for h in SEQ_HEADER_HINTS}
+    # 第一遍：优先精确匹配表头（防止前置 ID 列抢占后让「序列名」误入 seq_col）
     for i, cell in enumerate(header):
         low = _norm(cell)
         if not low:
             continue
-        if name_col is None and any(h in low for h in NAME_HEADER_HINTS):
+        if name_col is None and low in exact_name_hints:
             name_col = i
             used.add(i)
-        elif seq_col is None and any(h in low for h in SEQ_HEADER_HINTS):
+        elif seq_col is None and low in exact_seq_hints and low not in non_seq_exact:
+            seq_col = i
+            used.add(i)
+    # 第二遍：子串兜底匹配
+    for i, cell in enumerate(header):
+        if i in used:
+            continue
+        low = _norm(cell)
+        if not low:
+            continue
+        if name_col is None and any(_norm(h) in low for h in NAME_HEADER_HINTS):
+            name_col = i
+            used.add(i)
+        elif seq_col is None and low not in non_seq_exact and not any(ns in low for ns in non_seq_exact) and any(
+            _norm(h) in low for h in SEQ_HEADER_HINTS
+        ):
             seq_col = i
             used.add(i)
     for i, cell in enumerate(header):
@@ -296,10 +315,10 @@ def _normalize_param(key: str, value: str) -> str:
     elif key == "insert_source":
         table, label = INSERT_SOURCE_ALIASES, "插入来源"
         legal = "pcr / 全基因合成"
-    elif key == "linearization":
+    elif key in ("gibson_linearization", "linearization"):
         table, label = LINEARIZATION_ALIASES, "线性化"
         legal = "双酶切 / 单位点 / 自定义同源臂"
-    elif key == "direction":
+    elif key in ("insert_direction", "direction"):
         table, label = DIRECTION_ALIASES, "方向"
         legal = "自动判定 / 反向 / 正链 / 负链"
     elif key == "vector_source":

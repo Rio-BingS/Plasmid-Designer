@@ -83,14 +83,12 @@ powershell -ExecutionPolicy Bypass -File smoke_test.ps1
 .venv/Scripts/python scripts/smoke_online_sources.py --run
 ```
 
-测试基线（2026-11-10 实测，分支 `fix/sanger-scope-v3.1`）：
+测试基线（2026-12-03 实测，分支 `feat/matchmap-focus`）：
 pytest
-**2093 passed / 46 skipped / 0 failed / 1 xfailed**（约 247 s，Windows）、
-**2135 passed / 4 skipped / 0 failed / 1 xfailed**（约 521 s，Linux/VPS），vitest **693 passed**，
-vue-tsc **0**、build/npm audit/文档同步门禁全绿。Windows 的 46 skipped = 42 deploy
-需 bash/sh（Linux 上真跑）+ 1 snapgene-reader 分支不可触发 + 3 契约测试显式登记
-（M5/M8/M11 不经 analyze）；Sanger 场景库 67 个场景 / 88 个测试函数 = 87 passed +
-1 xfailed（CM3，构造 off-by-one，待裁决）。真实数据回归
+**2342 passed / 54 skipped / 0 failed / 10 xfailed**（Windows），vitest **726 passed**，
+vue-tsc **0**、build/文档同步/真实数据守卫门禁全绿。Windows 的 54 skipped 含 42 deploy
+需 bash/sh（Linux 上真跑）+ 本机真实数据未对齐跳过项 + 显式登记项；10 xfailed 为 Sanger
+已知口径差（见 `docs/KNOWN_ISSUES.md`「未解决」第 14 条）。真实数据回归
 （与数据同放本机 gitignored 目录 `tests/data/real_ab1/`，2026-11-21 政策）
 只在本机有 ab1 数据时跑、CI 上不跑。此前长期挂账的 5 项红灯已于 2026-10-18 清账，
 病因与修法见 `docs/HANDOVER.md` §7（[postmortems 索引](docs/HANDOVER.md#7-已修问题留档索引)）；v2.18.0→v2.29.2 的 CI 红灯链也已清零（[ci-red-chain 留档](docs/postmortems/2026-10-26-ci-red-chain-and-backup.md)）。

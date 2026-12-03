@@ -125,7 +125,7 @@ mcs:
   - enzyme: NotI
     sequence: GCGGCCGC
     position: 2827
-    overhang: GGCCGC
+    overhang: GGCC
     unique: true
 data_provenance:
   source: SnapGene Plasmid Library

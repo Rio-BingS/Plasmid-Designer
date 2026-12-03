@@ -11,6 +11,7 @@ from fastapi import (
     APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile)
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.jwt_auth import User, get_current_user
 from app.design_service import run_design
@@ -89,7 +90,7 @@ async def create_batch_design(request: BatchDesignRequest, background_tasks: Bac
         errors=[],
         user_id=user.id if user else None,
     )
-    _persist_batch(job)
+    await run_in_threadpool(_persist_batch, job)
 
     background_tasks.add_task(run_batch_design_task, batch_id, request, names)
     return {
@@ -113,7 +114,7 @@ async def download_batch_template(
 
     filename = ("batch_sequences_template_simple.xlsx" if variant == "simple"
                 else "batch_sequences_template.xlsx")
-    data = generate_template_xlsx(variant)
+    data = await run_in_threadpool(generate_template_xlsx, variant)
     return StreamingResponse(
         io.BytesIO(data),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -147,16 +148,14 @@ async def parse_batch_spreadsheet(
     if len(data) > 5 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="文件超过 5MB 上限")
     try:
-        rows = parse_spreadsheet(data, suffix, sequence_type)
+        rows = await run_in_threadpool(parse_spreadsheet, data, suffix, sequence_type)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     return {"sequences": rows, "count": len(rows)}
 
 
-@router.get("/{batch_id}", response_model=BatchProgressResponse)
-async def get_batch_progress(batch_id: str, user: Optional[User] = Depends(get_current_user)):
+def _build_batch_progress(batch_id: str, user: Optional[User]) -> BatchProgressResponse:
     job = _ensure_batch_access(_load_batch(batch_id), user)
-
     completed_results = []
     for design_id in job.results:
         result = _load(design_id)
@@ -165,9 +164,6 @@ async def get_batch_progress(batch_id: str, user: Optional[User] = Depends(get_c
                 {
                     "design_id": design_id,
                     "status": result.status.value,
-                    # 成品质粒名（默认=序列名；开启前缀则带载体名）为主显，
-                    # 设计 ID 是内部标识；警告数让用户不用点进结果页就知道
-                    # 哪条要人工核对
                     "sequence_name": result.plasmid_name or design_id,
                     "cai": result.cai,
                     "gc_content": result.gc_content,
@@ -176,7 +172,6 @@ async def get_batch_progress(batch_id: str, user: Optional[User] = Depends(get_c
                     "warnings_count": len(result.warnings),
                 }
             )
-
     return BatchProgressResponse(
         batch_id=batch_id,
         total=job.total,
@@ -190,16 +185,19 @@ async def get_batch_progress(batch_id: str, user: Optional[User] = Depends(get_c
     )
 
 
-@router.get("/{batch_id}/download")
-async def download_batch_results(batch_id: str, user: Optional[User] = Depends(get_current_user)):
-    # 统一走 _load_batch/_load：进程重启后仍可从存储层恢复（与进度端点行为一致）
+@router.get("/{batch_id}", response_model=BatchProgressResponse)
+async def get_batch_progress(batch_id: str, user: Optional[User] = Depends(get_current_user)):
+    return await run_in_threadpool(_build_batch_progress, batch_id, user)
+
+
+def _build_batch_zip(batch_id: str, user: Optional[User]) -> io.BytesIO:
     job = _ensure_batch_access(_load_batch(batch_id), user)
     if job.status != "completed":
         raise HTTPException(status_code=400, detail="Batch job not completed")
 
     zip_buffer = io.BytesIO()
-    all_primers: List[tuple] = []          # 合并订购表：按批量顺序收集
-    used_names: set = set()                # ZIP 内文件名去重
+    all_primers: List[tuple] = []
+    used_names: set = set()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         for design_id in job.results:
             result = _load(design_id)
@@ -212,8 +210,13 @@ async def download_batch_results(batch_id: str, user: Optional[User] = Depends(g
                 all_primers.extend((gene, p) for p in result.primers)
         if all_primers:
             zf.writestr("all_primers.tsv", generate_batch_primer_tsv(all_primers))
-
     zip_buffer.seek(0)
+    return zip_buffer
+
+
+@router.get("/{batch_id}/download")
+async def download_batch_results(batch_id: str, user: Optional[User] = Depends(get_current_user)):
+    zip_buffer = await run_in_threadpool(_build_batch_zip, batch_id, user)
     return StreamingResponse(
         zip_buffer,
         media_type="application/zip",
@@ -221,13 +224,10 @@ async def download_batch_results(batch_id: str, user: Optional[User] = Depends(g
     )
 
 
-@router.get("/{batch_id}/download/primers")
-async def download_batch_primers(batch_id: str, user: Optional[User] = Depends(get_current_user)):
-    """合并引物订购表：整批所有引物汇总成一张 TSV（按基因分组核对订购单）"""
+def _build_batch_primers_tsv(batch_id: str, user: Optional[User]) -> str:
     job = _ensure_batch_access(_load_batch(batch_id), user)
     if job.status != "completed":
         raise HTTPException(status_code=400, detail="Batch job not completed")
-
     entries: List[tuple] = []
     for design_id in job.results:
         result = _load(design_id)
@@ -236,7 +236,13 @@ async def download_batch_primers(batch_id: str, user: Optional[User] = Depends(g
             entries.extend((gene, p) for p in result.primers)
     if not entries:
         raise HTTPException(status_code=404, detail="批量任务没有可导出的引物")
-    content = generate_batch_primer_tsv(entries)
+    return generate_batch_primer_tsv(entries)
+
+
+@router.get("/{batch_id}/download/primers")
+async def download_batch_primers(batch_id: str, user: Optional[User] = Depends(get_current_user)):
+    """合并引物订购表：整批所有引物汇总成一张 TSV（按基因分组核对订购单）"""
+    content = await run_in_threadpool(_build_batch_primers_tsv, batch_id, user)
     return StreamingResponse(
         io.BytesIO(content.encode("utf-8")),
         media_type="text/tab-separated-values; charset=utf-8",
@@ -245,11 +251,8 @@ async def download_batch_primers(batch_id: str, user: Optional[User] = Depends(g
     )
 
 
-@router.get("/{batch_id}/report")
-async def get_batch_report(batch_id: str, user: Optional[User] = Depends(get_current_user)):
-    # 统一走 _load_batch/_load，与下载端点保持一致
+def _build_batch_report(batch_id: str, user: Optional[User]) -> Dict:
     job = _ensure_batch_access(_load_batch(batch_id), user)
-
     report = {
         "batch_id": batch_id,
         "summary": {
@@ -260,7 +263,6 @@ async def get_batch_report(batch_id: str, user: Optional[User] = Depends(get_cur
         },
         "sequences": [],
     }
-
     for design_id in job.results:
         result = _load(design_id)
         if result:
@@ -276,6 +278,11 @@ async def get_batch_report(batch_id: str, user: Optional[User] = Depends(get_cur
                 }
             )
     return report
+
+
+@router.get("/{batch_id}/report")
+async def get_batch_report(batch_id: str, user: Optional[User] = Depends(get_current_user)):
+    return await run_in_threadpool(_build_batch_report, batch_id, user)
 
 
 def _oligo_type(p) -> str:
@@ -298,9 +305,9 @@ def generate_batch_primer_tsv(entries: List[tuple]) -> str:
     公司/同事按基因分组核对订购单，不必拆开每条设计的 TSV。
     """
     lines = ["#\t基因名\t引物名\t类型\t序列(5'→3')\t长度\tTm\tGC%\t备注"]
-    for gene_name, p in entries:
+    for idx, (gene_name, p) in enumerate(entries, start=1):
         lines.append(
-            f"{p.name}\t{gene_name}\t{p.name}\t{_oligo_type(p)}\t"
+            f"{idx}\t{gene_name}\t{p.name}\t{_oligo_type(p)}\t"
             f"{p.full_sequence}\t{p.length}\t{p.tm:.1f}\t{p.gc_content:.1f}\t"
             f"{p.notes or ''}"
         )
@@ -416,6 +423,16 @@ def run_batch_design_task(batch_id: str, request: BatchDesignRequest, names: Lis
                     overrides.update(_resolve_row_vector(
                         vec, vsrc, request.vectors or []))
                 merged.update(overrides)   # 行级非 None 覆盖批级
+                cm_val = getattr(merged.get("cloning_method"), "value", merged.get("cloning_method"))
+                if cm_val == "golden_gate" and not overrides.get("enzyme") and overrides.get("enzyme_5"):
+                    merged["enzyme"] = overrides["enzyme_5"]
+                elif (
+                    cm_val == "gibson"
+                    and merged.get("gibson_linearization") == "single_site"
+                    and not merged.get("gibson_site")
+                    and overrides.get("enzyme_5")
+                ):
+                    merged["gibson_site"] = overrides["enzyme_5"]
             single = DesignRequest(
                 **merged,
                 sequence=sequence,

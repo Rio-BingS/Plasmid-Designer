@@ -269,7 +269,7 @@ def test_gibson_site_outside_mcs_uses_unique_cut():
     req = DesignRequest(sequence="ATG", sequence_type="dna", vector_id="",
                         cloning_method="gibson", gibson_site=enzyme)
     pos = resolve_gibson_insert_pos(req, vector)
-    assert pos == vector.unique_site_cuts[enzyme][0] - 1
+    assert pos == vector.unique_site_cuts[enzyme][0]
 
 
 def test_gibson_falls_back_to_backbone_middle_without_mcs():

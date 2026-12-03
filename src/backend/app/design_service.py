@@ -177,7 +177,10 @@ class RestrictionEnds:
     plan: Optional[object] = None
 
 
+import threading
+
 _ANNOTATION_CACHE: Dict[str, List[Dict]] = {}
+_ANNOTATION_LOCK = threading.Lock()
 
 
 def _auto_annotate(backbone: str, circular: bool) -> List[Dict]:
@@ -190,15 +193,17 @@ def _auto_annotate(backbone: str, circular: bool) -> List[Dict]:
     if not backbone:
         return []
     key = hashlib.sha256(backbone.encode()).hexdigest() + ("c" if circular else "l")
-    hit = _ANNOTATION_CACHE.get(key)
-    if hit is not None:
-        return hit
+    with _ANNOTATION_LOCK:
+        hit = _ANNOTATION_CACHE.get(key)
+        if hit is not None:
+            return [dict(d) for d in hit]
     try:
         from core.plasmid_map.annotate import annotate
 
         feats = annotate(backbone, circular) or []
-    except Exception:  # 注释失败不影响设计，按「没有注释」处理
-        feats = []
+    except Exception:
+        logger.warning("载体自动元件注释异常，按无注释降级", exc_info=True)
+        return []
     converted = []
     for feat in feats:
         strand = feat.get("strand")
@@ -209,10 +214,11 @@ def _auto_annotate(backbone: str, circular: bool) -> List[Dict]:
             "end": feat.get("end"),
             "strand": "-" if strand in (-1, "-") else "+",
         })
-    if len(_ANNOTATION_CACHE) > 16:
-        _ANNOTATION_CACHE.clear()
-    _ANNOTATION_CACHE[key] = converted
-    return converted
+    with _ANNOTATION_LOCK:
+        if len(_ANNOTATION_CACHE) > 16:
+            _ANNOTATION_CACHE.clear()
+        _ANNOTATION_CACHE[key] = converted
+    return [dict(d) for d in converted]
 
 
 def _cassette_elements(vector, backbone: str, circular: bool) -> Tuple[List[Dict], str]:
@@ -277,7 +283,8 @@ def resolve_restriction_ends(
     if element_source == "auto_detected":
         annotated = _vector_element_dicts(vector)
         ends.detected = [e for e in elements if e not in annotated]
-    hint = cassette_hint(elements, probe.left_cut, probe.right_cut)
+    hint = cassette_hint(elements, probe.left_cut, probe.right_cut,
+                         plasmid_length=len(backbone), circular=circular)
     base = hint.get("strand")
     if direction == "plus":
         desired = "+"
@@ -360,7 +367,7 @@ def build_restriction_preview(request) -> Dict:
         custom_plan = plan_custom_arms(
             backbone, arm5, arm3, circular=circular,
             direction=getattr(request, "direction", "auto"),
-            elements=_vector_element_dicts(vector))
+            elements=_cassette_elements(vector, backbone, circular)[0])
         warnings.extend(custom_plan.warnings)
         strand = "-" if custom_plan.insert_reverse else "+"
         source = "user"
@@ -420,7 +427,8 @@ def build_restriction_preview(request) -> Dict:
             from core.construct_assembly import plan_restriction as _plan_seamless
             seamless_plan = _plan_seamless(
                 backbone, ends.enzyme_5, ends.enzyme_3, window=_mcs_window(vector),
-                circular=circular, warnings=[], join="gibson", keep_sites=False)
+                circular=circular, warnings=[], join="gibson", keep_sites=False,
+                cut_pair=pair)
             if seamless_plan is not None:
                 removed = max(0, seamless_plan.removed)
     sites: List[Dict] = []
@@ -570,6 +578,7 @@ def assemble_construct(
     keep_sites: bool = True,
     custom_plan=None,
     allow_backbone_cuts: bool = False, cut_pair: Optional[Tuple[int, int]] = None,
+    has_upstream_flank: bool = False, start_trimmed_nt: int = 0,
 ) -> ConstructAssembly:
     """按克隆方法把插入片段拼进载体，生成完整构建体序列与注释。
 
@@ -654,7 +663,8 @@ def assemble_construct(
                       else plan.left_cut + 1)
         hint = cassette_hint(
             _vector_element_dicts(vector) + list(extra_elements or []),
-            plan.left_cut, right_hint)
+            plan.left_cut, right_hint,
+            plasmid_length=len(backbone), circular=circular)
         hint_strand = hint.get("strand")
         assembly_strand = "-" if plan.insert_reverse else "+"
         if hint_strand and hint_strand != assembly_strand:
@@ -690,8 +700,11 @@ def assemble_construct(
             warnings.append("切点跨越载体原点，已按 MCS 区间替换构建体")
         else:
             warnings.extend(plan_warnings)
-            _extend_insert_cds_for_site_start(seq, feats, istart, iend, plan,
-                                              enzyme_5, vector)
+            _extend_insert_cds_for_site_start(
+                seq, feats, istart, iend, plan, enzyme_5, vector,
+                has_upstream_flank=has_upstream_flank,
+                start_trimmed_nt=start_trimmed_nt,
+            )
             return ConstructAssembly(
                 sequence=seq, insert_start=istart, insert_end=iend,
                 features=feats, warnings=warnings, junction=plan.junction)
@@ -705,17 +718,15 @@ def assemble_construct(
 def _extend_insert_cds_for_site_start(seq: str, feats: List[Dict],
                                       istart: int, iend: int,
                                       plan, enzyme_5: Optional[str],
-                                      vector=None) -> None:
+                                      vector=None,
+                                      *,
+                                      has_upstream_flank: bool = False,
+                                      start_trimmed_nt: int = 0) -> None:
     """CDS 完整性：连接处紧贴基因 5′ 端的载体自带 ATG 就是实际起始密码子
     （restriction 的位点残留 ATG / Gibson 线性化点前 3bp）——把它包进 CDS
     注释。
-
-    此前 CDS 注释从基因第一个碱基开始（接头/残留归为克隆接头），当载体
-    提供起始密码子时注释的 ORF 与真实读码框差几 bp，图谱 ORF 推断与
-    测序 CDS 变异分析都会偏。只改 CDS 特征的起止，insert_start/end 克隆
-    坐标不动；连接处实际碱基与预期不符（意外排布）时保持原注释不动。
     """
-    if plan is None:
+    if plan is None or has_upstream_flank:
         return
     offset = 0
     if plan.method == "restriction":
@@ -727,20 +738,24 @@ def _extend_insert_cds_for_site_start(seq: str, feats: List[Dict],
             return
         if plan.insert_reverse:
             from core.seq_utils import revcomp as _revcomp
-            j = _revcomp(site).rfind("ATG")
+            rc_site = _revcomp(site)
+            j = rc_site.rfind("ATG")
             if j < 0:
                 return
-            offset = len(site) - j
+            cand = len(rc_site) - j
+            if cand != 3 and start_trimmed_nt != cand:
+                return
+            offset = cand
         else:
             i = site.rfind("ATG")
             if i < 0:
                 return
-            offset = len(site) - i
+            cand = len(site) - i
+            if cand != 3 and start_trimmed_nt != cand:
+                return
+            offset = cand
     elif plan.method == "gibson":
         from core.construct_assembly import gibson_junction_fusion
-        # 融合克隆（连接点贴着/落在正链 CDS 内）：载体 ATG 是融合元件的
-        # 碱基而非起始密码子，CDS 不扩展。负链装配的基因 5′ 端在右连接点，
-        # 融合检测第一版不覆盖（负链 CDS 语义）
         if (vector is not None and not plan.insert_reverse
                 and gibson_junction_fusion(
                     _vector_element_dicts(vector), plan.left_cut) is not None):
@@ -758,7 +773,7 @@ def _extend_insert_cds_for_site_start(seq: str, feats: List[Dict],
         if iend + offset > len(seq):
             return
         from core.seq_utils import revcomp as _revcomp
-        if offset != 3 or _revcomp(seq[iend:iend + 3]) != "ATG":
+        if _revcomp(seq[iend + offset - 3:iend + offset]) != "ATG":
             return
         feat["end"] = iend + offset
     else:
@@ -796,20 +811,21 @@ def _apply_flanks(request, optimized_dna: str, warnings: List[str]) -> str:
                 "5′ 前置序列末尾自带 ATG，插入序列又以 ATG 开头，蛋白 N 端会"
                 "出现连续两个 Met（Met-Met）；请去掉输入序列开头的 M（或前置"
                 "序列末尾的 ATG）后重新设计")
-    from core.sequence_analysis import RESTRICTION_ENZYMES
-    from core.enzyme_sites import canonical_enzyme_name
+    from core.enzyme_sites import canonical_enzyme_name, get_enzyme
+    from core.seq_utils import revcomp as _flank_rc
 
     cloned = [e for e in (getattr(request, "enzyme_5", None),
                           getattr(request, "enzyme_3", None),
                           getattr(request, "enzyme", None)) if e]
     watch = set(cloned) | set(getattr(request, "exclude_enzymes", None) or [])
     for name in sorted(watch):
-        entry = RESTRICTION_ENZYMES.get(canonical_enzyme_name(name))
-        site = (entry[0] or "").upper() if entry else ""
-        if not site:
+        spec = get_enzyme(canonical_enzyme_name(name))
+        site = (spec.get("site") or "").upper() if spec else ""
+        if not site or not set(site).issubset(set("ACGT")):
             continue
-        span = "5′ 前置" if site in up else (
-            "3′ 尾随" if site in down else None)
+        site_rc = _flank_rc(site)
+        span = "5′ 前置" if (site in up or site_rc in up) else (
+            "3′ 尾随" if (site in down or site_rc in down) else None)
         if span:
             warnings.append(
                 f"{span}接头序列内含 {name}（{site}）识别位点：接头是既定"
@@ -823,69 +839,83 @@ def _resolve_redundant_start_codon(
     resolved_ends: Optional[RestrictionEnds],
     gibson_single_site: bool = False,
     gibson_arms_plan=None,
+    gibson_insert_pos: Optional[int] = None,
+    cut_pair: Optional[Tuple[int, int]] = None,
 ) -> Tuple[str, List[str]]:
-    """限制性克隆的起始密码子一致性检查（NdeI CATATG 是典型场景）。
-
-    位点在连接处复原后自带 ATG 且紧贴基因 5′ 端——常规 pET 用法里它就是
-    起始密码子；插入序列再以 ATG 开头会让蛋白 N 端出现连续两个 Met。
-
-    - trim_redundant_start=True（默认）：去掉插入序列开头的 ATG。蛋白仍与
-      输入氨基酸一致——第一个甲硫氨酸由位点 ATG 提供；正反链通用，因为
-      基因读法上自己的起始密码子都在插入序列头部。
-    - False：只告警不动序列。
-
-    防护：位点方案落空（载体缺位点回退 MCS 整段替换）时位点根本不在
-    构建体里，绝不能动插入序列——用与组装完全相同的 plan_restriction
-    探测一次，None 即回退路径。Golden Gate overhang（MoClo 惯例）不在此列。
-    """
+    """限制性克隆与 Gibson 的起始密码子及阅读框一致性检查（NdeI / NcoI 等）。"""
     if (request.cloning_method == CloningMethod.GIBSON
             and gibson_arms_plan is not None):
-        # 自定义同源臂：按基因 5′ 连接点的载体碱基判定（正反链）
         return _resolve_custom_arms_start_codon(
             request, vector, backbone, gibson_arms_plan, optimized_dna)
     if (request.cloning_method == CloningMethod.GIBSON
             and (gibson_single_site
                  or getattr(request, "gibson_linearization", "double_digest")
                  != "double_digest")):
-        # Gibson 单位点线性化：无位点残留，按连接处实际碱基判定
-        return _resolve_gibson_start_codon(request, vector, backbone, optimized_dna)
+        return _resolve_gibson_start_codon(
+            request, vector, backbone, optimized_dna, gibson_insert_pos=gibson_insert_pos)
     if request.cloning_method not in (CloningMethod.RESTRICTION,
                                       CloningMethod.GIBSON) or not optimized_dna:
         return optimized_dna, []
-    if not str(optimized_dna).upper().startswith("ATG"):
+    up_seq = str(optimized_dna).upper()
+    if not up_seq.startswith("ATG"):
         return optimized_dna, []
 
     enzyme_5_name = (resolved_ends.enzyme_5 if resolved_ends and resolved_ends.enzyme_5
                      else (request.enzyme_5 or request.enzyme))
+    enzyme_3_name = (resolved_ends.enzyme_3 if resolved_ends and resolved_ends.enzyme_3
+                     else (request.enzyme_3 or request.enzyme))
     if not enzyme_5_name:
         return optimized_dna, []
     from core.construct_assembly import plan_restriction, restriction_site
+    from core.seq_utils import revcomp as _revcomp
     site = restriction_site(enzyme_5_name)
     if not site:
         return optimized_dna, []
 
     strand = (resolved_ends.strand if resolved_ends and resolved_ends.strand else "+")
-    # 位点 ATG 是否紧贴基因 5′ 端：正链看位点末尾，负链（反向互补读基因）
-    # 看位点开头（其反向互补的末尾是 ATG）。无缝连接（位点去除）时位点
-    # 根本不在构建体里，起始密码子语义归基因自身
     gibson_double = (request.cloning_method == CloningMethod.GIBSON
                      and not gibson_single_site)
     if gibson_double and not getattr(request, "keep_restriction_sites", True):
         return optimized_dna, []
-    supplies = site.endswith("ATG") if strand != "-" else site.startswith("CAT")
-    if not supplies:
+
+    eff_site = _revcomp(site) if strand == "-" else site
+    supplies_exact = eff_site.endswith("ATG")
+    supplies_plus1 = (len(eff_site) == 6 and eff_site[2:5] == "ATG")
+    if not supplies_exact and not supplies_plus1:
         return optimized_dna, []
 
     circular = str(getattr(vector, "topology", "circular")
                    or "circular").lower() != "linear"
+    join_mode = "gibson" if gibson_double else "sticky"
     probe = plan_restriction(
-        backbone, request.enzyme_5 or request.enzyme,
-        request.enzyme_3 or request.enzyme,
-        window=_mcs_window(vector), circular=circular, warnings=[])
+        backbone, enzyme_5_name, enzyme_3_name or enzyme_5_name,
+        window=_mcs_window(vector), circular=circular, warnings=[],
+        join=join_mode, cut_pair=cut_pair)
     if probe is None:
-        # 位点方案落空 → 走 MCS 整段替换，位点不在构建体里：
-        # 此时插入序列的 ATG 是唯一的起始密码子，不能去
         return optimized_dna, []
+    # 与 assemble_construct 保持同一套骨架重切回退门控：若未确认多切点且未指定
+    # cut_pair，组装将回退 MCS 替换（位点不复原），绝不能提前删掉基因的 ATG
+    if (not gibson_double and not getattr(request, "allow_backbone_cuts", False)
+            and cut_pair is None):
+        recut = _backbone_recut_warnings(
+            backbone, probe.left_cut, probe.right_cut,
+            [enzyme_5_name, enzyme_3_name or enzyme_5_name], circular=circular)
+        if recut:
+            return optimized_dna, []
+
+    if supplies_plus1:
+        fourth_nt = eff_site[5]
+        if getattr(request, "trim_redundant_start", True) and len(optimized_dna) > 7 and up_seq.startswith("ATG" + fourth_nt):
+            return optimized_dna[4:], [
+                "已自动去除冗余起始密码子："
+                f"{enzyme_5_name} 位点（{site}）自带 ATG{fourth_nt} 充当起始密码子与第 2 密码子首碱基，"
+                f"已去掉插入序列开头的 ATG{fourth_nt} 以保持阅读框与输入蛋白一致"
+            ]
+        return optimized_dna, [
+            f"警告：{enzyme_5_name} 位点（{site}）自带起始密码子 ATG 且紧随碱基 {fourth_nt}，"
+            "直接连接以 ATG 开头的编码序列会导致 +1 bp 移码；请将第 2 位氨基酸改为以 "
+            f"{fourth_nt} 开头的密码子（如 Gly/Ala）、在基因前补 2 bp 保框碱基，或改用 NdeI 等位点"
+        ]
 
     if getattr(request, "trim_redundant_start", True) and len(optimized_dna) > 6:
         trimmed = optimized_dna[3:]
@@ -955,28 +985,17 @@ def _resolve_custom_arms_start_codon(
 
 def _resolve_gibson_start_codon(
     request, vector, backbone: str, optimized_dna: str,
+    *, gibson_insert_pos: Optional[int] = None,
 ) -> Tuple[str, List[str]]:
-    """Gibson 的起始密码子一致性（比 restriction 复杂，见各分支）。
-
-    Gibson 定位通常按酶切位点（gibson_site / MCS 起点，见
-    resolve_gibson_insert_pos），但没有位点残留——连接处语义由**实际碱基**
-    决定，分三种情形：
-
-    - 融合克隆：线性化点落在正链 CDS/tag 内或紧贴其末端 → 基因与元件融合，
-      起始密码子语义不成立；只告警读码框（碱基数非 3 的倍数 = 移位）与
-      内部 Met，不自动去除（保留与否取决于实验意图，如肠激酶位点）；
-    - 独立表达：线性化点前 3bp 为 ATG 且插入序列以 ATG 开头 → 与 restriction
-      同一套去除/告警，CDS 注释同样向前扩 3bp；
-    - 方向：Gibson 当前恒按正链组装（模型限制），表达盒判为负链时告警
-      （方向告警在 assemble_construct 内做，随组装告警返回）。
-    """
+    """Gibson 的起始密码子一致性（比 restriction 复杂，见各分支）。"""
     if not backbone or not optimized_dna or not vector:
         return optimized_dna, []
     if not str(optimized_dna).upper().startswith("ATG"):
         return optimized_dna, []
 
     from core.construct_assembly import gibson_junction_fusion
-    pos = resolve_gibson_insert_pos(request, vector)          # 0-based
+    pos = (gibson_insert_pos if gibson_insert_pos is not None
+           else resolve_gibson_insert_pos(request, vector))          # 0-based
     if pos >= len(backbone):
         return optimized_dna, []
     circular = _vector_is_circular(vector)
@@ -1009,18 +1028,19 @@ def _resolve_gibson_start_codon(
 
 
 def derive_gg_overhangs(vector, enzyme_name: str) -> Tuple[str, str, bool]:
-    """从载体 MCS 推导 Golden Gate 4bp overhang。
-
-    返回 (5' overhang, 3' overhang, 是否成功从载体推导)。
-    在载体可用的 overhang 组合里优先选通过连接保真度筛查
-    （非回文、互差 ≥2 碱基、GC 不为 0/100%，见
-    core.primer_designer.screen_gg_overhang_pair）的一对；
-    一对都挑不出来时保持原行为（取首尾两个唯一位点），由调用方告警——
-    严格拒绝会让某些载体彻底无法设计。
-    无法推导时回退默认值 AATG/GCTT 并置 derived=False（调用方应告警，
-    用户需自行确认 overhang 与阅读框/载体衔接）。
-    """
-    if vector and vector.mcs and vector.mcs.sites:
+    """从载体真实 Type IIS 切点（优先）或 MCS 推导 Golden Gate 4bp overhang。"""
+    if vector is not None and enzyme_name:
+        seq = getattr(vector, "sequence", None)
+        if isinstance(seq, str) and len(seq) >= 20:
+            from core.construct_assembly import extract_gg_site_pair
+            pair_info = extract_gg_site_pair(
+                seq, enzyme_name,
+                window=_mcs_window(vector),
+                circular=_vector_is_circular(vector),
+            )
+            if pair_info is not None:
+                return pair_info["oh5"], pair_info["oh3"], True
+    if vector and getattr(vector, "mcs", None) and vector.mcs.sites:
         unique = [s for s in vector.mcs.sites if s.is_unique and s.overhang]
         pads = [s.overhang[:4].upper().ljust(4, "A")[:4] for s in unique]
         if len(pads) >= 2:
@@ -1028,7 +1048,6 @@ def derive_gg_overhangs(vector, enzyme_name: str) -> Tuple[str, str, bool]:
                 for j in range(len(pads) - 1, i, -1):
                     if not screen_gg_overhang_pair(pads[i], pads[j]):
                         return pads[i], pads[j], True
-            # 没有合格组合：保持原行为（首尾两个唯一位点）
             return pads[0], pads[-1], True
         if len(pads) == 1:
             return pads[0], _DEFAULT_GG_OVERHANGS[1], False
@@ -1036,14 +1055,21 @@ def derive_gg_overhangs(vector, enzyme_name: str) -> Tuple[str, str, bool]:
 
 
 def _primer_to_info(p, include_overhang: bool = True) -> PrimerInfo:
+    from core.primer_base import PrimerType
+
     notes = p.notes or ""
     quality_notes = []
-    # 质量标记
     if hasattr(p, "sequence"):
         from core.primer_designer import PrimerDesigner
 
         designer = PrimerDesigner()
-        self_comp = designer._max_self_complementarity(p.sequence)
+        # 限制性引物的 p.sequence 含 5' 回文酶切尾，质量审查只针对退火区避免 100% 误报自互补
+        qc_seq = p.sequence
+        if (getattr(p, "primer_type", None) == PrimerType.PRIMER
+                and isinstance(notes, str) and "Restriction cloning" in notes
+                and len(qc_seq) > 20):
+            qc_seq = qc_seq[-20:]
+        self_comp = designer._max_self_complementarity(qc_seq)
         if self_comp >= 6:
             quality_notes.append(f"self-comp={self_comp}")
         if p.tm < 55 or p.tm > 65:
@@ -1053,16 +1079,18 @@ def _primer_to_info(p, include_overhang: bool = True) -> PrimerInfo:
     if quality_notes:
         notes = (notes + "; " if notes else "") + "QC: " + ", ".join(quality_notes)
 
+    full_seq = p.full_sequence if include_overhang else p.sequence
+    is_oligo = getattr(p, "primer_type", None) == PrimerType.SYNTHESIS_OLIGO
     return PrimerInfo(
         name=p.name,
         sequence=p.sequence,
-        full_sequence=p.full_sequence if include_overhang else p.sequence,
+        full_sequence=full_seq,
         tm=p.tm,
         gc_content=p.gc_content,
-        length=p.length,
+        length=len(full_seq),
         overhang=getattr(p, "overhang", None) or None,
-        target_start=getattr(p, "target_start", None),
-        target_end=getattr(p, "target_end", None),
+        target_start=getattr(p, "target_start", None) if is_oligo else None,
+        target_end=getattr(p, "target_end", None) if is_oligo else None,
         notes=notes or None,
     )
 
@@ -1103,15 +1131,17 @@ def process_sequence(
 
     # 酶名合法性检查，取识别序列作为避让 motif（仅适用时）。
     # 酶名先归一到规范拼写（ndei → NdeI）：Excel 排除酶列常是小写
-    from core.enzyme_sites import canonical_enzyme_name
+    from core.enzyme_sites import canonical_enzyme_name, get_enzyme
 
     motifs: List[str] = []
     unknown: List[str] = []
     for enzyme in exclude_enzymes:
         canonical = canonical_enzyme_name(enzyme)
+        spec = get_enzyme(canonical)
         entry = RESTRICTION_ENZYMES.get(canonical)
-        if entry and entry[0]:
-            motifs.append(entry[0].upper())
+        site_str = (spec["site"] if spec and spec.get("site") else (entry[0] if entry else None))
+        if site_str:
+            motifs.append(site_str.upper())
         else:
             unknown.append(enzyme)
     if unknown:
@@ -1154,7 +1184,8 @@ def process_sequence(
         # 用户以为序列干净直接下单合成），必须合并进返回值
         warnings.extend(result.warnings)
         if motifs:
-            kept = [m for m in motifs if m in result.dna_sequence]
+            from core.seq_utils import revcomp as _motif_rc
+            kept = [m for m in motifs if m in result.dna_sequence or _motif_rc(m) in result.dna_sequence]
             if kept:
                 warnings.append(
                     f"警告：经密码子优化仍无法完全排除的位点: {', '.join(kept)}"
@@ -1188,28 +1219,27 @@ def process_sequence(
 
 
 def resolve_gibson_insert_pos(request: DesignRequest, vector) -> int:
-    """解析 Gibson 同源重组位置（0-based）。
-
-    优先级：指定的酶切位点（MCS 内 → 该位点切点；一次性载体的唯一位点表 → 该位点切点）
-    > MCS 起点 > 骨架中点。
-    最后一级此前固定 100：对没有 MCS 的载体（上传/在线导入的载体都没有 YAML 的
-    mcs 块）第 100 bp 是与实际线性化点无关的任意位置，同源臂必然错；骨架中点至少
-    与 assemble_construct 的插入点一致。
-    """
+    """解析 Gibson 同源重组位置（0-based 切点边界，即 cut_fwd）。"""
+    seq = getattr(vector, "sequence", "") if vector is not None else ""
     if request.gibson_site and vector:
-        if vector.mcs:
-            for site in vector.mcs.sites:
-                if site.enzyme_name == request.gibson_site and site.cut_position_5:
-                    return max(0, site.cut_position_5 - 1)  # 1-based → 0-based
-        # 一次性载体：唯一位点可能落在推测出来的 MCS 区间之外（用户明确指定了
-        # 那把酶），此时按扫描出的唯一切点定位
+        if isinstance(seq, str) and len(seq) >= 20:
+            from core.construct_assembly import physical_sites
+            hits = physical_sites(seq, request.gibson_site, circular=_vector_is_circular(vector))
+            if hits:
+                lo, hi = _mcs_window(vector) or (0, len(seq))
+                pick = next((s for s in hits if lo <= int(s["position"]) <= hi), hits[0])
+                return int(pick["cut_fwd"])
         cuts = getattr(vector, "unique_site_cuts", None) or {}
         hit = cuts.get(request.gibson_site) or []
         if len(hit) == 1:
-            return max(0, hit[0] - 1)
-    if vector and vector.mcs and vector.mcs.start:
-        return vector.mcs.start - 1
-    seq_len = len(getattr(vector, "sequence", "") or "")
+            return max(0, int(hit[0]))
+        if getattr(vector, "mcs", None) and vector.mcs.sites:
+            for site in vector.mcs.sites:
+                if site.enzyme_name == request.gibson_site and site.cut_position_5:
+                    return max(0, int(site.cut_position_5) - 1)
+    if vector and getattr(vector, "mcs", None) and vector.mcs.start:
+        return max(0, int(vector.mcs.start) - 1)
+    seq_len = len(seq or "")
     return seq_len // 2 if seq_len >= 2 else 100
 
 
@@ -1525,17 +1555,12 @@ def design_primers_for_method(
                     optimized_dna, arm5_seq, arm3_seq, primer_name=name)
                 return [_primer_to_info(pair.forward), _primer_to_info(pair.reverse)]
             if gibson_double_digest and gibson_plan is not None:
-                # 双酶切线性化：插入分子 = 位点残留 + 基因 + 位点残留，
-                # 同源臂越过切点锚定线性化载体两端。负链装配时基因取
-                # 反向互补进片段（构建体正链上是 revcomp(基因)），臂的
-                # 左右只由连接点决定、不随取向对调
-                body = optimized_dna
-                if gibson_plan.insert_reverse:
-                    from core.seq_utils import revcomp as _gene_rc
-                    body = _gene_rc(optimized_dna)
-                fragment = gibson_plan.head + body + gibson_plan.tail
+                # 双酶切线性化：退火区必须严格针对基因模板 body（不含载体粘端残留
+                # head/tail），载体同源臂与位点残留一并置于 5' overhang
+                from core.seq_utils import revcomp as _gene_rc
+                body = _gene_rc(optimized_dna) if gibson_plan.insert_reverse else optimized_dna
                 pair = designer.design_gibson_primers(
-                    fragment,
+                    body,
                     backbone if backbone else "N" * 5000,
                     gibson_plan.left_cut,
                     gibson_plan.right_cut,
@@ -1543,6 +1568,10 @@ def design_primers_for_method(
                     primer_name=name,
                     circular=_vector_is_circular(vector),
                 )
+                if gibson_plan.head:
+                    pair.forward.overhang = (pair.forward.overhang or "") + gibson_plan.head
+                if gibson_plan.tail:
+                    pair.reverse.overhang = (pair.reverse.overhang or "") + _gene_rc(gibson_plan.tail)
                 return [_primer_to_info(pair.forward), _primer_to_info(pair.reverse)]
             insert_pos = (gibson_insert_pos
                           if gibson_insert_pos is not None
@@ -1689,7 +1718,7 @@ def _assembly_feasibility_warnings(
 
     发现任何一条都写成显式告警，不静默。
     """
-    from core.construct_assembly import restriction_site, sticky_overhang
+    from core.construct_assembly import restriction_site, sticky_overhang_spec
     from core.seq_utils import revcomp as _rc
 
     warnings: List[str] = []
@@ -1697,7 +1726,14 @@ def _assembly_feasibility_warnings(
           else (request.enzyme_5 or request.enzyme or ""))
     e3 = (resolved_ends.enzyme_3 if resolved_ends and resolved_ends.enzyme_3
           else (request.enzyme_3 or request.enzyme or ""))
-    if not e5 or not e3 or e5 == e3:
+    if not e5 or not e3:
+        return warnings
+    if e5 == e3:
+        if request.cloning_method == CloningMethod.RESTRICTION:
+            warnings.append(
+                f"警告：单酶切克隆（{e5}）两端粘端一致，载体极易自连且插入片段正反向随机连接；"
+                "建议对线性化载体去磷酸化（CIP/rSAP）并通过菌落 PCR / 测序确认插入方向"
+            )
         return warnings
 
     if not getattr(assembly, "plan_used", True):
@@ -1708,16 +1744,18 @@ def _assembly_feasibility_warnings(
             "请改用载体序列上真实存在的酶切位点，或核对导入的载体序列")
         return warnings
 
-    oh5, oh3 = sticky_overhang(e5), sticky_overhang(e3)
-    if oh5 and oh5 == oh3:
-        warnings.append(
-            f"警告：{e5} 与 {e3} 的粘端相同（{oh5}），插入片段两种方向都能连接——"
-            "载体表达盒判定的方向不构成物理约束，构建完成后请测序确认方向；"
-            "如需方向强制，换用粘端不同的酶组合")
-    elif not oh5 and not oh3:
-        warnings.append(
-            f"警告：{e5} 与 {e3} 均为平末端，连接无方向性且效率低——"
-            "插入方向完全随机，请测序确认；建议优先选择带粘端的酶组合")
+    if request.cloning_method == CloningMethod.RESTRICTION:
+        pol5, oh5 = sticky_overhang_spec(e5)
+        pol3, oh3 = sticky_overhang_spec(e3)
+        if oh5 and pol5 == pol3 and oh5 == oh3:
+            warnings.append(
+                f"警告：{e5} 与 {e3} 的粘端相同（{oh5}），插入片段两种方向都能连接且载体可自连——"
+                "载体表达盒判定的方向不构成物理约束，构建完成后请测序确认方向；"
+                "如需方向强制，换用粘端不同的酶组合")
+        elif not oh5 and not oh3:
+            warnings.append(
+                f"警告：{e5} 与 {e3} 均为平末端，连接无方向性且效率低——"
+                "插入方向完全随机，请测序确认；建议优先选择带粘端的酶组合")
 
     keep_sites = (True if request.cloning_method == CloningMethod.RESTRICTION
                   else getattr(request, "keep_restriction_sites", True))
@@ -1768,11 +1806,25 @@ def run_design(
         input_sequence=request.sequence,
         vector_id=request.vector_id,
         cloning_method=request.cloning_method,
+        insert_source=request.insert_source,
+        exclude_enzymes=list(request.exclude_enzymes) if request.exclude_enzymes else None,
         created_at=datetime.now(),
     )
 
     try:
-        # 1. 序列处理（含排除限制酶位点避让）
+        # 1. 序列处理（氨基酸且开启密码子优化时，自动把本次限制性/Golden Gate 克隆酶并入避让列表）
+        effective_exclude = list(request.exclude_enzymes or [])
+        if request.sequence_type == SequenceType.AMINO_ACID and request.optimize_codons:
+            auto_avoid: List[str] = []
+            if request.cloning_method == CloningMethod.RESTRICTION:
+                auto_avoid.extend(e for e in (request.enzyme_5, request.enzyme_3, request.enzyme) if e)
+            elif request.cloning_method == CloningMethod.GOLDEN_GATE and request.enzyme:
+                auto_avoid.append(request.enzyme)
+            seen_ex = {e.lower() for e in effective_exclude if e}
+            for enz in auto_avoid:
+                if enz.lower() not in seen_ex:
+                    effective_exclude.append(enz)
+                    seen_ex.add(enz.lower())
         optimized_dna, cai, gc, seq_warnings = process_sequence(
             request.sequence,
             request.sequence_type,
@@ -1780,19 +1832,15 @@ def run_design(
             request.target_species,
             request.gc_min,
             request.gc_max,
-            exclude_enzymes=request.exclude_enzymes,
+            exclude_enzymes=effective_exclude or None,
         )
         result.optimized_sequence = optimized_dna
         result.cai = cai
         result.gc_content = gc
         result.warnings.extend(seq_warnings)
 
-        # 1b. 固定 DNA 接头（5′ 前置 / 3′ 尾随，如 Kozak）：既定序列不参与
-        # 优化，在验证与组装前拼进克隆工作序列；optimized_sequence 保持
-        # 纯 CDS 优化产物（与输入氨基酸一一对应），接头只进组装侧
-        optimized_dna = _apply_flanks(request, optimized_dna, result.warnings)
-
-        # 2. 验证
+        # 2. 对纯基因编码区先做 ORF/三联体密码子合法性校验（非 3 倍数固定接头如 5bp Kozak
+        # 已在 Schema 层完成 ACGT 纯碱基校验，不把非编码接头混入三联体密码子检查）
         validator = SequenceValidator()
         val = validator.validate(optimized_dna, sequence_type="dna")
         result.validation_passed = val.is_valid
@@ -1802,6 +1850,10 @@ def run_design(
             result.status = DesignStatus.FAILED
             result.completed_at = datetime.now()
             return result
+
+        # 2b. 固定 DNA 接头（5′ 前置 / 3′ 尾随，如 Kozak）：既定序列不参与
+        # 优化与 ORF 倍数校验，在组装前拼进克隆工作序列；optimized_sequence 保持纯 CDS
+        optimized_dna = _apply_flanks(request, optimized_dna, result.warnings)
 
         # 3. 载体
         # 一次性载体（设计页本地上传/在线导入）优先：它不属于载体库，
@@ -1815,6 +1867,7 @@ def run_design(
             result.warnings.extend(vec_meta["warnings"])
         else:
             vector = get_vector_library().get_vector(request.vector_id)
+        result.topology = ("circular" if _vector_is_circular(vector) else "linear") if vector else "linear"
 
         # 组装与方案文本共用的方法参数：切点/overhang 先算一次
         # （vector 为 None 时 derive_gg_overhangs 返回默认值）
@@ -1837,6 +1890,7 @@ def run_design(
                 gibson_arms_mode = True
             elif getattr(request, "gibson_linearization", "double_digest") == "single_site":
                 gibson_single = True
+                gibson_pos = resolve_gibson_insert_pos(request, vector)
             elif ((request.enzyme_5 or request.enzyme)
                   and (request.enzyme_3 or request.enzyme)
                   and (request.enzyme_5 or request.enzyme)
@@ -1920,6 +1974,17 @@ def run_design(
                         _hits[0])
                     gibson_pos = int(_pick["cut_fwd"])
 
+            _rp = getattr(request, "cut_pair", None)
+            _pair = (
+                tuple(_rp)
+                if _rp and (
+                    request.cloning_method == CloningMethod.RESTRICTION
+                    or (request.cloning_method == CloningMethod.GIBSON
+                        and not gibson_single and not gibson_arms_mode)
+                )
+                else None
+            )
+
             if (request.cloning_method == CloningMethod.RESTRICTION
                     or (request.cloning_method == CloningMethod.GIBSON
                         and not gibson_single and not gibson_arms_mode)):
@@ -1935,37 +2000,31 @@ def run_design(
                     window=_mcs_window(vector),
                     join="gibson" if request.cloning_method == CloningMethod.GIBSON
                     else "sticky",
+                    cut_pair=_pair,
                 )
                 result.warnings.extend(resolved_ends.warnings)
                 if (resolved_ends.strand and resolved_ends.source
                         in ("annotation", "auto_detected")):
-                    # 自动判定成功时 ends 本身不产生告警；方向对用户不可见
-                    # （尤其 Gibson 双酶切线性化），这里补一条结果层说明
                     result.warnings.append(_direction_summary(resolved_ends))
 
+            start_trimmed_nt = 0
+            has_up_flank = bool(getattr(request, "upstream_flank", None))
             if request.cloning_method in (CloningMethod.RESTRICTION,
-                                          CloningMethod.GIBSON):
-                # 起始密码子一致性（restriction 位点残留 / gibson 线性化点）。
-                # 去除发生在组装与引物设计之前，两者都消费 optimized_dna
-                # 「优化后序列」保持完整 CDS 语义（含 ATG，与输入蛋白一一
-                # 对应，步骤 1 已赋值）；位点自带 ATG 的裁剪只发生在**克隆
-                # 工作序列**里——组装与引物退火用的是 optimized_dna（裁剪后）
+                                          CloningMethod.GIBSON) and not has_up_flank:
+                pre_len = len(optimized_dna)
                 result.cloned_sequence, start_codon_warnings = _resolve_redundant_start_codon(
                     request, vector, backbone, optimized_dna, resolved_ends,
                     gibson_single_site=gibson_single,
-                    gibson_arms_plan=gibson_arms_plan)
+                    gibson_arms_plan=gibson_arms_plan,
+                    gibson_insert_pos=gibson_pos,
+                    cut_pair=_pair)
+                start_trimmed_nt = max(0, pre_len - len(result.cloned_sequence))
                 optimized_dna = result.cloned_sequence
                 result.warnings.extend(start_codon_warnings)
-                # 前端徽章：克隆工作序列比优化序列少 3 bp 的原因（位点 ATG 提供起始密码子）
                 result.start_codon_removed = any(
                     w.startswith("已自动去除") for w in start_codon_warnings)
             else:
-                # 其余方法（Golden Gate / 全基因合成）不裁剪：克隆工作序列 = 优化序列
                 result.cloned_sequence = optimized_dna
-            # 按克隆方法建模切点：Gibson 单位点不切除碱基、双酶切（含 Gibson
-            # 双酶切线性化）与 GG 切走两个切点之间的片段
-            _rp = getattr(request, "cut_pair", None)
-            _pair = tuple(_rp) if _rp and request.cloning_method == CloningMethod.RESTRICTION else None
             assembly = assemble_construct(
                 vector, optimized_dna, request.sequence_name or "insert",
                 method=("restriction" if (request.cloning_method
@@ -1992,28 +2051,49 @@ def run_design(
                 custom_plan=gibson_arms_plan,
                 allow_backbone_cuts=getattr(request, "allow_backbone_cuts", False),
                 cut_pair=_pair,
+                has_upstream_flank=has_up_flank,
+                start_trimmed_nt=start_trimmed_nt,
             )
             result.warnings.extend(assembly.warnings)
+            # C 端融合标签终止密码子遮蔽检查（如 pET-28a XhoI 紧邻下游 6xHis）
+            if optimized_dna[-3:].upper() in ("TAA", "TAG", "TGA") and assembly.features:
+                ins_cds = next((f for f in assembly.features if str(f.get("type") or "").upper() == "CDS"
+                                and f.get("start") and f.get("end")), None)
+                if ins_cds is not None:
+                    ins_strand = str(ins_cds.get("strand") or "+")
+                    for f in assembly.features:
+                        if f is ins_cds or str(f.get("type") or "").lower() != "tag":
+                            continue
+                        if str(f.get("strand") or "+") != ins_strand:
+                            continue
+                        gap_3 = (int(f["start"]) - int(ins_cds["end"]) - 1) if ins_strand == "+" else (int(ins_cds["start"]) - int(f["end"]) - 1)
+                        if 0 <= gap_3 <= 36:
+                            result.warnings.append(
+                                f"提示：插入序列 3′ 端带有终止密码子（{optimized_dna[-3:].upper()}），"
+                                f"将提前终止翻译并阻断下游紧邻的 C 端标签 {f.get('name') or 'tag'}；"
+                                "如需表达 C 端融合标签，请去掉输入序列末尾的终止符（*）"
+                            )
+                            break
 
 
         if request.cloning_method == CloningMethod.GOLDEN_GATE:
             warning = _golden_gate_site_warning(optimized_dna, request.enzyme)
             if warning:
                 result.warnings.append(warning)
-        elif (request.cloning_method == CloningMethod.RESTRICTION
-              or (request.cloning_method == CloningMethod.GIBSON
-                  and not gibson_single and not gibson_arms_mode)):
-            # 插入片段内部含所选酶位点时酶切会切断片段，必须在结果层告警
-            # （Gibson 双酶切线性化同样用酶切载体，同一约束）
+        elif request.cloning_method == CloningMethod.RESTRICTION:
+            # 仅经典限制性克隆需要酶切插入片段 PCR 产物（Gibson 双酶切仅切空载体）
+            from core.enzyme_sites import canonical_enzyme_name, get_enzyme
             from core.sequence_analysis import RESTRICTION_ENZYMES
-            from core.enzyme_sites import canonical_enzyme_name
             from core.seq_utils import revcomp as _seq_revcomp
             for enz in dict.fromkeys(
-                e for e in (request.enzyme_5 or request.enzyme,
-                            request.enzyme_3 or request.enzyme) if e
+                e for e in (
+                    (resolved_ends.enzyme_5 if resolved_ends else None) or request.enzyme_5 or request.enzyme,
+                    (resolved_ends.enzyme_3 if resolved_ends else None) or request.enzyme_3 or request.enzyme,
+                ) if e
             ):
-                site = (RESTRICTION_ENZYMES.get(canonical_enzyme_name(enz))
-                        or (None,))[0]
+                spec_e = get_enzyme(canonical_enzyme_name(enz))
+                site = (spec_e["site"] if spec_e and spec_e.get("site")
+                        else (RESTRICTION_ENZYMES.get(canonical_enzyme_name(enz)) or (None,))[0])
                 if site and (site in optimized_dna
                              or _seq_revcomp(site) in optimized_dna):
                     result.warnings.append(
@@ -2057,7 +2137,8 @@ def run_design(
                 window=_mcs_window(vector),
                 circular=_vector_is_circular(vector),
                 warnings=[], join="gibson",
-                keep_sites=getattr(request, "keep_restriction_sites", True))
+                keep_sites=getattr(request, "keep_restriction_sites", True),
+                cut_pair=_pair)
         result.primers = design_primers_for_method(
             request, optimized_dna, vector, backbone, assembly=assembly,
             enzyme_5=resolved_ends.enzyme_5 if resolved_ends else None,
@@ -2095,7 +2176,8 @@ def run_design(
         # 4.1 全基因合成：交叉杂交审查（DNAWorks 式 3' 端匹配检查）
         if request.insert_source == "gene_synthesis" and result.primers:
             from core.primer_designer import PrimerDesigner
-            xh = PrimerDesigner().cross_hybridization_count(result.primers)
+            syn_only = [p for p in result.primers if p.target_start is not None]
+            xh = PrimerDesigner().cross_hybridization_count(syn_only) if syn_only else 0
             if xh:
                 result.warnings.append(
                     f"警告：检测到 {xh} 处寡核苷酸间潜在交叉杂交（3' 端 12mer 匹配），"
@@ -2167,14 +2249,18 @@ def run_design(
             CloningMethod.RESTRICTION: CM.RESTRICTION,
             CloningMethod.GENE_SYNTHESIS: CM.GENE_SYNTHESIS,
         }
-        strategy_kwargs: Dict = {}
+        strategy_kwargs: Dict = {
+            "insert_source": request.insert_source,
+            "oligo_length": request.oligo_length,
+            "overlap_length": request.overlap_length,
+        }
         if request.cloning_method == CloningMethod.GIBSON:
-            strategy_kwargs = {
+            strategy_kwargs.update({
                 # 与组装用的线性化点一致（此前会重复算一次，两边可能不一致）
                 "insert_position": gibson_pos if gibson_pos is not None else 0,
                 "homology_arm": request.homology_arm,
-            }
-            if not gibson_single:
+            })
+            if not gibson_single and not gibson_arms_mode:
                 strategy_kwargs.update(
                     enzyme_5=(resolved_ends.enzyme_5 if resolved_ends else "")
                     or request.enzyme_5 or request.enzyme or "",
@@ -2198,23 +2284,26 @@ def run_design(
                     "连接保真度筛查（" + "；".join(gg_issues) + "），"
                     "该载体推不出更好的组合，已按此继续；建议改用自定义 overhang 或换载体"
                 )
-            strategy_kwargs = {
+            strategy_kwargs.update({
                 "enzyme": request.enzyme,
                 "overhang_5": overhang_5,
                 "overhang_3": overhang_3,
-            }
+            })
         elif request.cloning_method == CloningMethod.RESTRICTION:
             # 终审 A-09：传入载体元件（elements，1-indexed），切点破坏必需
             # 元件时出告警；转成 find_enzyme_sites 消费的 {name,type,start,end} 形
-            strategy_kwargs = {
-                "enzyme_5": request.enzyme_5 or request.enzyme,
-                "enzyme_3": request.enzyme_3 or request.enzyme,
+            strategy_kwargs.update({
+                "enzyme_5": (resolved_ends.enzyme_5 if resolved_ends and resolved_ends.enzyme_5
+                             else request.enzyme_5 or request.enzyme),
+                "enzyme_3": (resolved_ends.enzyme_3 if resolved_ends and resolved_ends.enzyme_3
+                             else request.enzyme_3 or request.enzyme),
+                "circular": _vector_is_circular(vector) if vector else True,
                 "vector_features": (
                     [{"name": el.name, "type": el.element_type.value,
                       "start": el.start, "end": el.end}
                      for el in vector.elements] if vector else None
                 ),
-            }
+            })
         elif request.cloning_method == CloningMethod.GENE_SYNTHESIS:
             strategy_kwargs = {
                 "oligo_length": request.oligo_length,
@@ -2277,15 +2366,24 @@ def generate_genbank_from_result(result: DesignResult) -> str:
         if insert_start is None:
             insert_start, insert_end = 1, len(result.optimized_sequence)
 
+    from core.export_formats import design_enzyme_annotations
+
     lines = []
     # LOCUS 名优先用质粒名（序列名或「载体名-序列名」），旧结果回退 design_id
     locus_name = (result.plasmid_name or result.design_id.replace("-", "_"))
     length = len(construct) or result.final_length or 0
+    topology = "linear" if getattr(result, "topology", "circular") == "linear" else "circular"
+    enz_feats, comment = design_enzyme_annotations(
+        result.model_dump(mode="json"), construct, circular=(topology == "circular")
+    )
 
-    lines.append(format_locus_line(locus_name, length, topology="circular"))
+    lines.append(format_locus_line(locus_name, length, topology=topology))
     lines.append(f"DEFINITION  {result.vector_name} with designed insert")
     lines.append(f"ACCESSION   {result.design_id}")
     lines.append(f"VERSION     {result.design_id}.1")
+    if comment:
+        for i, ln in enumerate(comment.splitlines()):
+            lines.append(("COMMENT     " if i == 0 else "            ") + ln)
     lines.append("SOURCE      synthetic construct")
     lines.append("  ORGANISM  synthetic construct")
     lines.append("FEATURES             Location/Qualifiers")
@@ -2304,6 +2402,13 @@ def generate_genbank_from_result(result: DesignResult) -> str:
         lines.append(format_qualifier("label", name))
         if feat.get("description"):
             lines.append(format_qualifier("note", feat["description"]))
+
+    for ef in enz_feats:
+        loc = f"complement({ef.start}..{ef.end})" if ef.strand == "-" else f"{ef.start}..{ef.end}"
+        lines.append(format_feature_line(ef.feature_type, loc))
+        lines.append(format_qualifier("label", ef.name))
+        if ef.description:
+            lines.append(format_qualifier("note", ef.description))
 
     # 补一条兜底 CDS 只在「构建体里根本没有插入片段注释」时才需要。判据是
     # 「有 CDS 特征覆盖插入区间」，不是起止精确相等——位点 ATG 充当起始

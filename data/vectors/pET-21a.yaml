@@ -44,7 +44,7 @@ features:
   type: regulatory
   start: 248
   end: 253
-  strand: +
+  strand: '-'
   description: ribosome binding site
 - name: lac operator
   type: regulatory
@@ -113,7 +113,7 @@ mcs:
   - enzyme: NdeI
     sequence: CATATG
     position: 237
-    overhang: CATG
+    overhang: TA
     unique: true
   - enzyme: EcoRI
     sequence: GAATTC
