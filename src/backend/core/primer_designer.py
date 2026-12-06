@@ -6,19 +6,17 @@ Primer / calculate_tm / screen_gg_overhang_pair 等）经下方 re-export 保持
 """
 
 import math
-from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
 from core.seq_utils import gc_percent, revcomp
-from core.primer_base import (  # noqa: F401  re-export 兼容既有导入路径
-    GG_MIN_MISMATCHES, GG_OVERHANG_LENGTH,
+from core.primer_base import (  # noqa: F401  (测试桩与历史导入兼容)
     OVERLAP_LENGTH_MAX, OVERLAP_LENGTH_MIN, OLIGO_TILE_ESCALATIONS,
     OVERLAP_TM_SPREAD_TARGET, Primer, PrimerPair, PrimerType,
-    TM_DNTPS_MM, TM_MIN_LENGTH, TM_MG_MM, TM_NA_MM, TM_NN_TABLE,
+    TM_DNTPS_MM, TM_MG_MM, TM_NA_MM, TM_NN_TABLE,
     TM_PRIMER_NM, TM_SALTCORR, TM_TEMPLATE_NM,
-    _gg_site_count, _gg_spacer, _hamming, calculate_tm,
-    gg_junction_extra_sites, _tm_nn,
-    screen_gg_overhang_pair, gg_site_count,
+    _gg_site_count, _gg_spacer, calculate_tm,
+    gg_junction_extra_sites, gg_site_count,
+    screen_gg_overhang_pair,
 )
 
 
@@ -247,6 +245,44 @@ class PrimerDesigner:
             reverse=reverse,
             product_size=len(insert_seq),
             annealing_temp=self._calculate_annealing_temp(forward.tm, reverse.tm)
+        )
+
+    def design_backbone_linearization_primers(
+        self,
+        backbone: str,
+        left_cut: int,
+        right_cut: int,
+        primer_name: str = "vector",
+    ) -> PrimerPair:
+        """设计 custom_arms 模式下的反向 PCR 载体骨架线性化引物（背靠背，KNOWN_ISSUES #4）。
+
+        载体保留区间（含左右两侧重组臂，剔除被替换区 `(left_cut, right_cut]`）：
+        - 非跨原点切除（right_cut >= left_cut）：`retained = backbone[right_cut:] + backbone[:left_cut]`
+        - 跨原点切除（right_cut < left_cut）：`retained = backbone[right_cut:left_cut]`
+        正向引物 5′ 端严格锚定在右臂起点（`right_cut`）向右扩增骨架；
+        反向引物 5′ 端严格锚定在左臂终点（`left_cut`）向左扩增骨架。
+        PCR 产物首尾分别完整包含右同源臂与左同源臂，可直接与插入片段 PCR 产物执行 Gibson 组装。
+        """
+        backbone = backbone.upper()
+        if right_cut >= left_cut:
+            retained = backbone[right_cut:] + backbone[:left_cut]
+        else:
+            retained = backbone[right_cut:left_cut]
+        if len(retained) < 2 * self.length_min:
+            raise ValueError(
+                f"保留载体骨架过短（{len(retained)}bp），无法设计反向 PCR 线性化引物"
+            )
+        fwd = self._design_forward_primer(retained, 0, f"{primer_name}_Backbone_F", anchor=True)
+        rev = self._design_reverse_primer(retained, len(retained), f"{primer_name}_Backbone_R", anchor=True)
+        fwd_note = f"Inverse-PCR vector backbone forward ({len(retained)}bp linearized vector)"
+        rev_note = f"Inverse-PCR vector backbone reverse ({len(retained)}bp linearized vector)"
+        fwd.notes = f"{fwd_note}; {fwd.notes}" if fwd.notes else fwd_note
+        rev.notes = f"{rev_note}; {rev.notes}" if rev.notes else rev_note
+        return PrimerPair(
+            forward=fwd,
+            reverse=rev,
+            product_size=len(retained),
+            annealing_temp=self._calculate_annealing_temp(fwd.tm, rev.tm),
         )
 
     def design_golden_gate_primers(
@@ -811,6 +847,94 @@ class PrimerDesigner:
         ]
         return max(tms) - min(tms) if tms else 0.0
 
+    @staticmethod
+    def _build_kmer_cross_index(
+        sequence: str,
+        stem: int = 12,
+    ) -> Tuple[List[Tuple[int, ...]], List[Tuple[int, ...]], List[bool]]:
+        """预建序列正/反向互补 k-mer 位置索引（O(L)），供分片阶段快速评估 3' 交叉杂交。
+
+        对任意起点 u（0 <= u <= L - stem），设 w = sequence[u : u + stem]：
+        - same_hits[u]：sequence 中所有等于 w 的起点元组
+        - rc_hits[u]：sequence 中所有等于 revcomp(w) 的起点元组
+        - has_repeat[u]：len(same_hits[u]) > 1 或 len(rc_hits[u]) > 0
+          （为 False 时，以该 k-mer 为 3' 端的 oligo 对任何非重叠片必然 0 碰撞）
+        """
+        seq_len = len(sequence)
+        n_pos = seq_len - stem + 1
+        if n_pos <= 0:
+            return [], [], []
+        occ: Dict[str, List[int]] = {}
+        for idx in range(n_pos):
+            occ.setdefault(sequence[idx:idx + stem], []).append(idx)
+        occ_tuples = {k: tuple(v) for k, v in occ.items()}
+        empty: Tuple[int, ...] = ()
+        same_hits: List[Tuple[int, ...]] = [empty] * n_pos
+        rc_hits: List[Tuple[int, ...]] = [empty] * n_pos
+        has_repeat: List[bool] = [False] * n_pos
+        for idx in range(n_pos):
+            w = sequence[idx:idx + stem]
+            sh = occ_tuples[w]
+            rh = occ_tuples.get(revcomp(w), empty)
+            same_hits[idx] = sh
+            rc_hits[idx] = rh
+            if len(sh) > 1 or rh:
+                has_repeat[idx] = True
+        return same_hits, rc_hits, has_repeat
+
+    @classmethod
+    def _tile_3prime_collisions(
+        cls,
+        tile_idx: int,
+        p_i: int,
+        e_i: int,
+        tiles: List[List[int]],
+        same_hits: List[Tuple[int, ...]],
+        rc_hits: List[Tuple[int, ...]],
+        has_repeat: List[bool],
+        stem: int = 12,
+    ) -> int:
+        """计算单条分片 oligo i 的 3' 端 stem-mer 与全部非重叠分片的互补碰撞数。"""
+        if e_i - p_i < stem or not has_repeat:
+            return 0
+        is_sense_i = (tile_idx % 2 == 0)
+        u = (e_i - stem) if is_sense_i else p_i
+        if u < 0 or u >= len(has_repeat) or not has_repeat[u]:
+            return 0
+        # 正义片 i 的 rc(tail_i) = rc(w)（在正义片 k 上找 rc_hits，在反义片 k 上找 same_hits）；
+        # 反义片 i 的 rc(tail_i) = w（在正义片 k 上找 same_hits，在反义片 k 上找 rc_hits）
+        sense_targets = rc_hits[u] if is_sense_i else same_hits[u]
+        antisense_targets = same_hits[u] if is_sense_i else rc_hits[u]
+        hits = 0
+        for k, (p_k, e_k) in enumerate(tiles):
+            if k == tile_idx or (p_i < e_k and p_k < e_i):
+                continue
+            cand_pos = sense_targets if (k % 2 == 0) else antisense_targets
+            for m in cand_pos:
+                if p_k <= m and m + stem <= e_k:
+                    hits += 1
+                    break
+        return hits
+
+    @classmethod
+    def _tiles_cross_hyb_count(
+        cls,
+        tiles: List[List[int]],
+        same_hits: List[Tuple[int, ...]],
+        rc_hits: List[Tuple[int, ...]],
+        has_repeat: List[bool],
+        stem: int = 12,
+    ) -> int:
+        """整套分片的非重叠 3' 端 stem-mer 交叉杂交总数（与 cross_hybridization_count 等价）。"""
+        if not has_repeat:
+            return 0
+        return sum(
+            cls._tile_3prime_collisions(
+                idx, t[0], t[1], tiles, same_hits, rc_hits, has_repeat, stem
+            )
+            for idx, t in enumerate(tiles)
+        )
+
     def design_synthesis_oligos(
         self,
         sequence: str,
@@ -866,20 +990,31 @@ class PrimerDesigner:
             # 调用方显式要求区间外的重叠长度时按其固定值处理
             ov_lo = ov_hi = overlap_length
 
+        # 预建 O(L) 12-mer 索引，供边界均一化主动避让 3' 端非预期交叉杂交（ALGORITHM_ROADMAP #5）
+        xh_index = self._build_kmer_cross_index(sequence, stem=12)
+
         # 最少片数时每片都顶着长度上限，边界几乎无处可动——重叠 Tm 常
-        # 压不下来。按 +2 递增片数（保持偶数）换取调整余量，一旦达标就停，
-        # 既不无谓增加 oligo 条数，也不把 Tm 极差留在不可接受的水平
-        best_tiles, best_spread = None, float("inf")
+        # 压不下来，也难以绕开内部重复序列。按 +2 递增片数（保持偶数）换取
+        # 调整余量：一旦同时满足「重叠 Tm 极差 ≤ 目标」且「零 3' 交叉杂交」即停；
+        # 若序列含大段串联重复无法彻底清零，只在交叉杂交数实质下降时才采纳更多片数
+        best_tiles: Optional[List[List[int]]] = None
+        best_rank: Optional[Tuple] = None
         for n_tiles in range(n_min, n_min + 2 * OLIGO_TILE_ESCALATIONS + 1, 2):
             tiles = self._equal_step_tiles(seq_len, n_tiles, overlap_length)
             tiles = self._tm_homogenize_boundaries(
                 tiles, sequence, oligo_length_min, oligo_length_max,
                 overlap_min=ov_lo, overlap_max=ov_hi,
+                xh_index=xh_index,
             )
             spread = self._overlap_tm_spread(tiles, sequence)
-            if spread < best_spread:
-                best_tiles, best_spread = tiles, spread
-            if spread <= OVERLAP_TM_SPREAD_TARGET:
+            xh = self._tiles_cross_hyb_count(tiles, *xh_index)
+            tm_ok = spread <= OVERLAP_TM_SPREAD_TARGET
+            # 优先保证重叠双链 Tm 极差达标（≤5°C）；达标解之间先最小化交叉杂交数，
+            # 同碰撞数优先保留更少片数（不因串联重复无谓增加 oligo 条数），再比极差
+            rank = (0, xh, n_tiles, round(spread, 6)) if tm_ok else (1, round(spread, 6), xh, n_tiles)
+            if best_rank is None or rank < best_rank:
+                best_tiles, best_rank = tiles, rank
+            if tm_ok and xh == 0:
                 break
         tiles = best_tiles
 
@@ -922,16 +1057,18 @@ class PrimerDesigner:
         rounds: int = 3,
         overlap_min: int = OVERLAP_LENGTH_MIN,
         overlap_max: int = OVERLAP_LENGTH_MAX,
+        xh_index: Optional[Tuple[List[Tuple[int, ...]], List[Tuple[int, ...]], List[bool]]] = None,
     ) -> List[List[int]]:
-        """DNAWorks 式边界均一化：让各「重叠双链」的最近邻 Tm 尽量一致。
+        """DNAWorks 式边界均一化 + 3' 12-mer 交叉杂交主动规避。
 
         决定组装 PCR 退火的是相邻 oligo 之间那段重叠双链的 Tm，不是整条
         oligo 的 Tm——旧版优化的是后者，重叠长度被钉死，真正要紧的量
         根本动不了（实测 1.2kb 基因的重叠 Tm 极差中位数 22°C）。
 
-        这里每个内部边界有两个自由变量：边界位置（±8nt）与重叠长度
-        （[overlap_min, overlap_max]）。以「各重叠 Tm 与目标值的偏差之和」
-        为目标做坐标下降，目标值在若干候选上各跑一遍取极差最小的解。
+        这里每个内部边界有两个自由变量：边界位置（±12nt）与重叠长度
+        （[overlap_min, overlap_max]）。同时在偶数号接缝（正反片交界，同时决定
+        左片与右片的 3' 端 12-mer）及受重复波及的接缝引入交叉杂交惩罚，
+        在保持重叠 Tm 极差 ≤5°C 的前提下主动避开内部重复片段（ALGORITHM_ROADMAP #5）。
         片长始终保持在 [length_min, length_max] 内（初始分片就越界的片
         只要求不变得更差），首片起点与末片终点不动，重叠区互不重叠。
         """
@@ -939,6 +1076,11 @@ class PrimerDesigner:
         n = len(tiles)
         if n < 2 or overlap_max < overlap_min:
             return tiles
+
+        if xh_index is None:
+            xh_index = self._build_kmer_cross_index(sequence, stem=12)
+        same_hits, rc_hits, has_repeat = xh_index
+        any_repeats = any(has_repeat)
 
         tm_cache: Dict[Tuple[int, int], float] = {}
 
@@ -957,11 +1099,11 @@ class PrimerDesigner:
             return True
 
         orig_len = [t[1] - t[0] for t in tiles]
-        shift_range = 8
+        shift_range = 12
 
         def candidates(j: int, ts: List[List[int]]) -> List[Tuple[int, int, float]]:
             """junction j（tiles[j] 与 tiles[j+1] 之间）的可行 (s, e, Tm)"""
-            e0 = ts[j][1]
+            e0 = tiles[j][1]
             out = []
             for e in range(e0 - shift_range, e0 + shift_range + 1):
                 if e > ts[j + 1][1] or e <= ts[j][0]:
@@ -986,6 +1128,23 @@ class PrimerDesigner:
             tms = [ov_tm(ts[i + 1][0], ts[i][1]) for i in range(len(ts) - 1)]
             return max(tms) - min(tms) if tms else 0.0
 
+        def junction_xh(j: int, s_pos: int, e: int, ts: List[List[int]],
+                        active_srcs: List[int]) -> int:
+            """评估把接缝 j 置为 (s_pos, e) 时与 j/j+1 相关的 3' 12-mer 碰撞数。"""
+            old_e, old_s = ts[j][1], ts[j + 1][0]
+            ts[j][1], ts[j + 1][0] = e, s_pos
+            try:
+                c = (self._tile_3prime_collisions(j, ts[j][0], e, ts, same_hits, rc_hits, has_repeat)
+                     + self._tile_3prime_collisions(j + 1, s_pos, ts[j + 1][1], ts, same_hits, rc_hits, has_repeat))
+                for q in active_srcs:
+                    if q != j and q != j + 1:
+                        c += self._tile_3prime_collisions(
+                            q, ts[q][0], ts[q][1], ts, same_hits, rc_hits, has_repeat
+                        )
+                return c
+            finally:
+                ts[j][1], ts[j + 1][0] = old_e, old_s
+
         # 目标 Tm 候选：各 junction 可达 Tm 的分位点
         reachable = [[c[2] for c in candidates(j, tiles)] for j in range(n - 1)]
         pool = sorted(t for lst in reachable for t in lst)
@@ -994,25 +1153,67 @@ class PrimerDesigner:
         targets = sorted({pool[int(q * (len(pool) - 1))]
                           for q in (0.2, 0.35, 0.5, 0.65, 0.8)})
 
-        best_tiles, best_spread = tiles, spread(tiles)
-        for target in targets:
-            trial = [list(t) for t in tiles]
-            for _ in range(rounds):
-                moved = False
-                for j in range(n - 1):
-                    cand = candidates(j, trial)
-                    if not cand:
-                        continue
-                    s_pos, e, _tm = min(cand, key=lambda c: (abs(c[2] - target), abs(c[1] - trial[j][1])))
-                    if (s_pos, e) != (trial[j + 1][0], trial[j][1]):
-                        trial[j][1] = e
-                        trial[j + 1][0] = s_pos
-                        moved = True
-                if not moved:
-                    break
-            sp = spread(trial)
-            if sp < best_spread - 1e-9:
-                best_tiles, best_spread = trial, sp
+        # 同时保留纯 Tm 均一化（penalty=0，在整段串联重复序列上兜住极差 ≤5°C）与
+        # 交叉杂交规避权重（存在内部重复时启用）两档搜索，择优录取
+        penalties = (0.0, 4.0, 12.0) if any_repeats else (0.0,)
+
+        def rank_solution(ts: List[List[int]]) -> Tuple:
+            sp = spread(ts)
+            xh = self._tiles_cross_hyb_count(ts, same_hits, rc_hits, has_repeat) if any_repeats else 0
+            if sp <= OVERLAP_TM_SPREAD_TARGET:
+                return (0, xh, round(sp, 6))
+            return (1, round(sp, 6), xh)
+
+        best_tiles = tiles
+        best_rank = rank_solution(tiles)
+        for penalty in penalties:
+            for target in targets:
+                trial = [list(t) for t in tiles]
+                for _ in range(rounds):
+                    moved = False
+                    active_srcs: List[int] = []
+                    if penalty > 0.0:
+                        for q_idx, (p_q, e_q) in enumerate(trial):
+                            if e_q - p_q >= 12:
+                                u_q = (e_q - 12) if (q_idx % 2 == 0) else p_q
+                                if 0 <= u_q < len(has_repeat) and has_repeat[u_q]:
+                                    active_srcs.append(q_idx)
+                    for j in range(n - 1):
+                        cand = candidates(j, trial)
+                        if not cand:
+                            continue
+                        if penalty > 0.0 and ((j % 2 == 0) or active_srcs):
+                            s_pos, e, _tm = min(
+                                cand,
+                                key=lambda c: (
+                                    abs(c[2] - target) + penalty * junction_xh(j, c[0], c[1], trial, active_srcs),
+                                    abs(c[1] - trial[j][1]),
+                                ),
+                            )
+                        else:
+                            s_pos, e, _tm = min(
+                                cand,
+                                key=lambda c: (abs(c[2] - target), abs(c[1] - trial[j][1])),
+                            )
+                        if (s_pos, e) != (trial[j + 1][0], trial[j][1]):
+                            trial[j][1] = e
+                            trial[j + 1][0] = s_pos
+                            moved = True
+                            if penalty > 0.0:
+                                for idx_chk in (j, j + 1):
+                                    p_q, e_q = trial[idx_chk]
+                                    if e_q - p_q >= 12:
+                                        u_q = (e_q - 12) if (idx_chk % 2 == 0) else p_q
+                                        is_rep = 0 <= u_q < len(has_repeat) and has_repeat[u_q]
+                                        if is_rep and idx_chk not in active_srcs:
+                                            active_srcs.append(idx_chk)
+                                        elif not is_rep and idx_chk in active_srcs:
+                                            active_srcs.remove(idx_chk)
+                    if not moved:
+                        break
+                rk = rank_solution(trial)
+                if rk < best_rank:
+                    best_tiles, best_rank = trial, rk
         return best_tiles
 
     def cross_hybridization_count(

@@ -41,6 +41,7 @@ export interface DesignDraft {
   gibsonLinearization?: 'double_digest' | 'single_site' | 'custom_arms'
   customArm5?: string
   customArm3?: string
+  designBackbonePrimers?: boolean
   keepRestrictionSites?: boolean
   vectorNamePrefix?: boolean
   excludeEnzymes?: string[]

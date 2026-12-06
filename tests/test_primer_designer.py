@@ -593,3 +593,74 @@ def test_golden_gate_overhangs_released_by_in_silico_digest():
 
     # 切下来的中间片段仍完整含有插入片段
     assert insert in amplicon[top_nick:bot_nick_r]
+
+
+def test_synthesis_oligos_actively_avoids_3prime_cross_hybridization():
+    """ALGORITHM_ROADMAP #5：含内部正向/反向重复的基因，分片主动避开 3' 端 12-mer 交叉杂交。"""
+    import time
+    from core.seq_utils import revcomp
+
+    designer = PrimerDesigner()
+    rnd = random.Random(20261206)
+    base_seq = "".join(rnd.choice("ACGT") for _ in range(720))
+
+    # 先按理论最小片数 n_min=12 跑纯 Tm 均一（禁用交叉杂交索引），在远端偶号正义片的内部植入重复：
+    # 朴素分片必然触发 >= 2 处 3' 12-mer 交叉杂交，而完整算法通过边界移位/+2 片松弛将其降为 0
+    n_min = 12
+    init_tiles = designer._equal_step_tiles(len(base_seq), n_min, 20)
+    naive_tiles = designer._tm_homogenize_boundaries(
+        init_tiles, base_seq, 40, 80, xh_index=([], [], [])
+    )
+    e0 = naive_tiles[0][1]
+    s1 = naive_tiles[1][0]
+    motif_s = base_seq[e0 - 13:e0]              # 正义片 0 的 3' 端
+    motif_as = base_seq[s1:s1 + 13]             # 反义片 1 的 3' 端互补源
+
+    mid6 = (naive_tiles[6][0] + naive_tiles[6][1]) // 2 - 6   # 正义片 6 中心
+    mid8 = (naive_tiles[8][0] + naive_tiles[8][1]) // 2 - 6   # 正义片 8 中心
+    mutated = (
+        base_seq[:mid6]
+        + revcomp(motif_s)
+        + base_seq[mid6 + 13:mid8]
+        + motif_as
+        + base_seq[mid8 + 13:]
+    )
+    assert len(mutated) == len(base_seq)
+
+    # 校验索引计数与 cross_hybridization_count 完全一致，且朴素分片确实碰撞
+    idx_full = designer._build_kmer_cross_index(mutated, stem=12)
+    naive_on_mut = designer._tm_homogenize_boundaries(
+        init_tiles, mutated, 40, 80, xh_index=([], [], [])
+    )
+    naive_xh = designer._tiles_cross_hyb_count(naive_on_mut, *idx_full)
+    assert naive_xh >= 2
+
+    # 固定 14 片（有移位余量）下：仅靠 _tm_homogenize_boundaries 边界移位亦可将碰撞清零
+    tiles14 = designer._equal_step_tiles(len(base_seq), 14, 20)
+    naive14 = designer._tm_homogenize_boundaries(tiles14, base_seq, 40, 80, xh_index=([], [], []))
+    m6_14 = (naive14[6][0] + naive14[6][1]) // 2 - 6
+    seq14 = base_seq[:m6_14] + revcomp(base_seq[naive14[0][1] - 12:naive14[0][1]]) + base_seq[m6_14 + 12:]
+    idx14 = designer._build_kmer_cross_index(seq14, stem=12)
+    homog14 = designer._tm_homogenize_boundaries(tiles14, seq14, 40, 80, xh_index=idx14)
+    assert designer._tiles_cross_hyb_count(homog14, *idx14) == 0
+
+    t0 = time.perf_counter()
+    oligos = designer.design_synthesis_oligos(
+        mutated, oligo_length_min=40, oligo_length_max=80, overlap_length=20, primer_name="xh"
+    )
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+    # 1. 主动规避后交叉杂交降为 0，且索引计数与逐条序列扫描严格相等
+    actual_xh = designer.cross_hybridization_count(oligos)
+    tiled_coords = [[o.target_start, o.target_end] for o in oligos]
+    assert designer._tiles_cross_hyb_count(tiled_coords, *idx_full) == actual_xh
+    assert actual_xh == 0, f"期望主动规避后 0 碰撞，实际 {actual_xh}"
+
+    # 2. 既有不变量全部保持：片数恒偶、重叠 18-25nt、重叠双链 Tm 极差 ≤5°C、耗时亚百毫秒
+    assert len(oligos) % 2 == 0
+    assert oligos[0].target_start == 0 and oligos[-1].target_end == len(mutated)
+    for a, b in zip(oligos, oligos[1:]):
+        assert 18 <= a.target_end - b.target_start <= 25
+    tms = _overlap_tms(designer, mutated, oligos)
+    assert max(tms) - min(tms) <= 5.0
+    assert elapsed_ms < 250.0, f"耗时过长: {elapsed_ms:.1f}ms"

@@ -51,7 +51,7 @@ def load_user_completed_designs(owner_id: Optional[str]) -> List:
     if not owner_id:
         return []
     from app.routes.design_routes import designs_db
-    from app.routes.models import DesignResult, DesignStatus
+    from app.schemas import DesignResult, DesignStatus
     from app.storage import get_design_store
 
     by_id: Dict[str, DesignResult] = {}

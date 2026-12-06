@@ -15,7 +15,8 @@
 | 变窗多参数精修（滑窗枚举同义变体，窗口 CAI + GC 贴近度择优，跳过 5' 区） | `core/codon_optimizer.py`（_sliding_window_refinement） | GeneOptimizer，Raab 2010 (PMCID: PMC2955205) |
 | 合成 oligo 错位交替排列（无完全互补对、片数恒偶） | `core/primer_designer.py` | — |
 | DNAWorks 式 Tm 均一化分片（v2.8.0 起均一化的是相邻片**重叠双链**的 Tm，边界位置与重叠长度 18-25nt 共同作为自由变量；1.2 kb 基因实测极差中位数 1.8-2.6°C，代价是多 2-4 条 oligo） | `core/primer_designer.py`（_tm_homogenize_boundaries） | Hoover & Lubkowski 2002 (NAR, e43) |
-| 交叉杂交审查（3' 端 12mer 与其他 oligo 互补匹配计数，检出告警） | `core/primer_designer.py`（cross_hybridization_count） | Thachuk & Condon 2007 (BIBE) |
+| 交叉杂交主动规避（预建 O(L) 正反互补 12-mer 位置索引，在保持重叠双链 Tm 极差 ≤5°C 前提下通过边界移位与偶数片递增主动避开非重叠片 3' 碰撞，串联重复兜底告警） | `core/primer_designer.py`（`_build_kmer_cross_index` / `_tm_homogenize_boundaries`） | Thachuk & Condon 2007 (BIBE) |
+| 四物种密码子频率表升级至 FDA CoCoPUTs（HIVE-CUTs `Refseq_species.tsv` 基因组基准，最大余数法归一化与 `cocoputs:refseq:<taxid>` 溯源，脚本 `scripts/fetch_cocoputs_tables.py`） | `data/codon_tables/*.yaml`、`app/cache.py`（`CODON_OPT_ALGO="v2.5"`） | Alexaki 2019 (J Mol Biol, CoCoPUTs / HIVE-CUTs) |
 | 综合评分 score (0-100)：CAI 45% + GC 25% + 5' 结构 20% + motif 10% | `core/codon_optimizer.py`（_optimization_score） | — |
 | 排除限制酶位点（密码子优化 avoid_motifs 避让，缓存键纳入） | `app/design_service.py` | — |
 | 引物 Tm 最近邻法（SantaLucia DNA_NN4 + 盐校正，v2.8.0 收敛为单一实现） | `core/primer_designer.py`（Bio.SeqUtils.MeltingTemp.Tm_NN） | SantaLucia 1998 (PNAS) |
@@ -67,30 +68,14 @@
 - **建议方案**：数据格式同 2；评分用负曼哈顿距离并入综合 score；
   综述观察到 CC 与 CAI 中度正相关，可作为 CAI 之外的独立维度
 
-### 5. 合成 oligo 交叉杂交完全规避
+### 5. ~~合成 oligo 交叉杂交完全规避~~ ✅ 已实现（2026-12-06）
 
-- **现状（v2.8.0 后）**：仍只检测告警；`_tm_homogenize_boundaries` 已在 v2.8.0 重写为
-  「边界 + 重叠长度」坐标下降，惩罚项要加在这里（接口未变，建议方案依然成立）
-- **价值**：当前只检测告警；Thachuk & Condon 2007 给出 DP 形式化
-  （最小 oligo 数 + Tm 均一 + 交叉杂交最小化），DFS 2022 实现了
-  <1°C 偏差的搜索剪枝
-- **门槛**：回溯/DP 搜索的实现与耗时中等
-- **建议方案**：在 `_tm_homogenize_boundaries` 的边界移动评分中
-  加入交叉杂交惩罚项，将「告警」升级为「主动规避」
+- **落地实现**：在 `core/primer_designer.py` 预建 O(L) 12-mer 正反互补位置索引（`_build_kmer_cross_index`），在 `_tm_homogenize_boundaries` 接缝评分与 `design_synthesis_oligos` 的 `+2` 片递增循环中优先选择「重叠双链 Tm 极差 ≤5°C 且零 3' 12-mer 交叉杂交」的分片；仅在整段串联重复无法消解时保留告警兜底。
 
-### 6. 密码子使用数据源更新
+### 6. ~~密码子使用数据源更新~~ ✅ 已实现（2026-12-06）
 
-- 现状：`data/codon_tables/*.yaml`（Ecoli K12 / Human / CHO / Yeast）已于 2026-10
-  按 Kazusa 原始 per-thousand 数据重建（终审 A-04，文件内 `data_provenance` 记录来源）
-- 更正（2026-10 核查）：真正滞后的是 **Kazusa**——数据仍停在 GenBank release 160
-  (2007-06)，许多物种条目 CDS 数过少（BMC Bioinformatics 2017, PMCID: PMC5581930）；
-  FDA/HIVE 的 **HIVE-CUTs（CoCoPUTs 系列）持续更新**，应作为校准基准
-  （https://dnahive.fda.gov/dna.cgi?cmd=cuts_main）
-- 2026-02 新增 **Cell Lines CoCoPUTs**（J Mol Biol, PMID 41707750），覆盖
-  HPA/CCLE/COSMIC 细胞系的密码子与密码子对频率——对本项目的 CHO / 人源表达场景
-  比物种级表更贴近实际
-- 可对照 CoCoPUTs 重新导出校准，并考虑补充「基因组级 vs 高表达基因级」两套频率
-  （综述显示两者 CAI 差异显著）
+- **落地实现**：新增可复现校准脚本 `scripts/fetch_cocoputs_tables.py`，基于 FDA HIVE-CUTs / CoCoPUTs `Refseq_species.tsv`（`objId=537`，基因组级：Human 123,938 CDS、CHO 中国仓鼠 82,201 CDS、Yeast 5,983 CDS、E. coli K-12 W3110 8,348 CDS）更新 `data/codon_tables/{Human,CHO,Yeast,Ecoli_K12}.yaml`，按最大余数法保证同义家族占比精确归一至 `1.00`，并递增 `CODON_OPT_ALGO="v2.5"`。
+- **后续可选扩展**：补充「高表达基因子集 vs 全基因组」双模式或引入细胞系级 Cell Lines CoCoPUTs（J Mol Biol 2026, PMID 41707750）。
 
 ## 优先级评估（2026-10）
 

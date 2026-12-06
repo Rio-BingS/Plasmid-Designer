@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { SpreadsheetRow } from '@/api'
 import { validateParsed } from '@/utils/fastaParse'
 
@@ -11,10 +11,26 @@ export interface BatchPreviewRow extends SpreadsheetRow {
 const sequencesText = defineModel<string>('sequencesText', { required: true })
 const sequenceType = defineModel<'amino_acid' | 'dna'>('sequenceType', { required: true })
 
-defineProps<{
+const props = defineProps<{
   parsedSequences: BatchPreviewRow[]
   showParamColumns: boolean
 }>()
+
+function formatExtraParams(p: SpreadsheetRow['params']): string {
+  if (!p) return ''
+  const parts: string[] = []
+  if (p.upstream_flank) parts.push(`5'接头:${p.upstream_flank.slice(0, 8)}${p.upstream_flank.length > 8 ? '…' : ''}`)
+  if (p.downstream_flank) parts.push(`3'接头:${p.downstream_flank.slice(0, 8)}${p.downstream_flank.length > 8 ? '…' : ''}`)
+  if (p.homology_arm !== undefined) parts.push(`臂长:${p.homology_arm}bp`)
+  if (p.homology_arm_5 || p.homology_arm_3) parts.push('自定义臂')
+  if (p.optimize_codons !== undefined) parts.push(`优化:${p.optimize_codons ? '是' : '否'}`)
+  if (p.keep_restriction_sites !== undefined) parts.push(p.keep_restriction_sites ? '保留位点' : '无缝')
+  return parts.join(' / ')
+}
+
+const hasExtraColumns = computed(() =>
+  props.showParamColumns && props.parsedSequences.some((r) => !!formatExtraParams(r.params))
+)
 
 const emit = defineEmits<{
   'file-change': [ev: Event]
@@ -81,6 +97,7 @@ function pickFile() {
             <th v-if="showParamColumns">来源</th>
             <template v-if="showParamColumns">
               <th>载体</th><th>克隆方法</th><th>酶</th><th>排除酶</th>
+              <th v-if="hasExtraColumns">进阶参数</th>
             </template>
             <th></th>
           </tr>
@@ -117,6 +134,7 @@ function pickFile() {
                 }}{{ row.params?.enzyme_3 ? ' / ' + row.params.enzyme_3 : '' }}
               </td>
               <td>{{ (row.params?.exclude_enzymes || []).join('、') || '—' }}</td>
+              <td v-if="hasExtraColumns">{{ formatExtraParams(row.params) || '—' }}</td>
             </template>
             <td>
               <button type="button" class="btn btn-small btn-secondary" @click="emit('remove-row', i)">

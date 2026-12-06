@@ -1,135 +1,117 @@
-# 大肠杆菌（K-12 菌株 W3110）密码子使用频率表（终审 A-04：按 Kazusa 原始值重建）
-# 数据源: Kazusa Codon Usage Database (https://www.kazusa.or.jp/codon/)
-# taxonomy 316407 = E. coli W3110（4332 CDS / 1372057 密码子；原 83333 条目仅 14 CDS 无统计意义）
-# 抓取日期: 2026-10-09；字段: per_thousand = 每千密码子次数, fraction = 同义家族内占比
+# 大肠杆菌（K-12 菌株 W3110）密码子使用频率表（FDA CoCoPUTs RefSeq 基准校准）
+# 数据源: FDA HIVE-CUTs / CoCoPUTs — Refseq_species.tsv (https://dnahive.fda.gov/dna.cgi?cmd=cuts_main)
+# 抓取日期: 2026-12-06；对象 ID: objId=537 (Organelle=genomic)
+# CDS 统计: 8348 CDS / 2613124 密码子 (GC=51.92%)
+# taxonomy 316407 = E. coli K-12 W3110
 
 species: Escherichia coli K-12 (W3110)
 taxonomy_id: 316407
-data_provenance: kazusa:316407 (fetched 2026-10-09, per-thousand originals preserved)
+data_provenance: cocoputs:refseq:316407 (FDA HIVE-CUTs objId=537, 8348 CDS / 2613124 codons, fetched 2026-12-06)
 
 # 苯丙氨酸 Phe (F)
-TTT: 0.57  # per_thousand=22.2
-TTC: 0.43  # per_thousand=16.5
-#   最优: TTT
+TTT: 0.57  # per_thousand=22.26
+TTC: 0.43  # per_thousand=16.58
 
 # 亮氨酸 Leu (L)
-TTA: 0.13  # per_thousand=13.8
-TTG: 0.13  # per_thousand=13.6
-CTT: 0.10  # per_thousand=11.0
-CTC: 0.10  # per_thousand=11.1
-CTA: 0.04  # per_thousand=3.8
-CTG: 0.50  # per_thousand=53.1
-#   最优: CTG
+TTA: 0.13  # per_thousand=13.79
+TTG: 0.13  # per_thousand=13.71
+CTT: 0.10  # per_thousand=11.02
+CTC: 0.10  # per_thousand=11.15
+CTA: 0.04  # per_thousand=3.87
+CTG: 0.50  # per_thousand=53.35
 
 # 异亮氨酸 Ile (I)
-ATT: 0.51  # per_thousand=30.4
-ATC: 0.42  # per_thousand=25.2
-ATA: 0.07  # per_thousand=4.2
-#   最优: ATT
+ATT: 0.51  # per_thousand=30.51
+ATC: 0.42  # per_thousand=25.27
+ATA: 0.07  # per_thousand=4.13
 
 # 甲硫氨酸 Met (M)
-ATG: 1.00  # per_thousand=27.8
+ATG: 1.00  # per_thousand=27.92
 
 # 缬氨酸 Val (V)
-GTT: 0.26  # per_thousand=18.2
-GTC: 0.22  # per_thousand=15.3
-GTA: 0.15  # per_thousand=10.9
-GTG: 0.37  # per_thousand=26.3
-#   最优: GTG
+GTT: 0.26  # per_thousand=18.24
+GTC: 0.22  # per_thousand=15.34
+GTA: 0.15  # per_thousand=10.90
+GTG: 0.37  # per_thousand=26.36
 
 # 丝氨酸 Ser (S)
-TCT: 0.15  # per_thousand=8.4
-TCC: 0.15  # per_thousand=8.6
-TCA: 0.12  # per_thousand=7.0
-TCG: 0.15  # per_thousand=8.9
-AGT: 0.15  # per_thousand=8.7
-AGC: 0.28  # per_thousand=16.1
-#   最优: AGC
+TCT: 0.15  # per_thousand=8.38
+TCC: 0.15  # per_thousand=8.57
+TCA: 0.12  # per_thousand=6.95
+TCG: 0.15  # per_thousand=8.84
+AGT: 0.15  # per_thousand=8.65
+AGC: 0.28  # per_thousand=16.01
 
 # 脯氨酸 Pro (P)
-CCT: 0.16  # per_thousand=7.0
-CCC: 0.12  # per_thousand=5.5
-CCA: 0.19  # per_thousand=8.4
-CCG: 0.53  # per_thousand=23.4
-#   最优: CCG
+CCT: 0.16  # per_thousand=6.97
+CCC: 0.12  # per_thousand=5.41
+CCA: 0.19  # per_thousand=8.44
+CCG: 0.53  # per_thousand=23.44
 
 # 苏氨酸 Thr (T)
-ACT: 0.16  # per_thousand=8.8
-ACC: 0.44  # per_thousand=23.5
-ACA: 0.13  # per_thousand=6.9
-ACG: 0.27  # per_thousand=14.4
-#   最优: ACC
+ACT: 0.16  # per_thousand=8.82
+ACC: 0.44  # per_thousand=23.46
+ACA: 0.13  # per_thousand=6.83
+ACG: 0.27  # per_thousand=14.38
 
 # 丙氨酸 Ala (A)
-GCT: 0.16  # per_thousand=15.2
-GCC: 0.27  # per_thousand=25.7
-GCA: 0.21  # per_thousand=20.1
-GCG: 0.36  # per_thousand=33.9
-#   最优: GCG
+GCT: 0.16  # per_thousand=15.21
+GCC: 0.27  # per_thousand=25.74
+GCA: 0.21  # per_thousand=20.15
+GCG: 0.36  # per_thousand=33.99
 
 # 酪氨酸 Tyr (Y)
-TAT: 0.57  # per_thousand=16.1
-TAC: 0.43  # per_thousand=12.2
-#   最优: TAT
+TAT: 0.57  # per_thousand=16.02
+TAC: 0.43  # per_thousand=12.20
 
 # 终止密码子 (Stop)
-TAA: 0.65  # per_thousand=2.0
-TAG: 0.06  # per_thousand=0.2
-TGA: 0.29  # per_thousand=0.9
+TAA: 0.64  # per_thousand=2.06
+TAG: 0.07  # per_thousand=0.23
+TGA: 0.29  # per_thousand=0.91
 
 # 色氨酸 Trp (W)
-TGG: 1.00  # per_thousand=15.2
+TGG: 1.00  # per_thousand=15.24
 
 # 组氨酸 His (H)
-CAT: 0.57  # per_thousand=13.0
-CAC: 0.43  # per_thousand=9.8
-#   最优: CAT
+CAT: 0.57  # per_thousand=12.88
+CAC: 0.43  # per_thousand=9.69
 
 # 谷氨酰胺 Gln (Q)
-CAA: 0.35  # per_thousand=15.4
-CAG: 0.65  # per_thousand=29.0
-#   最优: CAG
+CAA: 0.35  # per_thousand=15.40
+CAG: 0.65  # per_thousand=28.97
 
 # 天冬酰胺 Asn (N)
-AAT: 0.45  # per_thousand=17.6
-AAC: 0.55  # per_thousand=21.6
-#   最优: AAC
+AAT: 0.45  # per_thousand=17.42
+AAC: 0.55  # per_thousand=21.53
 
 # 赖氨酸 Lys (K)
-AAA: 0.77  # per_thousand=33.6
-AAG: 0.23  # per_thousand=10.3
-#   最优: AAA
+AAA: 0.77  # per_thousand=33.69
+AAG: 0.23  # per_thousand=10.20
 
 # 天冬氨酸 Asp (D)
-GAT: 0.63  # per_thousand=32.2
-GAC: 0.37  # per_thousand=19.1
-#   最优: GAT
+GAT: 0.63  # per_thousand=32.10
+GAC: 0.37  # per_thousand=19.14
 
 # 谷氨酸 Glu (E)
-GAA: 0.69  # per_thousand=39.7
-GAG: 0.31  # per_thousand=18.0
-#   最优: GAA
+GAA: 0.69  # per_thousand=39.82
+GAG: 0.31  # per_thousand=17.86
 
 # 半胱氨酸 Cys (C)
-TGT: 0.44  # per_thousand=5.1
-TGC: 0.56  # per_thousand=6.4
-#   最优: TGC
+TGT: 0.44  # per_thousand=5.10
+TGC: 0.56  # per_thousand=6.42
 
 # 精氨酸 Arg (R)
-CGT: 0.38  # per_thousand=21.0
-CGC: 0.40  # per_thousand=22.3
-CGA: 0.06  # per_thousand=3.5
-CGG: 0.10  # per_thousand=5.4
-AGA: 0.04  # per_thousand=2.0
-AGG: 0.02  # per_thousand=1.1
-#   最优: CGC
+CGT: 0.38  # per_thousand=21.20
+CGC: 0.40  # per_thousand=22.23
+CGA: 0.06  # per_thousand=3.46
+CGG: 0.10  # per_thousand=5.34
+AGA: 0.04  # per_thousand=1.95
+AGG: 0.02  # per_thousand=1.03
 
 # 甘氨酸 Gly (G)
-GGT: 0.34  # per_thousand=24.7
-GGC: 0.41  # per_thousand=29.8
-GGA: 0.11  # per_thousand=7.9
-GGG: 0.15  # per_thousand=11.0
-#   最优: GGC
+GGT: 0.34  # per_thousand=24.83
+GGC: 0.40  # per_thousand=29.74
+GGA: 0.11  # per_thousand=7.76
+GGG: 0.15  # per_thousand=10.94
 
-# 注：optimal_codons 段已移除（与频率行易自相矛盾且加载器不读取，
-# 最优密码子见各家族「最优」注释）
+# 注：optimal_codons 段已移除（与频率行易自相矛盾且加载器不读取）

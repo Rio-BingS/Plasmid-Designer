@@ -94,6 +94,8 @@ export interface DesignRequest {
   /** 自定义 5′/3′ 重组臂（custom_arms 模式） */
   homology_arm_5?: string
   homology_arm_3?: string
+  /** custom_arms 模式下额外生成一对反向 PCR 载体线性化引物（Backbone_F / Backbone_R） */
+  design_backbone_primers?: boolean
   /** Gibson 双酶切线性化时保留连接处的酶切位点（默认 true；关闭 = 无缝连接） */
   keep_restriction_sites?: boolean
   /** 质粒名加载体名前缀（载体名-序列名） */

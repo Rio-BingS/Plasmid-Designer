@@ -68,6 +68,7 @@ const keepRestrictionSites = ref(true)
 // 自定义同源臂（custom_arms）：两条臂按同一方向粘贴，工具自动判取向
 const customArm5 = ref('')
 const customArm3 = ref('')
+const designBackbonePrimers = ref(false)
 // 质粒命名：序列名（默认）或加载体名前缀；预览 = 占位基因跑真实组装画成品构建体
 const vectorNamePrefix = ref(false)
 const preview = ref<RestrictionPreview | null>(null)
@@ -223,6 +224,7 @@ function currentDraft() {
     gibsonLinearization: gibsonLinearization.value,
     customArm5: customArm5.value,
     customArm3: customArm3.value,
+    designBackbonePrimers: designBackbonePrimers.value,
     keepRestrictionSites: keepRestrictionSites.value,
     vectorNamePrefix: vectorNamePrefix.value,
     excludeEnzymes: [...excludeEnzymes.value],
@@ -276,6 +278,7 @@ function applyDraft(d: Record<string, any>) {
     ['double_digest', 'single_site', 'custom_arms'] as const, 'double_digest')
   if (typeof d.customArm5 === 'string') customArm5.value = d.customArm5
   if (typeof d.customArm3 === 'string') customArm3.value = d.customArm3
+  designBackbonePrimers.value = d.designBackbonePrimers === true
   keepRestrictionSites.value = d.keepRestrictionSites !== false
   vectorNamePrefix.value = d.vectorNamePrefix === true
   if (Array.isArray(d.excludeEnzymes)) {
@@ -515,6 +518,7 @@ async function handleSubmit() {
         if (gibsonSite.value) request.gibson_site = gibsonSite.value
       } else {
         request.homology_arm_5 = customArm5.value.trim(); request.homology_arm_3 = customArm3.value.trim()
+        if (designBackbonePrimers.value) request.design_backbone_primers = true
       }
     }
     if (excludeEnzymesApplicable.value && excludeEnzymes.value.length) {
@@ -889,6 +893,10 @@ function loadExample() {
               <label class="form-label">同源臂 ②（顺序无关）</label>
               <input v-model="customArm3" class="form-input" placeholder="粘贴载体同源区序列（15-200bp，正反方向均可）" />
             </div>
+            <label class="checkbox-label trim-start-row">
+              <input v-model="designBackbonePrimers" type="checkbox" />
+              <span>同时产出反向 PCR 载体线性化引物（Backbone_F / Backbone_R，用于直接 PCR 线性化环状载体）</span>
+            </label>
             <p class="hint-text">
               两条臂的填写顺序与粘贴方向都不影响结果（与填两把酶切位点一样）：
               工具按载体位置自动分左右，按启动子方向自动定装配链向——贴反了会

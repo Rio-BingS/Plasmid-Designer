@@ -23,7 +23,7 @@ from app.routes.design_routes import (
     _load,
     _persist,
 )
-from app.routes.models import (
+from app.schemas import (
     BatchDesignRequest,
     BatchDesignStatus,
     BatchProgressResponse,

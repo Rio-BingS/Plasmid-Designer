@@ -169,6 +169,32 @@ def repeat_from_polycall() -> bool:
     return os.environ.get("SANGER_REPEAT_FROM_POLYCALL", "1") != "0"
 
 
+def poly_by_key(pcs: Optional[List[Dict]]) -> Dict[Tuple, Dict]:
+    """按 (base, unit, ref_start) 建 PolyCall 索引（SANGER_REPEAT_FROM_POLYCALL=0 时返回空）"""
+    if not pcs or not repeat_from_polycall():
+        return {}
+    return {(pc.get("base"), pc.get("unit"), pc.get("ref_start")): pc for pc in pcs}
+
+
+def confirmed_poly_indel(v: Dict, by_key: Dict[Tuple, Dict]) -> Tuple[int, int, Optional[Dict]]:
+    """重复区 indel 的 (展示长度 eff_len, 比对原长度 orig_len, 已确证 PolyCall 或 None)。
+
+    当变体绑定的同聚物/重复区 PolyCall 为 COUNT_CONFIRMED 且增减方向一致时，
+    展示长度统一采用多 read 综合计数 abs(PolyCall.delta)（KNOWN_ISSUES #10）。"""
+    orig_len = int(v.get("length") or 1)
+    hp = v.get("homopolymer")
+    if not (hp and by_key and v.get("type") in ("insertion", "deletion")):
+        return orig_len, orig_len, None
+    pc = by_key.get((hp.get("base"), hp.get("unit"), hp.get("start")))
+    if not (pc and pc.get("state") == "COUNT_CONFIRMED"):
+        return orig_len, orig_len, None
+    d = pc.get("delta")
+    eff_len = orig_len
+    if d and (d < 0) == (v["type"] == "deletion"):
+        eff_len = abs(int(d))
+    return eff_len, orig_len, pc
+
+
 def repeat_variant_lines(shown_variants: List[Dict], pcs: Optional[List[Dict]]) -> List[str]:
     """重复区 indel 的重复数变化行（峰图判读行已覆盖的 run 不重复出）"""
     from core.sanger.homopolymer import run_label
@@ -176,8 +202,7 @@ def repeat_variant_lines(shown_variants: List[Dict], pcs: Optional[List[Dict]]) 
     emitted = detail_keys(pcs)
     # 二期 h（SANGER_REPEAT_FROM_POLYCALL，默认开）：重复数与可信度读 PolyCall，
     # 与 poly 行同源；找不到对应 PolyCall（旧存档）时退回变体级 hp
-    by_key = ({(pc.get("base"), pc.get("unit"), pc.get("ref_start")): pc for pc in pcs or []}
-              if repeat_from_polycall() else {})
+    by_key = poly_by_key(pcs)
     out = []
     for v in shown_variants:
         hp = v.get("homopolymer")
@@ -191,27 +216,18 @@ def repeat_variant_lines(shown_variants: List[Dict], pcs: Optional[List[Dict]]) 
         reliable = count_ok(pc) if pc else hp.get("count_reliable", True)
         # 数字只在 PolyCall 已定案计数（COUNT_CONFIRMED）时改读聚合值；其余状态
         # 的 measured/peak 是峰数法估计，与变体观测不同源，仍用变体级数字
-        num_pc = pc if pc and pc.get("state") == "COUNT_CONFIRMED" else None
+        length, orig_len, num_pc = confirmed_poly_indel(v, by_key)
         observed = (num_pc.get("observed") if num_pc and num_pc.get("observed") is not None
                     else hp["observed_repeat_count"])
         rel = ("重复数计数可靠" if reliable
                else "峰压缩区，重复数计数可能不准，建议人工核对峰图")
         peak = hp.get("peak_count")
-        length = int(v.get("length") or 1)
-        if num_pc:
-            pc = num_pc
-            # 同一行内的数字全部同源（PolyCall 聚合多 read），避免「测得 68、
-            # 峰图 69、缺失 38bp」这类自相矛盾
-            if pc.get("peak_measured") is not None:
-                peak = pc["peak_measured"]
-            d = pc.get("delta")
-            if d and (d < 0) == (v["type"] == "deletion"):
-                length = abs(int(d))
+        if num_pc and num_pc.get("peak_measured") is not None:
+            peak = num_pc["peak_measured"]
         if peak is not None:
             rel += f"；峰图独立计数 {peak} 个"
-        orig_len = int(v.get("length") or 1)
         if num_pc and length != orig_len:
-            # 用户 2026-11-18 00:23 选 B：poly 综合计数与比对报出的 indel 长度不同时写明来源
+            # 用户 2026-11-18 00:23 选 B + KNOWN_ISSUES #10 主从统一：与比对报出长度不同时写明来源
             n = len(num_pc.get("per_read") or []) or 1
             rel += (f"；此为综合 {n} 条 read 的 poly 计数，比对报出的是 {orig_len}bp"
                     if n > 1 else f"；此为 poly 计数，比对报出的是 {orig_len}bp")

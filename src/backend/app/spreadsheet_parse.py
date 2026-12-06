@@ -38,12 +38,19 @@ PARAM_HEADER_HINTS: List[Tuple[str, Tuple[str, ...]]] = [
     ("cloning_method", ("克隆方法", "克隆方式", "cloning", "assembly_method")),
     ("insert_source", ("插入来源", "片段来源", "insert_source")),
     ("gibson_linearization", ("线性化", "gibson_linearization", "linearization", "linearization_mode")),
+    ("keep_restriction_sites", ("保留酶切位点", "保留位点", "keep_restriction_sites", "keep_sites")),
     ("exclude_enzymes", ("排除酶切位点", "排除酶", "排除位点", "exclude_enzyme")),
     ("enzyme_5", ("酶1", "酶5", "1'酶", "5'酶", "1′酶", "5′酶", "enzyme_1", "enzyme_5", "enzyme1")),
     ("enzyme_3", ("酶2", "酶3", "2'酶", "3'酶", "2′酶", "3′酶", "enzyme_2", "enzyme_3", "enzyme2")),
     ("enzyme", ("酶", "enzyme")),
     ("insert_direction", ("方向", "insert_direction", "direction")),
     ("target_species", ("目标物种", "物种", "target_species", "species")),
+    ("upstream_flank", ("5'接头", "5′接头", "前置接头", "上游接头", "upstream_flank", "linker_5", "5_linker")),
+    ("downstream_flank", ("3'接头", "3′接头", "尾随接头", "下游接头", "downstream_flank", "linker_3", "3_linker")),
+    ("homology_arm_5", ("5'同源臂", "5′同源臂", "5'重组臂", "5′重组臂", "同源臂1", "同源臂①", "homology_arm_5", "arm_5")),
+    ("homology_arm_3", ("3'同源臂", "3′同源臂", "3'重组臂", "3′重组臂", "同源臂2", "同源臂②", "homology_arm_3", "arm_3")),
+    ("homology_arm", ("同源臂长度", "同源臂长", "homology_arm", "arm_length")),
+    ("optimize_codons", ("密码子优化", "启用优化", "optimize_codons", "codon_opt")),
 ]
 # 允许出现在多个列的参数键（值合并为列表）
 MULTI_COL_PARAM_KEYS = {"exclude_enzymes"}
@@ -87,15 +94,21 @@ VECTOR_SOURCE_ALIASES = {
     "inline": "inline", "自己上传载体": "inline", "自己上传": "inline",
     "上传载体": "inline", "上传": "inline",
 }
+BOOL_TRUE_ALIASES = {"true", "1", "yes", "y", "是", "开启", "启用", "保留"}
+BOOL_FALSE_ALIASES = {"false", "0", "no", "n", "否", "关闭", "禁用", "无缝", "不保留"}
 
 _NAME_CELL_RE = re.compile(r"[\r\n\t]")
 
 # 模板里的示例行：与解析规则同源——用户在模板上直接改，表头/列序不用记。
 # 参数列（C 起）全部可留空 = 继承批量页统一设置
 TEMPLATE_ROWS = [
-    ["序列名", "序列", "载体来源", "载体", "克隆方法", "插入来源", "线性化", "酶1", "酶2", "方向", "目标物种", "排除酶切位点1", "排除酶切位点2"],
-    ["A01-1", "MGEKTKTEKTKTEKTKTEKT", "载体库", "pET-28a", "限制性酶切", "pcr", "", "NdeI", "XhoI", "自动判定", "ecoli", "", ""],
-    ["A01-2", "MGDYKDDDDKGGGG", "自己上传载体", "pET-21a", "gibson", "", "双酶切", "", "", "", "", "EcoRI", "BamHI"],
+    [
+        "序列名", "序列", "载体来源", "载体", "克隆方法", "插入来源", "线性化",
+        "酶1", "酶2", "方向", "目标物种", "排除酶切位点1", "排除酶切位点2",
+        "5'接头", "3'接头", "同源臂长度", "5'同源臂", "3'同源臂", "密码子优化", "保留酶切位点",
+    ],
+    ["A01-1", "MGEKTKTEKTKTEKTKTEKT", "载体库", "pET-28a", "限制性酶切", "pcr", "", "NdeI", "XhoI", "自动判定", "ecoli", "", "", "", "", "", "", "", "", ""],
+    ["A01-2", "MGDYKDDDDKGGGG", "自己上传载体", "pET-21a", "gibson", "", "双酶切", "", "", "", "", "EcoRI", "BamHI", "", "", "", "", "", "", ""],
 ]
 
 # 简单批量模板：只有名称+序列两列（统一参数，无参数列）
@@ -121,7 +134,10 @@ TEMPLATE_GUIDE = [
     ["   酶1/酶2：限制性或 Gibson 双酶切的两个酶，如 NdeI、XhoI（Golden Gate 行必须"],
     ["   在本行填 Type IIS 酶，或在页面上统一选好）；方向：自动判定 / 反向 / 正链 / 负链；"],
     ["   目标物种：ecoli / human / yeast / cho；排除酶切位点：优化序列时要避开"],
-    ["   的限制酶（可填两列，仅氨基酸输入且启用密码子优化时生效）。"],
+    ["   的限制酶（可填两列，仅氨基酸输入且启用密码子优化时生效）；"],
+    ["   5'接头 / 3'接头：固定 DNA 接头（如 Kozak GCCACC，不参与密码子优化）；"],
+    ["   同源臂长度：15-40（Gibson）；5'同源臂 / 3'同源臂：自定义重组臂序列（15-200bp）；"],
+    ["   密码子优化：是 / 否；保留酶切位点：是 / 否（Gibson 双酶切，否 = 无缝连接）。"],
     ["4. 行数上限 200（批量设计单次最多 100 条）；序列列不要混入编号、备注等文本。"],
     ["5. 也支持 CSV/TSV：另存为 CSV 时请用 UTF-8 或 GBK 编码（Excel 中文环境默认可直接上传）。"],
     ["6. 填好后回到批量设计页（复杂批量模式）上传本文件，在预览表里核对名称与参数后提交。"],
@@ -171,7 +187,8 @@ def generate_template_xlsx(variant: str = "complex") -> bytes:
     ws.column_dimensions["A"].width = 24
     ws.column_dimensions["B"].width = 60
     if variant != "simple":
-        for col in ("C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"):
+        for col in ("C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+                    "N", "O", "P", "Q", "R", "S", "T"):
             ws.column_dimensions[col].width = 14
     guide = wb.create_sheet("填写说明")
     for row in guide_rows:
@@ -251,7 +268,10 @@ def _find_columns(header: List[str]) -> Tuple[Optional[int], Optional[int],
     name_col = seq_col = None
     param_cols: Dict[str, object] = {}
     used: set = set()
-    non_seq_exact = {"序列名", "序列名称", "基因名", "基因名称", "seqname", "sequencename", "genename"}
+    non_seq_exact = {
+        "序列名", "序列名称", "基因名", "基因名称", "seqname", "sequencename", "genename",
+        "接头", "侧翼", "同源臂", "重组臂", "flank", "linker", "arm",
+    }
     exact_name_hints = {_norm(h) for h in NAME_HEADER_HINTS}
     exact_seq_hints = {_norm(h) for h in SEQ_HEADER_HINTS}
     # 第一遍：优先精确匹配表头（防止前置 ID 列抢占后让「序列名」误入 seq_col）
@@ -304,8 +324,8 @@ def _find_columns(header: List[str]) -> Tuple[Optional[int], Optional[int],
     return name_col, seq_col, param_cols
 
 
-def _normalize_param(key: str, value: str) -> str:
-    """Excel 参数值 → 标准枚举字符串；查不到不猜，报错列出合法值。
+def _normalize_param(key: str, value: str):
+    """Excel 参数值 → 标准枚举/标量；查不到不猜，报错列出合法值。
 
     酶名/载体名/物种只做大小写归一（合法性由后续校验器/载体库判定）。"""
     v = value.strip().lower().replace(" ", "")
@@ -324,6 +344,23 @@ def _normalize_param(key: str, value: str) -> str:
     elif key == "vector_source":
         table, label = VECTOR_SOURCE_ALIASES, "载体来源"
         legal = "载体库 / 自己上传载体"
+    elif key in ("optimize_codons", "keep_restriction_sites"):
+        label = "密码子优化" if key == "optimize_codons" else "保留酶切位点"
+        if v in BOOL_TRUE_ALIASES:
+            return True
+        if v in BOOL_FALSE_ALIASES:
+            return False
+        raise ValueError(f"{label}「{value}」无法识别，可用值：是 / 否（或 true / false）")
+    elif key == "homology_arm":
+        try:
+            arm_len = int(value.strip())
+        except ValueError as exc:
+            raise ValueError(f"同源臂长度「{value}」不是有效整数（范围 15–40 bp）") from exc
+        if not (15 <= arm_len <= 40):
+            raise ValueError(f"同源臂长度「{arm_len}」超出范围（须在 15–40 bp 之间）")
+        return arm_len
+    elif key in ("upstream_flank", "downstream_flank", "homology_arm_5", "homology_arm_3"):
+        return re.sub(r"\s+", "", value).upper()
     elif key in ("enzyme", "enzyme_5", "enzyme_3"):
         # 酶名归一到规范拼写（ndei → NdeI）：Bio.Restriction 查找大小写
         # 敏感，Excel 里的小写/全大写酶名曾让该行报「未知限制酶」。

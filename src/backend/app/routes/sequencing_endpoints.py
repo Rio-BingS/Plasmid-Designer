@@ -29,14 +29,15 @@ from app.design_service import _vector_is_circular
 from app.filename import content_disposition
 from app.routes import sequencing_routes
 from app.routes.sequencing_routes import (
-    _ANALYSES, _STORE_LOCK,
+    _ANALYSES, _PENDING_PERSIST_IDS, _STORE_LOCK,
     _aget_analysis, _analyze_endpoint, _batch_pipeline, _batch_pipeline_deferred,
     _discard_pending_persists, _persist_records, _persist_slot,
     parse_poly_thresholds_form, _batch_read_limits_for,
     _can_access, _heavy_slot, _read_batch_uploads, _read_limited, _reference_circular,
     _request_access_token, _run_heavy, _sweep_expired, _sweep_reports, _summary,
-    _token_hash_matches, parse_zone_form, parse_reference_topology,
+    _token_hash_matches, parse_zone_form,
 )
+from core.sanger.reference_parser import parse_reference_topology
 # 上限常量经模块属性访问（而非按值 import）：测试 monkeypatch
 # sequencing_routes.MAX_... 时端点级检查同步生效，避免双真相源
 
@@ -354,7 +355,7 @@ async def analyze_design_sequencing(
 ):
     """上传 AB1 文件，对设计结果（构建体序列）做全自动测序验证"""
     from app.routes.design_routes import _ensure_design_access, _load
-    from app.routes.models import DesignStatus
+    from app.schemas import DesignStatus
 
     zone = parse_zone_form(reliable_zone)
     poly_th = parse_poly_thresholds_form(poly_thresholds)
@@ -765,6 +766,7 @@ async def delete_analysis(analysis_id: str, request: Request,
         raise HTTPException(status_code=403, detail="无权访问该分析记录")
     with _STORE_LOCK:  # 终审 C-07
         _ANALYSES.pop(analysis_id, None)
+        _PENDING_PERSIST_IDS.discard(analysis_id)
     await run_in_threadpool(sequencing_store.delete_record, analysis_id)
     return {"deleted": True, "analysis_id": analysis_id}
 
@@ -798,6 +800,7 @@ async def batch_delete_analyses(body: BatchDeleteAnalysesRequest, request: Reque
             with _STORE_LOCK:
                 for aid in allowed:
                     _ANALYSES.pop(aid, None)
+                    _PENDING_PERSIST_IDS.discard(aid)
             sequencing_store.delete_records(allowed)
         return allowed, failed
 

@@ -68,19 +68,21 @@ from core.genbank_format import (
 )
 from app.filename import sanitize_filename
 from core.sanger.batch import (
-    REF_EXTS, READ_EXTS, match_clone_files, norm_stem, open_excel_for_write,
+    REF_EXTS, READ_EXTS, norm_stem, open_excel_for_write,
     parse_excel, rows_have_clones,
 )
-from core.sanger.coverage import mark_unverified_bases, _mask_uncovered  # noqa: F401  (历史引用兼容)
+from core.sanger.clone_match import match_clone_files
+from core.sanger.coverage import mark_unverified_bases, _mask_uncovered  # noqa: F401  (测试桩与共识导出共用)
 from app.sequencing_summary import summarize
 from core.sanger import review
-from core.sanger.pipeline import analyze, build_verdict  # noqa: F401
+from core.sanger.pipeline import analyze
 from core.sanger.judge import rejudge
-from core.sanger.polycall import (COUNT_CONFIRMED, CONFLICTING, LEGACY_VERDICT,
-                                  UNDETERMINABLE, poly_calls_of)
+from core.sanger.polycall import (
+    COUNT_CONFIRMED, DEFICIT_SUSPECTED, CONFLICTING,
+    UNDETERMINABLE, poly_calls_of,
+)
 from core.sanger.decompose import decompose_and_annotate
 from core.sanger.reliable_zone import ZoneParams
-from core.sanger.reference_parser import parse_reference_topology
 
 
 def parse_zone_form(text: Optional[str]) -> Optional[ZoneParams]:
@@ -478,6 +480,11 @@ def _persist_records(records: List[Dict]) -> None:
     """将已写入内存缓存的分析记录持久化落库（含峰图压缩与范围记忆），并在完成后恢复容量水位。"""
     for record in records:
         aid = record.get("analysis_id")
+        if aid:
+            with _STORE_LOCK:
+                # 若待落库期间记录已被显式删除或删户清除（移出了 _PENDING_PERSIST_IDS 且不在 _ANALYSES），跳过落库防孤儿行复活
+                if aid not in _PENDING_PERSIST_IDS and aid not in _ANALYSES:
+                    continue
         try:
             sequencing_store.persist_record(record)
             _vd_scope = (record.get("verdict") or {}).get("scope") or {}
@@ -489,6 +496,23 @@ def _persist_records(records: List[Dict]) -> None:
                 with _STORE_LOCK:
                     _PENDING_PERSIST_IDS.discard(aid)
                     _enforce_caps_locked()
+
+
+def purge_owner_cache(owner_id: str) -> int:
+    """删户级联清理：移除该用户名下的内存测序分析记录、磁盘整理包与分块上传会话（KNOWN_ISSUES #16）。"""
+    if not owner_id:
+        return 0
+    removed = 0
+    with _STORE_LOCK:
+        victim_ids = [aid for aid, rec in _ANALYSES.items() if rec.get("owner_id") == owner_id]
+        for aid in victim_ids:
+            _ANALYSES.pop(aid, None)
+            _PENDING_PERSIST_IDS.discard(aid)
+            removed += 1
+    removed += batch_report_store.delete_by_owner(owner_id)
+    from app import sequencing_upload_sessions
+    removed += sequencing_upload_sessions.delete_by_owner(owner_id)
+    return removed
 
 
 def _discard_pending_persists(records: List[Dict]) -> None:
@@ -1016,22 +1040,22 @@ def _render_consensus_export(record: Dict, analysis_id: str, format: str,
         ref_spans = list(segs)
 
     if format.lower() == "genbank":
-        # poly run 判读注释（Step B verdict）：确证的重复区写入确认注释，
+        # poly run 判读注释（S5 PolyCall）：确证的重复区写入确认注释，
         # 矛盾/不可判定的显式标注——导出物脱离本系统后仍能自证判读状态
         verdict_note = {
-            "accepted": "重复数确证 {obs} 个（峰图互证一致{joint}）",
-            "deficit_observed": "可见缺失证据，实测约 {obs} 个（以峰图为准，计数不确证）",
-            "contradictory": "可分辨 read 计数互证矛盾，重复数不可信",
-            "undetermined": "峰合并不可判读，重复数不可判定（宽度法估计 {est} 个）",
+            COUNT_CONFIRMED: "重复数确证 {obs} 个（峰图互证一致{joint}）",
+            DEFICIT_SUSPECTED: "可见缺失证据，实测约 {obs} 个（以峰图为准，计数不确证）",
+            CONFLICTING: "可分辨 read 计数互证矛盾，重复数不可信",
+            UNDETERMINABLE: "峰合并不可判读，重复数不可判定（宽度法估计 {est} 个）",
         }
         feats: List[str] = []
         # S5：只读 PolyCall（旧存档由 homopolymers 即时转换）
         for pc in poly_calls_of(record):
-            vt = LEGACY_VERDICT.get(pc["state"])
-            if pc.get("tier") != "poly" or vt not in verdict_note:
+            st_code = pc.get("state")
+            if pc.get("tier") != "poly" or st_code not in verdict_note:
                 continue
             label = f"poly({pc['base']})" if pc.get("base") else "repeat"
-            txt = verdict_note[vt].format(
+            txt = verdict_note[st_code].format(
                 obs=pc.get("observed"),
                 joint="；联合覆盖拼接" if "JOINT_COVERAGE" in (pc.get("reasons") or []) else "",
                 est=pc.get("width_est"),

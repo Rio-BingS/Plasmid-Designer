@@ -63,59 +63,45 @@ from core.sanger.reliable_zone import (
     zone_text,
 )
 
-# 同聚物判读簇已迁至 core/sanger/homopolymer.py（纯搬运）；此处 re-export
-# 维持既有导入路径（tests / app.sequencing_report 均从 pipeline 取名）
+# 同聚物判读簇已迁至 core/sanger/homopolymer.py；仅保留单测与内部调用仍在使用的符号
 from core.sanger.homopolymer import (  # noqa: F401
-    CROSS_CHECK_MIN_Q, CROSS_CLEAN_HALF, CROSS_CORE_HALF, CROSS_REGION_HALF,
-    CROSS_REGION_HQ_FRAC, CROSS_REGION_MEAN_Q, CROSS_REGION_MIN_COLS,
-    HOMOPOLYMER_MIN, POLY_COMPRESSION_RATIO, POLY_MIN_UNITS, POLY_OBSERVE_MIN,
-    POLY_PEAK_HEIGHT_RATIO,
-    _circ_len, _ANCHOR_RANK, _COMPLEMENT, _aligned_run_window,
+    CROSS_CHECK_MIN_Q, POLY_COMPRESSION_RATIO,
+    _circ_len, _COMPLEMENT, _aligned_run_window,
     _anchor_quality, _anchor_verdict_for_read, _annotate_homopolymer,
     _clean_cover_reads, _clean_cover_reads_sub, _corroborate_mixed,
     _poly_peak_amplitude_ratio,
-    _poly_peak_count, _read_ref_maps, _read_run_verdict, _region_ok,
-    _unit_run, _overlapping_run, collect_post_poly_dropouts, find_homopolymers,
+    _poly_peak_count, _read_ref_maps, _read_run_verdict,
+    collect_post_poly_dropouts, find_homopolymers,
     find_repeat_runs, mixed_sample_confirmed,
-    pos_ranges_str, region_quality_text, run_label,
+    pos_ranges_str, run_label,
 )
 from core.sanger.resolved_regions import (
     build_resolved_regions, scattered_pending_lines,
 )
 from core.sanger.judge import compose_conclusion, judge
-from core.sanger.verdict import build_verdict  # noqa: F401  兼容旧导入（sequencing_routes 等）
-from core.sanger.scope import coerce_scope  # goal v3 W1：scope 入参归一
+from core.sanger.verdict import build_verdict  # noqa: F401  测试桩锚点
 from core.sanger.refprofile import build_reference_profile  # S0a 参考画像
 from core.sanger import stage_cache  # 步骤 6：按阶段缓存（默认关）
-from core.sanger.params import (  # noqa: F401  步骤 6：参数按阶段集中（re-export 旧名）
-    DEGRADED_READ_SHARE, END_MARGIN, MIN_TRIM_Q, MIN_WINDOW, MIXED_PEAK_RATIO,
-    MIXED_SCATTERED_MIN, MIXED_WIDESPREAD_MIN, PARTIAL_ALIGN_RATIO,
-    PULLUP_HEIGHT_FACTOR, PULLUP_MAX_RATIO,
+from core.sanger.params import (
+    DEGRADED_READ_SHARE, END_MARGIN, MIN_TRIM_Q, MIN_WINDOW, PARTIAL_ALIGN_RATIO,
 )
 from core.sanger.readmap import ReadRefMap
 from core.sanger.mixed_call import collect_mixed_variants
-from core.sanger.coverage import compute_coverage
-# 覆盖缺口与区间文本已迁至 core/sanger/coverage.py（T3 拆分，尺寸预算）；
-# 此处 re-export 维持既有导入路径
 from core.sanger.coverage import (  # noqa: F401
-    _coverage_gaps, _coverage_ranges_text, _gap_span_text,
-    expected_ranges,
+    _coverage_gaps, _gap_span_text, compute_coverage, expected_ranges,
 )
 
-# 证据三态与结论资格门已迁至 core/sanger/evidence.py（T1 拆分，尺寸预算）；
-# 此处 re-export 维持既有导入路径（tests / app 层仍从 pipeline 取名）
+# 证据三态与结论资格门已迁至 core/sanger/evidence.py；保留单测与本模块实际使用项
 from core.sanger.evidence import (  # noqa: F401
-    _IUPAC_MERGE, _collect_unresolved_sites, _conclusion_summary,
-    _insertion_peak_ratio, _iupac_merge,
-    low_confidence_cause,
-    _variant_peak_evidence, _variant_reason_codes,
+    _collect_unresolved_sites, _conclusion_summary, _iupac_merge,
+    low_confidence_cause, _variant_peak_evidence, _variant_reason_codes,
     attach_evidence_by_read, covering_not_supporting, variant_type_text,
 )
 
 TRACY_BIN = os.environ.get("TRACY_BIN", "tracy")
 # 结果口径版本（goal_sanger_full_fix_v2 §2）：写入每次分析 result["algo_version"]，
 # 任何改变结论口径的提交都要递增并在 HANDOVER §2 登记
-SANGER_ALGO_VERSION = "v18"  # v18: 2026-12-03 重叠区相邻(±5bp)不一致单 read indel 互检分歧降为 unresolved（overlap_discordance），不再双双确证判 ✗（xr1b）；v17: 2026-11-12 二期 ReadCall——read 级套峰判定（全程/某点后/局部，readcall.py），套峰段内差异与 split-read 断点不作确证、不逐位记 mixed_variant；单条 read 套峰报 seq_overlap_peaks 待定，不同 read 同区段套峰才报 mixed_template 疑似混合模板；SANGER_READ_MIXED_CALL=0 回旧口径；v16: 2026-11-10 v3.2 回归修复——可信区分核心区(≤700)/尾端扩展区(计覆盖、单 read 不确证、双峰不计分级)、单 read 区外低置信、未决差异按分区进待核或只列出、孤立双峰按 AF 0.23 分流、低丰度双峰须 2 read 印证、删 mutual_support、ORF ≤12bp 同框校正；v15: goal v3.1——峰形门控（peak_shape）、复核队列三级聚合+结论行预算、头行唯一来源 verdict.headline、indel 双坐标(左对齐+HGVS 3′)+consequence、范围记忆按用户隔离；v14: goal v3 W10——scope 来源推断 infer_scope（design_insert/filename_match）、parse-reference 预设、Form scope、批量「验证范围」列；v13: W9——resolve_auto 参考名×read 名歧义判别、显式选择未去重（嵌套可选/重名报错）、变体 coords 双坐标（质粒+c./p.）
+SANGER_ALGO_VERSION = "v19"  # v19: 2026-12-06 同聚物 COUNT_CONFIRMED 变体主行 indel 长度与 poly 子行 abs(PolyCall.delta) 对齐并括注比对长度（KNOWN_ISSUES #10）；v18: 2026-12-03 重叠区相邻(±5bp)不一致单 read indel 互检分歧降为 unresolved（overlap_discordance），不再双双确证判 ✗（xr1b）；v17: 2026-11-12 二期 ReadCall——read 级套峰判定（全程/某点后/局部，readcall.py），套峰段内差异与 split-read 断点不作确证、不逐位记 mixed_variant；单条 read 套峰报 seq_overlap_peaks 待定，不同 read 同区段套峰才报 mixed_template 疑似混合模板；SANGER_READ_MIXED_CALL=0 回旧口径；v16: 2026-11-10 v3.2 回归修复——可信区分核心区(≤700)/尾端扩展区(计覆盖、单 read 不确证、双峰不计分级)、单 read 区外低置信、未决差异按分区进待核或只列出、孤立双峰按 AF 0.23 分流、低丰度双峰须 2 read 印证、删 mutual_support、ORF ≤12bp 同框校正；v15: goal v3.1——峰形门控（peak_shape）、复核队列三级聚合+结论行预算、头行唯一来源 verdict.headline、indel 双坐标(左对齐+HGVS 3′)+consequence、范围记忆按用户隔离；v14: goal v3 W10——scope 来源推断 infer_scope（design_insert/filename_match）、parse-reference 预设、Form scope、批量「验证范围」列；v13: W9——resolve_auto 参考名×read 名歧义判别、显式选择未去重（嵌套可选/重名报错）、变体 coords 双坐标（质粒+c./p.）
 # tracy basecall -f json 的 primarySeq/secondarySeq 字段自 v0.3.10 起已稳定
 # （gear-genomics/tracy src/json.h）；更早版本或无法解析的输出只用 primary
 TRACY_JSON_MIN_VERSION = (0, 3, 10)
@@ -313,20 +299,15 @@ def _trim_span_mask(quality: List[int], min_q: int) -> Tuple[int, int]:
 # pipeline 取名）；MIXED_* 绝对计数常量退役——判定改走证据形态学（详见
 # mixed_model 模块注），常量仅作历史兼容保留。
 from core.sanger.mixed_model import (  # noqa: F401
-    MixedParams, classify_mixed as _classify_mixed,
+    classify_mixed as _classify_mixed,
     detect_and_classify, detect_mixed_detail as _detect_mixed_detail,
     detect_mixed_positions as _detect_mixed_positions,
     load_params as load_mixed_params,
-    _tracy_mixed_corroboration,
 )
 
 
-# tracy decompose 解析与等位判读迁 core/sanger/decompose.py（goal T10；
-# A 3.6：产物是 json/align1/align2，旧 fasta 后缀恒空）。此处 re-export
-# 维持既有导入路径（app.routes 从 pipeline 取名）
-from core.sanger.decompose import (  # noqa: F401
-    try_tracy_decompose, decompose_and_annotate,
-)
+# tracy decompose 解析与等位判读在 core/sanger/decompose.py
+from core.sanger.decompose import try_tracy_decompose
 _try_tracy_decompose = try_tracy_decompose  # 公开化前的私有名（历史引用兼容）
 # X4 拆分后保留旧名（decompose / 测试按此导入）；实现在 indel_norm
 _normalize_indel = indel_norm.normalize_left
@@ -2097,7 +2078,7 @@ def _build_conclusion(
         # 疑似混合样品影响整份判读，紧跟首行（⚠ 汇总行 + ↳ 逐 read 明细）
         lines.extend(mixed_lines)
         lines.extend(mixed_signal_lines)
-        severity_tagged = render_site.severity_lines(shown_variants)
+        severity_tagged = render_site.severity_lines(shown_variants, poly_calls)
         lines.extend(text for text, _kind in severity_tagged)
         # CDS 结论紧随其后（整段编码区有没有问题是第一信息，此前重构时遗漏）
         lines.extend(cds_lines)
@@ -2564,17 +2545,16 @@ def analyze(
                 f"{r['filename']}：PCON 质量值缺失/全 0，已按峰型估 Q"
                 "（quality_source=peak_estimate），置信口径相应保守")
 
-    # S4 SiteCall 影子双跑（重构一期 strangler）：唯一判定表从结构化事实
-    # 重算位点结论，与旧路径写出的 status/confidence/action 比对，不一致只
-    # 记日志、不改结果。SANGER_SITECALL_SHADOW=1 时把 site_calls 挂进结果
-    # 备查（默认不挂，避免结果体积翻倍）；任何出口都还不消费它
-    _site_calls = build_site_calls(variants, mixed_variants)
-    _sc_diffs = dual_run_diffs(variants, mixed_variants, _site_calls)
-    if _sc_diffs:
-        logger.warning("SiteCall 双跑不一致 %d 处，首条 %s",
-                       len(_sc_diffs), _sc_diffs[0])
-    _shadow = ({"site_calls": _site_calls, "site_call_diffs": _sc_diffs}
-               if os.environ.get("SANGER_SITECALL_SHADOW") == "1" else {})
+    # S4 SiteCall 已成为正式唯一判定方（二期收口）；双跑一致性已由 test_sanger_sitecall
+    # 锁定，生产路径仅在显式开启 SANGER_SITECALL_SHADOW=1 调试时才附带构建与校验（KNOWN_ISSUES #21）
+    _shadow = {}
+    if os.environ.get("SANGER_SITECALL_SHADOW") == "1":
+        _site_calls = build_site_calls(variants, mixed_variants)
+        _sc_diffs = dual_run_diffs(variants, mixed_variants, _site_calls)
+        if _sc_diffs:
+            logger.warning("SiteCall 双跑不一致 %d 处，首条 %s",
+                           len(_sc_diffs), _sc_diffs[0])
+        _shadow = {"site_calls": _site_calls, "site_call_diffs": _sc_diffs}
 
     return {
         **_shadow,

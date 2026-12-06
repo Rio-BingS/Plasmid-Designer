@@ -36,10 +36,10 @@ from core.sanger.batch import squash_name
 # 报告里 poly 结构的名称与峰图判读短语与网页卡共用同一实现（同一事件在
 # 网页、结论文本、整理包报告里说法一致，避免各写各的）
 from core.sanger import render_poly
+from core.sanger.homopolymer import pos_ranges_str, run_label
+from core.sanger.params import END_MARGIN
 from core.sanger.polycall import count_ok as poly_count_ok, poly_calls_of
-from core.sanger.pipeline import (END_MARGIN,
-                                  pos_ranges_str, run_label,
-                                  alignment_span_text)
+from core.sanger.pipeline import alignment_span_text
 
 ZIP_ROOT = "测序整理"
 
@@ -323,15 +323,28 @@ def _group_report_md(item: Dict, record: Optional[Dict], copied: List[Dict],
             lines += ["重复区 indel（重复数变化）：", "",
                       "| 位置 | 类型 | 变化 | 所在结构 | 重复数（参考→测得） | 置信度 |",
                       "|---|---|---|---|---|---|"]
+            by_key = render_poly.poly_by_key(poly_calls_of(record))
             for v in repeat_indels:
                 hp = v["homopolymer"]
                 kind = "插入" if v["type"] == "insertion" else "缺失"
                 conf = {"high": "高", "medium": "中", "low": "低"}.get(
                     v.get("confidence"), v.get("confidence"))
+                eff_len, orig_len, num_pc = render_poly.confirmed_poly_indel(v, by_key)
+                obs_rep = (num_pc.get("observed")
+                           if num_pc and num_pc.get("observed") is not None
+                           else hp["observed_repeat_count"])
+                if v["type"] == "deletion":
+                    chg = (f"Δ{eff_len}bp"
+                           if eff_len == orig_len
+                           else f"Δ{eff_len}bp（比对报 {orig_len}bp）")
+                elif eff_len != orig_len:
+                    chg = f"+{eff_len}bp（比对报 {orig_len}bp）"
+                else:
+                    chg = _fmt_change(v)
                 lines.append(_md_row(
-                    v['ref_pos'], kind, _fmt_change(v),
+                    v['ref_pos'], kind, chg,
                     f"{run_label(hp)} {hp['start']}-{hp['end']}",
-                    f"{hp['ref_repeat_count']}→{hp['observed_repeat_count']}", conf))
+                    f"{hp['ref_repeat_count']}→{obs_rep}", conf))
             lines.append("")
     # 双峰（疑似混合）检测：次级峰 >30% 的位点计为双峰位点（已剔除 poly 滑移
     # 伪影与饱和峰拖影），read 级分级——widespread 提示混有第二种质粒

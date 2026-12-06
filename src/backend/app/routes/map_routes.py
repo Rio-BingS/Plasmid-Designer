@@ -36,17 +36,17 @@ from starlette.datastructures import UploadFile
 
 from app.cache import cache
 from app.filename import content_disposition, sanitize_filename
-from app.routes.models import (
+from app.schemas import (
     MAP_MAX_ENZYMES, MAP_MAX_FEATURES, MAP_MAX_LENGTH,
     MAP_MAX_UPLOAD_BYTES, MAP_MAX_UPLOAD_MB,
     MapDocument, MapFeature, MapPrimer,
 )
+from core.enzyme_sites import enzyme_detail, enzyme_sets, suppliers
 from core.plasmid_map import (
     MapParseError, document_from_record, parse_file, parse_text,
 )
 from core.plasmid_map.annotate import library_version
 from core.plasmid_map.document import build_document
-from core.plasmid_map.enzymes import enzyme_detail, enzyme_sets, suppliers
 from core.plasmid_map.genbank import document_to_genbank
 from core.plasmid_map.ncbi import fetch_genbank_text, normalize_accession
 from core.plasmid_map.parsers import clean_sequence

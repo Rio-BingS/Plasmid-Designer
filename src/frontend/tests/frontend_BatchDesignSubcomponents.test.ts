@@ -45,7 +45,18 @@ describe('BatchDesign 拆分子组件契约', () => {
         sequencesText: '>G1\nMKLVAGST',
         sequenceType: 'amino_acid',
         parsedSequences: [
-          { name: 'G1', sequence: 'MKLVAGST', fromSheet: true, params: { vector: 'pET-28a', vector_source: 'library' } },
+          {
+            name: 'G1',
+            sequence: 'MKLVAGST',
+            fromSheet: true,
+            params: {
+              vector: 'pET-28a',
+              vector_source: 'library',
+              upstream_flank: 'GCCACC',
+              homology_arm: 25,
+              keep_restriction_sites: false,
+            },
+          },
           { name: 'Bad', sequence: '1234', fromSheet: false },
         ],
         showParamColumns: true,
@@ -53,6 +64,10 @@ describe('BatchDesign 拆分子组件契约', () => {
     })
     expect(wrapper.findAll('.preview-table tbody tr')).toHaveLength(2)
     expect(wrapper.find('.row-invalid .bad').text()).toBe('字符不合法')
+    expect(wrapper.text()).toContain('进阶参数')
+    expect(wrapper.text()).toContain("5'接头:GCCACC")
+    expect(wrapper.text()).toContain('臂长:25bp')
+    expect(wrapper.text()).toContain('无缝')
 
     await wrapper.find('.name-input').setValue('RenamedG1')
     expect(wrapper.emitted('name-edit')?.[0]).toEqual([0, 'RenamedG1'])
@@ -97,6 +112,7 @@ describe('BatchDesign 拆分子组件契约', () => {
     })
     expect(wrapper.find('.synth-params').exists()).toBe(true)
     expect(wrapper.text()).toContain('5′ 重组臂序列')
+    expect(wrapper.text()).toContain('同时产出反向 PCR 载体线性化引物')
   })
 
   it('BatchProgressSection 展示完成卡片、汇总报告与下载动作', async () => {

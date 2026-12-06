@@ -478,6 +478,18 @@ def delete(sid: str) -> None:
     _remove_dir(sid)
 
 
+def delete_by_owner(owner_id: str) -> int:
+    """按属主删除分块上传会话目录（删户级联清理用），返回删除目录数。"""
+    if not owner_id:
+        return 0
+    removed = 0
+    for meta in _iter_metas():
+        if meta.get("owner_id") == owner_id and meta.get("id"):
+            _remove_dir(meta["id"])
+            removed += 1
+    return removed
+
+
 def public_view(meta: Dict) -> Dict:
     return {
         "session_id": meta["id"],

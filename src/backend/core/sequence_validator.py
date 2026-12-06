@@ -310,9 +310,9 @@ def analyze_sequence_composition(sequence: str) -> Dict:
 def predict_tm(sequence: str) -> float:
     """预测熔解温度（°C）。
 
-    与引物设计共用同一个最近邻实现（core.primer_designer.calculate_tm），
+    与引物设计共用同一个最近邻实现（core.primer_base.calculate_tm），
     不再另写一份经验公式，避免两处结果互相矛盾。
     """
-    from core.primer_designer import calculate_tm
+    from core.primer_base import calculate_tm
 
     return calculate_tm(sequence)

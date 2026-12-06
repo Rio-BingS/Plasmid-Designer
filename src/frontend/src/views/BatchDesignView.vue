@@ -172,6 +172,7 @@ const targetSpecies = ref('ecoli')
 const gcMin = ref(40)
 const gcMax = ref(60)
 const homologyArm = ref(20)
+const designBackbonePrimers = ref(false)
 const oligoLengthMin = ref(40)
 const oligoLengthMax = ref(80)
 const overlapLength = ref(20)
@@ -246,7 +247,9 @@ async function handleSubmit() {
   if (cloningMethod.value === 'golden_gate' && !enzyme.value.trim()) {
     error.value = '请选择 Golden Gate 使用的 Type IIS 酶'; return
   }
-  if (isArmsMode.value && (!homologyArm5.value.trim() || !homologyArm3.value.trim())) {
+  const allRowsOverrideArms = designMode.value === 'complex'
+    && parsedSequences.value.every((r) => !!(r.params?.homology_arm_5 && r.params?.homology_arm_3))
+  if (isArmsMode.value && !allRowsOverrideArms && (!homologyArm5.value.trim() || !homologyArm3.value.trim())) {
     error.value = '自定义同源臂模式需填写两条重组臂序列'; return
   }
   const allRowsOverrideVector = designMode.value === 'complex'
@@ -298,6 +301,7 @@ async function handleSubmit() {
         } : {}),
         ...(gibsonLinearization.value === 'custom_arms' ? {
           homology_arm_5: homologyArm5.value, homology_arm_3: homologyArm3.value,
+          ...(designBackbonePrimers.value ? { design_backbone_primers: true } : {}),
         } : {}),
       } : {}),
       ...(cloningMethod.value === 'restriction' ? { enzyme_5: enzyme5.value, enzyme_3: enzyme3.value } : {}),
@@ -528,6 +532,7 @@ onUnmounted(() => {
         v-model:homology-arm="homologyArm"
         v-model:homology-arm5="homologyArm5"
         v-model:homology-arm3="homologyArm3"
+        v-model:design-backbone-primers="designBackbonePrimers"
         v-model:keep-restriction-sites="keepRestrictionSites"
         v-model:enzyme5="enzyme5"
         v-model:enzyme3="enzyme3"

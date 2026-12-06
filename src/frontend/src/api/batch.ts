@@ -88,6 +88,14 @@ export interface SpreadsheetRow {
     species?: string
     /** 排除酶切位点（多列合并） */
     exclude_enzymes?: string[]
+    upstream_flank?: string
+    downstream_flank?: string
+    homology_arm?: number
+    homology_arm_5?: string
+    homology_arm_3?: string
+    optimize_codons?: boolean
+    keep_restriction_sites?: boolean
+    design_backbone_primers?: boolean
   }
 }
 

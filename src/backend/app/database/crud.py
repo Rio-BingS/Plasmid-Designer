@@ -10,9 +10,10 @@ import uuid
 from app.timeutil import utcnow_naive
 
 from .models import (
-    UserDB, DesignDB, PrimerDB, DesignWarningDB, DesignErrorDB,
+    ANONYMOUS_OWNER, UserDB, DesignDB, PrimerDB, DesignWarningDB, DesignErrorDB,
     BatchJobDB, BatchDesignDB, VectorDB, VectorFeatureDB,
-    SiteSettingsDB, EmailVerificationDB, RevokedTokenDB
+    SiteSettingsDB, EmailVerificationDB, RevokedTokenDB,
+    SequencingAnalysisDB, SequencingScopeMemoryDB,
 )
 
 
@@ -83,20 +84,23 @@ def update_user(db: Session, user_id: str, **fields) -> Optional[UserDB]:
 
 
 def delete_user(db: Session, user_id: str) -> bool:
-    """删除用户（其验证码一并清除，名下设计/批量任务随户删除，载体库记录置空保留）
+    """删除用户（其验证码、吊销令牌、名下设计/批量任务与测序分析/范围记忆随户删除，载体库记录置空保留）
 
     设计与批量任务不再「置空 user_id 保留」：_ensure_design_access/
     _ensure_batch_access 对无属主记录放行（匿名创建本来就没有属主），
     置空会把已删用户的私密设计/批次变成任何人凭 ID 可读（SM 修复
-    2026-11-18）。载体库记录是全站共享资源（路由层只允许管理员写、
-    无属主校验），user_id 仅是导入者留痕，置空保留不构成泄露。
-    测序分析记录 owner_id 指向已删用户时对普通用户一律 403（仅管理员
-    可见），不在此处理。"""
+    2026-11-18）。测序分析记录（含压缩峰图）与范围记忆同样按 owner_id
+    随户物理清除（KNOWN_ISSUES #16）。载体库记录是全站共享资源（路由层
+    只允许管理员写、无属主校验），user_id 仅是导入者留痕，置空保留不构成泄露。"""
     user = get_user_by_id(db, user_id)
     if user is None:
         return False
-    # email_verifications.user_id 不可空，须直接删除
+    # email_verifications.user_id 不可空，须直接删除；吊销令牌与测序数据同步物理清除
     db.query(EmailVerificationDB).filter(EmailVerificationDB.user_id == user_id).delete()
+    db.query(RevokedTokenDB).filter(RevokedTokenDB.user_id == user_id).delete()
+    db.query(SequencingAnalysisDB).filter(SequencingAnalysisDB.owner_id == user_id).delete()
+    if user_id and user_id != ANONYMOUS_OWNER:
+        db.query(SequencingScopeMemoryDB).filter(SequencingScopeMemoryDB.owner_id == user_id).delete()
     # 先删批量任务（ORM 级联 batch_designs 关联行），再删设计（级联
     # 引物/警告/错误）：batch_designs.design_id 外键指向 designs.id，
     # 顺序颠倒会让设计删除撞外键。批量设计在生成时归属任务创建者

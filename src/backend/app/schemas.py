@@ -104,6 +104,9 @@ class DesignOptions(BaseModel):
         default="", description="自定义 5′ 重组臂序列（custom_arms 模式必填）")
     homology_arm_3: str = Field(
         default="", description="自定义 3′ 重组臂序列（custom_arms 模式必填）")
+    design_backbone_primers: bool = Field(
+        default=False,
+        description="custom_arms 模式下额外生成一对反向 PCR 载体线性化引物（Backbone_F / Backbone_R）")
     # 双酶切线性化时同源臂是否把位点重建回连接处：保留（默认）= 构建体里
     # 位点完整可再次酶切；关闭 = 无缝连接，位点碱基被同源臂重组消费掉
     keep_restriction_sites: bool = Field(
@@ -475,6 +478,34 @@ class RowParams(BaseModel):
     exclude_enzymes: Optional[List[str]] = Field(
         default=None, max_length=10,
         description="需从该行优化序列排除的限制酶（覆盖批量级 exclude_enzymes）")
+    upstream_flank: Optional[str] = Field(
+        default=None, max_length=3000,
+        validation_alias=_AliasChoices("upstream_flank", "linker_5"),
+        description="该行 5′ 前置 DNA 接头（覆盖批量级 upstream_flank）")
+    downstream_flank: Optional[str] = Field(
+        default=None, max_length=3000,
+        validation_alias=_AliasChoices("downstream_flank", "linker_3"),
+        description="该行 3′ 尾随 DNA 接头（覆盖批量级 downstream_flank）")
+    homology_arm: Optional[int] = Field(
+        default=None, ge=15, le=40,
+        description="该行 Gibson 同源臂长度 (15-40 bp)")
+    homology_arm_5: Optional[str] = Field(
+        default=None, max_length=200,
+        description="该行自定义 5′ 重组臂序列（custom_arms 模式）")
+    homology_arm_3: Optional[str] = Field(
+        default=None, max_length=200,
+        description="该行自定义 3′ 重组臂序列（custom_arms 模式）")
+    optimize_codons: Optional[bool] = Field(
+        default=None, description="该行是否启用密码子优化")
+    keep_restriction_sites: Optional[bool] = Field(
+        default=None, description="该行 Gibson 双酶切是否保留连接处酶切位点")
+    design_backbone_primers: Optional[bool] = Field(
+        default=None, description="该行 custom_arms 模式是否产出载体线性化引物")
+
+    @field_validator("upstream_flank", "downstream_flank", mode="before")
+    @classmethod
+    def _normalize_row_flank(cls, value):
+        return DesignOptions._normalize_flank(value)
 
 
 class BatchDesignRequest(DesignOptions):

@@ -200,9 +200,37 @@ async def modify_user(user_id: str, patch: AdminUserUpdate,
     return _to_info(updated)
 
 
+def _purge_deleted_user_runtime(user_id: str) -> None:
+    """清理已删用户在当前进程内存镜像、响应缓存与磁盘整理包中的残留数据（KNOWN_ISSUES #16）。"""
+    from app.cache import cache
+    from app.routes import batch_routes, design_routes, sequencing_routes
+    from app.storage import STORAGE_MODE, get_batch_store, get_design_store
+
+    for bid in [k for k, job in list(batch_routes.batch_jobs.items()) if job.user_id == user_id]:
+        batch_routes.batch_jobs.pop(bid, None)
+    for did in [k for k, d in list(design_routes.designs_db.items()) if d.user_id == user_id]:
+        design_routes.designs_db.pop(did, None)
+        try:
+            cache.invalidate_design(did)
+        except Exception:
+            pass
+    if STORAGE_MODE == "memory":
+        bstore = get_batch_store()
+        for raw in bstore.list_batches_by_user(user_id, limit=0):
+            if raw.get("batch_id"):
+                bstore.delete_batch(raw["batch_id"])
+        dstore = get_design_store()
+        for raw in dstore.list_designs(limit=0):
+            if raw.get("user_id") == user_id and raw.get("design_id"):
+                dstore.delete(raw["design_id"])
+    sequencing_routes.purge_owner_cache(user_id)
+
+
 @router.delete("/users/{user_id}")
 async def remove_user(user_id: str, admin: User = Depends(get_admin_user),
                       db: Session = Depends(get_db)):
+    from starlette.concurrency import run_in_threadpool
+
     if user_id == admin.id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不能删除自己的账号")
     target = get_user_by_id(db, user_id)
@@ -211,4 +239,5 @@ async def remove_user(user_id: str, admin: User = Depends(get_admin_user),
     if target.is_admin and count_admins(db) <= 1:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不能删除最后一位管理员")
     delete_user(db, user_id)
+    await run_in_threadpool(_purge_deleted_user_runtime, user_id)
     return {"message": "用户已删除"}

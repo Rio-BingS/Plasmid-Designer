@@ -26,7 +26,7 @@ from app import online_import as oi
 from app.auth.jwt_auth import get_current_user
 from app.online_import import require_snapgene_user
 from app.routes.map_routes import cached_document
-from app.routes.models import MAP_MAX_LENGTH, MapDocument
+from app.schemas import MAP_MAX_LENGTH, MapDocument
 from core import online_sources as src
 from core.plasmid_map import document_from_record
 from core.plasmid_map.parsers import MapParseError

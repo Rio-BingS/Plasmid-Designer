@@ -1,119 +1,118 @@
-# Cricetulus griseus（中国仓鼠，CHO 细胞亲本）密码子使用频率表（按 Kazusa 原始值重建）
-# 数据源: Kazusa Codon Usage Database (https://www.kazusa.or.jp/codon/)
-# 抓取日期: 2026-10-10；字段: per_thousand = 每千密码子次数, fraction = 同义家族内占比
-# CDS 统计: Cricetulus griseus [gbrod] 331 CDS / 153527 密码子
+# Cricetulus griseus（中国仓鼠，CHO 细胞亲本）密码子使用频率表（FDA CoCoPUTs RefSeq 基准校准）
+# 数据源: FDA HIVE-CUTs / CoCoPUTs — Refseq_species.tsv (https://dnahive.fda.gov/dna.cgi?cmd=cuts_main)
+# 抓取日期: 2026-12-06；对象 ID: objId=537 (Organelle=genomic)
+# CDS 统计: 82201 CDS / 51464666 密码子 (GC=50.82%)
 # 注意: CHO 细胞来自中国仓鼠 Cricetulus griseus (10029)，
 # 不是叙利亚仓鼠 Mesocricetus auratus (10036)
 
 species: Cricetulus griseus (CHO 细胞亲本，中国仓鼠)
 taxonomy_id: 10029
-data_provenance: kazusa:10029 (fetched 2026-10-10, per-thousand originals preserved)
+data_provenance: cocoputs:refseq:10029 (FDA HIVE-CUTs objId=537, 82201 CDS / 51464666 codons, fetched 2026-12-06)
 
 # 苯丙氨酸 Phe (F)
-TTT: 0.47  # per_thousand=19.6
-TTC: 0.53  # per_thousand=22.0
+TTT: 0.48  # per_thousand=16.88
+TTC: 0.52  # per_thousand=18.45
 
 # 亮氨酸 Leu (L)
-TTA: 0.06  # per_thousand=6.4
-TTG: 0.14  # per_thousand=14.1
-CTT: 0.13  # per_thousand=13.2
-CTC: 0.19  # per_thousand=18.4
-CTA: 0.08  # per_thousand=7.6
-CTG: 0.39  # per_thousand=38.8
+TTA: 0.08  # per_thousand=7.82
+TTG: 0.14  # per_thousand=14.19
+CTT: 0.15  # per_thousand=14.55
+CTC: 0.18  # per_thousand=17.98
+CTA: 0.09  # per_thousand=8.48
+CTG: 0.36  # per_thousand=36.07
 
 # 异亮氨酸 Ile (I)
-ATT: 0.35  # per_thousand=17.4
-ATC: 0.51  # per_thousand=24.8
-ATA: 0.14  # per_thousand=6.9
+ATT: 0.37  # per_thousand=15.91
+ATC: 0.45  # per_thousand=19.38
+ATA: 0.18  # per_thousand=7.56
 
 # 甲硫氨酸 Met (M)
-ATG: 1.00  # per_thousand=23.0
+ATG: 1.00  # per_thousand=21.96
 
 # 缬氨酸 Val (V)
-GTT: 0.18  # per_thousand=11.6
-GTC: 0.24  # per_thousand=15.7
-GTA: 0.12  # per_thousand=7.8
-GTG: 0.46  # per_thousand=30.1
+GTT: 0.19  # per_thousand=11.63
+GTC: 0.23  # per_thousand=13.83
+GTA: 0.14  # per_thousand=8.07
+GTG: 0.44  # per_thousand=26.17
 
 # 丝氨酸 Ser (S)
-TCT: 0.22  # per_thousand=16.0
-TCC: 0.22  # per_thousand=16.5
-TCA: 0.14  # per_thousand=10.3
-TCG: 0.05  # per_thousand=3.4
-AGT: 0.15  # per_thousand=11.4
-AGC: 0.22  # per_thousand=16.4
+TCT: 0.21  # per_thousand=17.97
+TCC: 0.20  # per_thousand=17.53
+TCA: 0.16  # per_thousand=14.17
+TCG: 0.04  # per_thousand=3.49
+AGT: 0.17  # per_thousand=14.88
+AGC: 0.22  # per_thousand=19.45
 
 # 脯氨酸 Pro (P)
-CCT: 0.31  # per_thousand=16.7
-CCC: 0.32  # per_thousand=17.0
-CCA: 0.29  # per_thousand=15.6
-CCG: 0.08  # per_thousand=4.3
+CCT: 0.33  # per_thousand=20.36
+CCC: 0.28  # per_thousand=17.47
+CCA: 0.31  # per_thousand=19.54
+CCG: 0.08  # per_thousand=4.73
 
 # 苏氨酸 Thr (T)
-ACT: 0.26  # per_thousand=14.1
-ACC: 0.37  # per_thousand=20.3
-ACA: 0.29  # per_thousand=15.7
-ACG: 0.08  # per_thousand=4.5
+ACT: 0.28  # per_thousand=14.96
+ACC: 0.32  # per_thousand=17.28
+ACA: 0.32  # per_thousand=17.62
+ACG: 0.08  # per_thousand=4.33
 
 # 丙氨酸 Ala (A)
-GCT: 0.32  # per_thousand=22.4
-GCC: 0.37  # per_thousand=25.9
-GCA: 0.23  # per_thousand=16.3
-GCG: 0.07  # per_thousand=5.0
+GCT: 0.31  # per_thousand=20.73
+GCC: 0.36  # per_thousand=23.99
+GCA: 0.26  # per_thousand=17.65
+GCG: 0.07  # per_thousand=4.50
 
 # 酪氨酸 Tyr (Y)
-TAT: 0.44  # per_thousand=13.1
-TAC: 0.56  # per_thousand=16.4
+TAT: 0.47  # per_thousand=11.97
+TAC: 0.53  # per_thousand=13.74
 
 # 终止密码子 (Stop)
-TAA: 0.26  # per_thousand=0.6
-TAG: 0.24  # per_thousand=0.5
-TGA: 0.50  # per_thousand=1.2
+TAA: 0.27  # per_thousand=0.46
+TAG: 0.23  # per_thousand=0.40
+TGA: 0.50  # per_thousand=0.88
 
 # 色氨酸 Trp (W)
-TGG: 1.00  # per_thousand=13.1
+TGG: 1.00  # per_thousand=11.43
 
 # 组氨酸 His (H)
-CAT: 0.44  # per_thousand=10.2
-CAC: 0.56  # per_thousand=12.9
+CAT: 0.46  # per_thousand=12.36
+CAC: 0.54  # per_thousand=14.48
 
 # 谷氨酰胺 Gln (Q)
-CAA: 0.24  # per_thousand=10.3
-CAG: 0.76  # per_thousand=33.4
+CAA: 0.28  # per_thousand=13.88
+CAG: 0.72  # per_thousand=36.33
 
 # 天冬酰胺 Asn (N)
-AAT: 0.45  # per_thousand=17.4
-AAC: 0.55  # per_thousand=21.2
+AAT: 0.48  # per_thousand=17.23
+AAC: 0.52  # per_thousand=18.71
 
 # 赖氨酸 Lys (K)
-AAA: 0.39  # per_thousand=24.6
-AAG: 0.61  # per_thousand=38.4
+AAA: 0.43  # per_thousand=25.41
+AAG: 0.57  # per_thousand=33.51
 
 # 天冬氨酸 Asp (D)
-GAT: 0.47  # per_thousand=24.6
-GAC: 0.53  # per_thousand=28.1
+GAT: 0.49  # per_thousand=23.69
+GAC: 0.51  # per_thousand=24.92
 
 # 谷氨酸 Glu (E)
-GAA: 0.41  # per_thousand=28.4
-GAG: 0.59  # per_thousand=41.1
+GAA: 0.45  # per_thousand=32.31
+GAG: 0.55  # per_thousand=39.78
 
 # 半胱氨酸 Cys (C)
-TGT: 0.47  # per_thousand=9.1
-TGC: 0.53  # per_thousand=10.3
+TGT: 0.51  # per_thousand=11.19
+TGC: 0.49  # per_thousand=10.54
 
 # 精氨酸 Arg (R)
-CGT: 0.11  # per_thousand=5.6
-CGC: 0.18  # per_thousand=9.3
-CGA: 0.14  # per_thousand=7.2
-CGG: 0.19  # per_thousand=10.1
-AGA: 0.19  # per_thousand=10.1
-AGG: 0.19  # per_thousand=10.2
+CGT: 0.09  # per_thousand=4.86
+CGC: 0.14  # per_thousand=7.84
+CGA: 0.13  # per_thousand=7.15
+CGG: 0.18  # per_thousand=9.77
+AGA: 0.24  # per_thousand=13.27
+AGG: 0.22  # per_thousand=12.50
 
 # 甘氨酸 Gly (G)
-GGT: 0.20  # per_thousand=12.8
-GGC: 0.34  # per_thousand=21.3
-GGA: 0.25  # per_thousand=15.8
-GGG: 0.21  # per_thousand=13.4
+GGT: 0.19  # per_thousand=11.69
+GGC: 0.30  # per_thousand=18.73
+GGA: 0.28  # per_thousand=17.02
+GGG: 0.23  # per_thousand=14.38
 
-# 注：optimal_codons 段已移除（与频率行易自相矛盾且加载器不读取，
-# 最优密码子见各家族「最优」注释）
+# 注：optimal_codons 段已移除（与频率行易自相矛盾且加载器不读取）

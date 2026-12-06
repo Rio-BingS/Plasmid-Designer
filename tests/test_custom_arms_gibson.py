@@ -168,6 +168,120 @@ def test_custom_arms_direction_follows_promoter_on_pet28a():
     assert cds["strand"] == "-"
 
 
+def test_custom_arms_minus_strand_fusion_detection(monkeypatch):
+    """KNOWN_ISSUES #3：custom_arms 负链装配落入负链 CDS/tag 时对称触发同框/移码检测"""
+    from core.vector_library import ElementType, MCS, Vector, VectorElement
+    from app import design_service
+
+    # 构造带负链启动子与负链 6xHis tag（68..85，18bp = 6 个密码子）的合成载体：
+    # BB 中 0-based [67:85] 为 ARM3（18bp），对应 1-based 68..85！
+    # right_cut = 67 -> right_cut + 1 = 68（恰好紧贴负链 tag 3' 末端 68，保留 85-67=18bp 同框）
+    vec_inframe = Vector(
+        id="synth_minus",
+        name="synth_minus",
+        sequence=BB,
+        mcs=MCS(name="MCS", start=38, end=67, sites=[]),
+        elements=[
+            VectorElement(name="T7_prom", element_type=ElementType.PROMOTER, start=88, end=104, sequence="", strand="-"),
+            VectorElement(name="His6_minus", element_type=ElementType.TAG, start=68, end=85, sequence="", strand="-"),
+        ],
+    )
+    monkeypatch.setattr(
+        design_service, "get_vector_library",
+        lambda: type("L", (), {"get_vector": lambda s, v: vec_inframe})(),
+    )
+
+    # 1) 同框 + 以 ATG 开头 -> 提示内部甲硫氨酸，不自动裁剪 ATG
+    res_in = run_design_fn("ca_minus_in", _arms_request(vector_id="synth_minus"))
+    assert res_in.status.value == "completed", res_in.errors
+    assert any("Gibson 融合克隆提示" in w and "His6_minus" in w and "负链读法" in w
+               for w in res_in.warnings), res_in.warnings
+    assert res_in.cloned_sequence.upper().startswith("ATG")
+
+    # 2) 移码（负链 tag 为 68..84 共 17bp，right_cut=67 时保留 84-67=17bp % 3 == 2）
+    #    即使输入无 ATG 的 DNA 序列，也必须报读码框不匹配
+    vec_shift = Vector(
+        id="synth_minus_shift",
+        name="synth_minus_shift",
+        sequence=BB,
+        mcs=MCS(name="MCS", start=38, end=67, sites=[]),
+        elements=[
+            VectorElement(name="T7_prom", element_type=ElementType.PROMOTER, start=88, end=104, sequence="", strand="-"),
+            VectorElement(name="His6_shift", element_type=ElementType.TAG, start=68, end=84, sequence="", strand="-"),
+        ],
+    )
+    monkeypatch.setattr(
+        design_service, "get_vector_library",
+        lambda: type("L", (), {"get_vector": lambda s, v: vec_shift})(),
+    )
+    res_shift = run_design_fn(
+        "ca_minus_shift",
+        _arms_request(
+            vector_id="synth_minus_shift",
+            sequence="GGTGAAAAGACT" * 6 + "TAA",
+            sequence_type="dna",
+            optimize_codons=False,
+        ),
+    )
+    assert res_shift.status.value == "completed", res_shift.errors
+    assert any("Gibson 融合克隆读码框不匹配" in w and "His6_shift" in w and "17 bp" in w
+               for w in res_shift.warnings), res_shift.warnings
+
+
+def test_custom_arms_optional_backbone_primers(monkeypatch):
+    """KNOWN_ISSUES #4：custom_arms 可选生成反向 PCR 载体线性化引物（Backbone_F / Backbone_R）"""
+    from core.vector_library import MCS, Vector
+    from app import design_service
+
+    # 构造足够长的环状载体（~260bp），验证默认不产出、勾选后产出 4 条引物且骨架扩增子首尾含完整同源臂
+    flank_l = "GCTAGCTAGCATGCATGCAT" * 5
+    flank_r = "TCGATCGATCGTACGTACGT" * 5
+    bb_long = flank_l + ARM5 + ("C" * 30) + ARM3 + flank_r
+    vec = Vector(
+        id="synth_bb", name="synth_bb", sequence=bb_long, topology="circular",
+        mcs=MCS(name="MCS", start=len(flank_l) + len(ARM5) + 1,
+                end=len(flank_l) + len(ARM5) + 30, sites=[]),
+        elements=[],
+    )
+    monkeypatch.setattr(
+        design_service, "get_vector_library",
+        lambda: type("L", (), {"get_vector": lambda s, v: vec})(),
+    )
+
+    res_default = run_design_fn("ca_bb_off", _arms_request(vector_id="synth_bb", sequence_name="Ins"))
+    assert [p.name for p in res_default.primers] == ["Ins_F", "Ins_R"]
+
+    res_on = run_design_fn(
+        "ca_bb_on",
+        _arms_request(vector_id="synth_bb", sequence_name="Ins", design_backbone_primers=True),
+    )
+    assert res_on.status.value == "completed", res_on.errors
+    assert [p.name for p in res_on.primers] == [
+        "Ins_F", "Ins_R", "Ins_Backbone_F", "Ins_Backbone_R"
+    ]
+    bb_f, bb_r = res_on.primers[2], res_on.primers[3]
+    assert bb_f.target_start is None and bb_r.target_start is None
+    # 反向 PCR 线性化骨架：5' 端以 ARM3 起始，3' 端以 ARM5 结尾（反向引物 5' 端为 revcomp(ARM5) 末尾）
+    assert bb_f.full_sequence.startswith(ARM3[:min(len(ARM3), bb_f.length)])
+    assert revcomp(bb_r.full_sequence).endswith(ARM5[-min(len(ARM5), bb_r.length):])
+
+    # 线性载体勾选时优雅提示并不生成反向 PCR 引物
+    vec_lin = Vector(
+        id="synth_lin", name="synth_lin", sequence=bb_long, topology="linear",
+        mcs=vec.mcs, elements=[],
+    )
+    monkeypatch.setattr(
+        design_service, "get_vector_library",
+        lambda: type("L", (), {"get_vector": lambda s, v: vec_lin})(),
+    )
+    res_lin = run_design_fn(
+        "ca_bb_lin",
+        _arms_request(vector_id="synth_lin", sequence_name="Ins", design_backbone_primers=True),
+    )
+    assert [p.name for p in res_lin.primers] == ["Ins_F", "Ins_R"]
+    assert any("线性载体不支持单对反向 PCR" in w for w in res_lin.warnings)
+
+
 def run_design_fn(design_id, request):
     from app.design_service import run_design
     return run_design(design_id, request)

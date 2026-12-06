@@ -889,3 +889,94 @@ class TestDeleteUserCascade:
         vec = db.query(VectorDB).filter_by(id="vector_cascade1").one()
         assert vec.user_id is None  # 载体库共享记录保留
 
+    def test_删户级联清理全部测序数据与内存整理包缓存(self, client, db, tmp_path, monkeypatch):
+        from datetime import timedelta
+        from app import batch_report_store, sequencing_upload_sessions
+        from app.database.models import (
+            ANONYMOUS_OWNER, RevokedTokenDB, SequencingAnalysisDB, SequencingScopeMemoryDB,
+        )
+        from app.routes import sequencing_routes
+        from app.timeutil import utcnow_naive
+
+        c, _ = client
+        admin = _make_user(db, email="admin_del@test.com", is_admin=True)
+        victim = _make_user(db, email="victim_seq@test.com", is_admin=False)
+        other = _make_user(db, email="other_seq@test.com", is_admin=False)
+        db.flush()
+
+        # 1. 数据库内：测序分析记录（含压缩峰图）、范围记忆、吊销令牌（对照明组：他户与匿名记录必须保留）
+        db.add(SequencingAnalysisDB(
+            id="seq_victim000001", owner_id=victim.id, sample_name="s1",
+            payload='{"analysis_id":"seq_victim000001"}', trace_data="eJwDAAAAAAE=",
+        ))
+        db.add(SequencingAnalysisDB(
+            id="seq_other0000001", owner_id=other.id, sample_name="s2",
+            payload='{"analysis_id":"seq_other0000001"}', trace_data="eJwDAAAAAAE=",
+        ))
+        db.add(SequencingScopeMemoryDB(
+            owner_id=victim.id, reference_hash="a" * 64, scope_json='{"ranges":[[1,100]]}',
+        ))
+        db.add(SequencingScopeMemoryDB(
+            owner_id=ANONYMOUS_OWNER, reference_hash="a" * 64, scope_json='{"ranges":[[1,50]]}',
+        ))
+        db.add(RevokedTokenDB(
+            jti="jti_victim_1", user_id=victim.id,
+            expires_at=utcnow_naive() + timedelta(hours=1),
+        ))
+        db.commit()
+
+        # 2. 内存与磁盘缓存：_ANALYSES、batch_report_store、sequencing_upload_sessions
+        rep_dir = tmp_path / "reports"
+        ses_dir = tmp_path / "sessions"
+        monkeypatch.setenv("SEQUENCING_BATCH_REPORT_DIR", str(rep_dir))
+        monkeypatch.setenv("SEQUENCING_BATCH_SESSION_DIR", str(ses_dir))
+
+        bid_victim = "seqbatch_111111111111"
+        bid_other = "seqbatch_222222222222"
+        assert batch_report_store.save(bid_victim, b"PK\x03\x04victim", {"owner_id": victim.id}) is True
+        assert batch_report_store.save(bid_other, b"PK\x03\x04other", {"owner_id": other.id}) is True
+        ses_victim = sequencing_upload_sessions.create(victim.id, f"u:{victim.id}")["meta"]["id"]
+        ses_other = sequencing_upload_sessions.create(other.id, f"u:{other.id}")["meta"]["id"]
+
+        with sequencing_routes._STORE_LOCK:
+            sequencing_routes._ANALYSES["seq_victim000001"] = {
+                "analysis_id": "seq_victim000001", "owner_id": victim.id, "_created_ts": 9e12,
+            }
+            sequencing_routes._PENDING_PERSIST_IDS.add("seq_victim000001")
+            sequencing_routes._ANALYSES["seq_other0000001"] = {
+                "analysis_id": "seq_other0000001", "owner_id": other.id, "_created_ts": 9e12,
+            }
+
+        try:
+            admin_token = _login(c, admin.email, "password123")["access_token"]
+            res = c.delete(f"/api/admin/users/{victim.id}", headers=_auth_header(admin_token))
+            assert res.status_code == 200, res.text
+
+            s_check = TestingSession()
+            try:
+                assert s_check.query(SequencingAnalysisDB).filter_by(owner_id=victim.id).count() == 0
+                assert s_check.query(SequencingScopeMemoryDB).filter_by(owner_id=victim.id).count() == 0
+                assert s_check.query(RevokedTokenDB).filter_by(user_id=victim.id).count() == 0
+                # 对照组完好无损
+                assert s_check.query(SequencingAnalysisDB).filter_by(owner_id=other.id).count() == 1
+                assert s_check.query(SequencingScopeMemoryDB).filter_by(owner_id=ANONYMOUS_OWNER).count() == 1
+            finally:
+                s_check.close()
+
+            with sequencing_routes._STORE_LOCK:
+                assert "seq_victim000001" not in sequencing_routes._ANALYSES
+                assert "seq_victim000001" not in sequencing_routes._PENDING_PERSIST_IDS
+                assert "seq_other0000001" in sequencing_routes._ANALYSES
+
+            assert batch_report_store.load_meta(bid_victim) is None
+            assert batch_report_store.open_zip(bid_victim) is None
+            assert batch_report_store.load_meta(bid_other) is not None
+            with pytest.raises(sequencing_upload_sessions.SessionError):
+                sequencing_upload_sessions.load_meta(ses_victim)
+            assert sequencing_upload_sessions.load_meta(ses_other)["owner_id"] == other.id
+        finally:
+            with sequencing_routes._STORE_LOCK:
+                sequencing_routes._ANALYSES.pop("seq_victim000001", None)
+                sequencing_routes._ANALYSES.pop("seq_other0000001", None)
+                sequencing_routes._PENDING_PERSIST_IDS.discard("seq_victim000001")
+

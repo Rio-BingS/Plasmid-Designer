@@ -25,7 +25,7 @@ from app import online_import as oi
 from app.adhoc_vector import payload_from_record
 from app.auth.jwt_auth import get_current_user
 from app.online_import import require_snapgene_user
-from app.routes.models import (
+from app.schemas import (
     MAP_MAX_LENGTH, MAP_MAX_UPLOAD_BYTES, MAP_MAX_UPLOAD_MB,
     DesignVectorOnlineRequest, DesignVectorPayload,
 )

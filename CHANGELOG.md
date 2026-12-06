@@ -8,6 +8,29 @@
 
 ## [Unreleased]
 
+## [2.37.0-alpha.11] - 2026-12-06
+
+> 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.10`。
+> 本版清扫全部剩余代码级工程挂账，落地全基因合成 oligo 3′ 交叉杂交主动规避与 FDA CoCoPUTs 密码子表校准，并补齐复杂批量进阶参数列与 `custom_arms` 负链融合/可选骨架引物。
+
+### 升级注意
+
+- **`CODON_OPT_ALGO` `v2.4→v2.5`**：四物种默认密码子频率表（`Human.yaml`、`CHO.yaml`、`Yeast.yaml`、`Ecoli_K12.yaml`）由 2007 年 Kazusa 数据源升级至 FDA HIVE-CUTs / CoCoPUTs `Refseq_species.tsv` 基因组基准（如中国仓鼠 CHO 由 331 条 CDS 扩至 82,201 条 CDS），优化产出的同义序列与 CAI 评分相应刷新，缓存自动按新版本与表摘要隔离。
+- **`SANGER_ALGO_VERSION` `v18→v19`**：当同聚物/重复区 `PolyCall` 处于 `COUNT_CONFIRMED` 且方向一致时，主变异行（`render_site.severity_lines`）与批量整理包报告的 indel 长度统一对齐至 `abs(PolyCall.delta)`，与单条比对长度不一致时括注「`比对报 Xbp`」（`SANGER_REPEAT_FROM_POLYCALL=0` 可回退旧口径）。
+
+### 新增
+
+- **全基因合成 oligo 3′ 端 12-mer 交叉杂交主动规避（`ALGORITHM_ROADMAP` #5）**：`PrimerDesigner` 预建 O(L) 正反互补 k-mer 位置索引，在保持重叠双链 Tm 极差 `≤5.0 °C` 的前提下通过接缝移位与偶数片递增主动避开内部重复导致的非预期 3′ 二聚体碰撞；仅整段串联重复无法彻底清零时保留告警兜底。
+- **FDA CoCoPUTs 密码子频率表复现脚本（`ALGORITHM_ROADMAP` #6）**：新增 `scripts/fetch_cocoputs_tables.py`（支持在线拉取与离线 JSON 快照复现），采用最大余数法保证各同义家族占比精确归一至 `1.00`，并写入 `cocoputs:refseq:<taxid>` 结构化出处。
+- **复杂批量表格支持 7 类进阶参数逐行覆盖（`HANDOVER` §8 P3）**：`RowParams`、`spreadsheet_parse.py` 与前端预览表新增 `5'接头`、`3'接头`、`同源臂长度`、`5'同源臂`、`3'同源臂`、`密码子优化`（是/否）与 `保留酶切位点`（是/否/无缝）列识别与逐行覆盖，复杂模板同步附带表头与填写说明。
+- **`custom_arms` 可选反向 PCR 载体线性化引物（`KNOWN_ISSUES` #4）**：`DesignOptions` 与前后端设计/批量表单新增默认关闭的可选项 `design_backbone_primers`，开启时按环状载体保留区间（兼容跨原点切除）额外产出 `Backbone_F` / `Backbone_R`。
+
+### 修复
+
+- **`custom_arms` 负链 CDS/tag 融合读码框检测（`KNOWN_ISSUES` #3）**：新增 `gibson_junction_fusion_minus`，对负链装配连接点落入负链 CDS/tag 的同框内部 Met 与移码（含无起始 ATG 输入）对称输出提示。
+- **删户级联物理清理全部测序数据与缓存（`KNOWN_ISSUES` #16）**：`delete_user` 同步删除 `SequencingAnalysisDB`（含压缩峰图）、`SequencingScopeMemoryDB` 与 `RevokedTokenDB`，管理端删户同时经 `purge_owner_cache` 清除内存 `_ANALYSES`、待落库队列、磁盘整理包、分块上传会话及设计/批量内存镜像。
+- **内部兼容再导出与一期影子双跑收尾（`KNOWN_ISSUES` #21）**：业务模块内导入全面对齐至权威模块，GenBank 共识导出直接读取 `PolyCall` 正式状态，清理无引用转发，并将 `pipeline.py` 的 `SiteCall` 影子双跑收口至仅在 `SANGER_SITECALL_SHADOW=1` 时执行。
+
 ## [2.37.0-alpha.10] - 2026-12-04
 
 > 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.9`。
@@ -336,8 +359,6 @@
 - **tracy decompose 对齐官方产物格式**（T10，json/align1/align2）；
   basecall JSON 带次级调用与峰坐标印证。
 - 坐标换算统一走 ReadRefMap（软剪切/环状折回/反向镜像一处实现，T9）。
-
-## [Unreleased]
 
 ### Sanger 分阶段重构与口径调整（2026-11-10 至 2026-11-18）
 
@@ -2321,7 +2342,8 @@
 - 设计/批量/测序分析记录属主校验；验证码防爆破与并发注册竞态。
 - FormData 上传 422；负链 CDS 密码子注释方向；ab1 通道映射。
 
-[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.10...HEAD
+[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.11...HEAD
+[2.37.0-alpha.11]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.10...v2.37.0-alpha.11
 [2.37.0-alpha.10]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.9...v2.37.0-alpha.10
 [2.37.0-alpha.9]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.8...v2.37.0-alpha.9
 [2.37.0-alpha.8]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.7...v2.37.0-alpha.8

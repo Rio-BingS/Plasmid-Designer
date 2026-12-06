@@ -17,7 +17,7 @@ from app.design_service import (
     generate_genbank_from_result,
     run_design,
 )
-from app.routes.models import (
+from app.schemas import (
     DesignRequest,
     DesignResult,
     DesignStatus,

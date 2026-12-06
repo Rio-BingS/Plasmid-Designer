@@ -308,3 +308,61 @@ def test_parse_csv_sequence_uppercased():
     csv_data = "序列名,序列\nA01,mskgeelftg\n".encode("utf-8-sig")
     rows = parse_spreadsheet(csv_data, ".csv")
     assert rows[0]["sequence"] == "MSKGEELFTG"
+
+
+def test_advanced_param_columns_parse_and_override():
+    """批量二期（HANDOVER §8 P3）：接头、同源臂长度、自定义同源臂、密码子优化、保留酶切位点逐行覆盖"""
+    from app.schemas import BatchDesignRequest, DesignRequest
+    from app.spreadsheet_parse import parse_spreadsheet
+
+    rows = [
+        [
+            "序列名", "序列", "5'接头", "3'接头", "同源臂长度",
+            "5'同源臂", "3'同源臂", "密码子优化", "保留酶切位点",
+        ],
+        [
+            "G1", "MGEKTKTEKTKTEKTKTEKT", "gccacc", "ggatcc", 25,
+            "GGTGGTGGTACGTACTG", "TTATCCACAGGACTCAGT", "是", "无缝",
+        ],
+        [
+            "G2", "MGDYKDDDDKGGGG", "", "", "",
+            "", "", "false", "保留",
+        ],
+    ]
+    parsed = _parse(rows)
+    assert parsed[0]["params"] == {
+        "upstream_flank": "GCCACC",
+        "downstream_flank": "GGATCC",
+        "homology_arm": 25,
+        "homology_arm_5": "GGTGGTGGTACGTACTG",
+        "homology_arm_3": "TTATCCACAGGACTCAGT",
+        "optimize_codons": True,
+        "keep_restriction_sites": False,
+    }
+    assert parsed[1]["params"] == {
+        "optimize_codons": False,
+        "keep_restriction_sites": True,
+    }
+
+    # 验证 RowParams 与 BatchDesignRequest -> DesignRequest 逐行合并契约无丢参
+    batch_req = BatchDesignRequest(
+        sequences=[r["sequence"] for r in parsed],
+        sequence_names=[r["name"] for r in parsed],
+        cloning_method="gibson",
+        gibson_linearization="custom_arms",
+        row_params=[r.get("params") for r in parsed],
+    )
+    merged0 = batch_req.model_dump(exclude={"sequences", "sequence_names", "row_params", "vectors"})
+    merged0.update(batch_req.row_params[0].model_dump(exclude_none=True))
+    single0 = DesignRequest(**merged0, sequence=parsed[0]["sequence"], sequence_name=parsed[0]["name"])
+    assert single0.upstream_flank == "GCCACC"
+    assert single0.downstream_flank == "GGATCC"
+    assert single0.homology_arm == 25
+    assert single0.homology_arm_5 == "GGTGGTGGTACGTACTG"
+    assert single0.keep_restriction_sites is False
+
+    # 非法布尔值与越界同源臂长度在表格解析阶段即报清晰中文错误
+    with pytest.raises(ValueError, match="同源臂长度"):
+        _parse([["序列名", "序列", "同源臂长度"], ["G1", "MGEKTKTEKTKTEKTKTEKT", 50]])
+    with pytest.raises(ValueError, match="密码子优化"):
+        _parse([["序列名", "序列", "密码子优化"], ["G1", "MGEKTKTEKTKTEKTKTEKT", "随便"]])

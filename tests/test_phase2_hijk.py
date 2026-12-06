@@ -83,6 +83,7 @@ def test_unified_enzyme_single_cut_matches_map():
 
 def test_h_b_wording_when_length_differs(monkeypatch):
     from core.sanger.render_poly import repeat_variant_lines
+    from core.sanger.render_site import severity_lines
     monkeypatch.delenv("SANGER_REPEAT_FROM_POLYCALL", raising=False)
     v = _variant(True)
     v["length"] = 38
@@ -90,3 +91,17 @@ def test_h_b_wording_when_length_differs(monkeypatch):
     pc.update(delta=-39, peak_measured=68, per_read=[{}, {}])
     line = repeat_variant_lines([v], [pc])[0]
     assert "缺失 39bp" in line and "综合 2 条 read" in line and "比对报出的是 38bp" in line
+    # KNOWN_ISSUES #10（方案 A）：主变异行同样对齐至 39bp 并括注比对报出长度
+    main_line, kind = severity_lines([v], [pc])[0]
+    assert kind == "variant"
+    assert "位置 105 缺失 39bp（比对报 38bp）（非编码区）" == main_line
+
+    # 移码分支同样对齐主从数字
+    v_fs = dict(v, frameshift=True, features=[{"name": "GFP", "type": "CDS"}])
+    fs_line, _ = severity_lines([v_fs], [pc])[0]
+    assert fs_line == "位置 105 缺失 39bp（比对报 38bp）（GFP(CDS)）导致移码"
+
+    # 环境变量开关回退旧口径时，主变异行回到比对原长度 38bp
+    monkeypatch.setenv("SANGER_REPEAT_FROM_POLYCALL", "0")
+    legacy_main, _ = severity_lines([v], [pc])[0]
+    assert legacy_main == "位置 105 缺失 38bp（非编码区）"

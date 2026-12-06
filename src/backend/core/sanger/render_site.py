@@ -96,20 +96,26 @@ def low_reason_text(v: Dict) -> str:
     return out
 
 
-def severity_lines(variants: List[Dict]) -> List[Tuple[str, str]]:
+def severity_lines(variants: List[Dict],
+                   pcs: Optional[List[Dict]] = None) -> List[Tuple[str, str]]:
     """变体影响摘要（供自动结论使用），返回 [(行文本, kind)]。
 
     kind 是机器可读的分组标记（前端折叠分组由它驱动）：
     - "low"：低置信变体行及其 ↳ 子注释（默认折叠组）；
     - "variant"：确证变体行 / 互检排除行及其子注释（正文常驻）。
-    low ⟺ confidence=low 且非互检排除。"""
+    low ⟺ confidence=low 且非互检排除。
+    pcs 给定时，对 COUNT_CONFIRMED 同聚物 indel 将展示长度对齐至 abs(PolyCall.delta)
+    并在与比对长度不一致时括注「比对报 Xbp」（KNOWN_ISSUES #10）。"""
+    from core.sanger.render_poly import confirmed_poly_indel, poly_by_key
+    by_key = poly_by_key(pcs)
     notes: List[Tuple[str, str]] = []
     for v in variants:
         loc = "、".join(f"{f['name']}({f['type']})" for f in v.get("features", [])) or "非编码区"
         if v.get("frameshift"):
             kind = {"insertion": "插入", "deletion": "缺失"}.get(v["type"], v["type"])
-            n = int(v.get("length") or 1)
-            note = f"位置 {v['ref_pos']} {kind} {n}bp（{loc}）导致移码"
+            eff_len, orig_len, _ = confirmed_poly_indel(v, by_key)
+            len_txt = f"{eff_len}bp" if eff_len == orig_len else f"{eff_len}bp（比对报 {orig_len}bp）"
+            note = f"位置 {v['ref_pos']} {kind} {len_txt}（{loc}）导致移码"
         elif v.get("aa_change"):
             bc = (f"{v['ref_base']}>{v['alt_base']} " if v.get("type") == "substitution"
                   else "")
@@ -120,7 +126,9 @@ def severity_lines(variants: List[Dict]) -> List[Tuple[str, str]]:
             note = f"位置 {v['ref_pos']} {v['ref_base']}>{v['alt_base']}（{loc}）"
         else:
             kind = "插入" if v["type"] == "insertion" else "缺失"
-            note = f"位置 {v['ref_pos']} {kind} {v['length']}bp（{loc}）"
+            eff_len, orig_len, _ = confirmed_poly_indel(v, by_key)
+            len_txt = f"{eff_len}bp" if eff_len == orig_len else f"{eff_len}bp（比对报 {orig_len}bp）"
+            note = f"位置 {v['ref_pos']} {kind} {len_txt}（{loc}）"
         line_kind = "variant"
         if v.get("confidence") == "low":
             if v.get("cross_read_resolved"):

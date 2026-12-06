@@ -1,6 +1,6 @@
 {
   "name": "plasmid-designer-frontend",
-  "version": "2.37.0-alpha.10",
+  "version": "2.37.0-alpha.11",
   "private": true,
   "type": "module",
   "scripts": {

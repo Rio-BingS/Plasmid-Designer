@@ -24,7 +24,7 @@ from core.genbank_format import (
 )
 from app.filename import content_disposition, sanitize_filename
 from core.seq_utils import gc_percent
-from app.routes.models import (
+from app.schemas import (
     VectorInfo, VectorUpdateRequest, VectorPreviewResponse,
     BatchImportRequest, MapDocument, SaveMapAsVectorRequest, MAP_MAX_LENGTH
 )

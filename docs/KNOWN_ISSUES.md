@@ -14,10 +14,10 @@
    确定，维持「计数确证但定位存疑」注记即正确答案，非 bug。
 2. ~~**Gibson 双酶切 plan 落空时引物与组装语义脱节**~~ ✅ 已修（2026-12-03）：
    `ConstructAssembly` 显式记录骨架左右连接边界（`left_cut`/`right_cut`），Gibson 双酶切因位点缺失等回退 MCS 区间替换时，PCR 引物同源臂与全基因合成 oligo 同步锚定 MCS 左右边界，反向引物不再落入已被切除的 MCS 内部废片段。
-3. **custom_arms 负链装配的融合克隆检测不覆盖**（正链已做，2026-10-25）：
-   负链臂落进 minus CDS 时不做融合判定，起始密码子按载体 ATG 常规处理。
-4. **custom_arms 模式不产出载体线性化引物**（背靠背引物）：默认用户自行
-   双酶切/购买线性化载体，引物只覆盖插入片段两端。
+3. ~~**custom_arms 负链装配的融合克隆检测不覆盖**~~ ✅ 已修（2026-12-06）：
+   `core/construct_assembly.py` 新增 `gibson_junction_fusion_minus`，在 `_resolve_custom_arms_start_codon` 对称检查负链装配连接点（`right_cut + 1`）落入负链 CDS/tag 时的读码框相位（无论是否以 ATG 开头均提示移码）与同框内部 Met，与正链融合逻辑对齐。
+4. ~~**custom_arms 模式不产出载体线性化引物**~~ ✅ 已修（2026-12-06）：
+   `DesignOptions` 与 `RowParams` 新增默认关闭的可选开关 `design_backbone_primers: bool = False`，开启时由 `PrimerDesigner.design_backbone_linearization_primers` 按环状载体保留区间（兼容跨原点切除）额外生成反向 PCR 骨架线性化引物对 `Backbone_F` / `Backbone_R`，单条设计页与批量设计页同步提供勾选入口。
 5. ~~**tracy 产物格式未在真实环境核对**~~ ✅ 已修（2026-12-03）：
    在线上生产容器（`tracy v0.9.1`）用精确高斯合成 `.ab1` 与公开基准 `3730.ab1` 实测核对并修正两处真实差异：① `tracy basecall -f json` 的 `basecallPos` 实为 1-based（与 JSON `pos: 1..N` 同基准），`pipeline._parse_tracy_json` 改为减 `1` 对齐院内 0 基 `PLOC`；② `tracy decompose` 产出的 `dec.json` 实际键为 `alt1align`/`alt2align`（及 `allele1align`/`allele2align`、`allele1fraction`/`allele2fraction`），且 `.align1`/`.align2` 首条等位记录后紧跟 `>ref` 与 ASCII 比对框，`core/sanger/decompose.py` 已按实测结构解析并剥离 gap `'-'` 还原纯 `ACGTN` 序列。
 6. **Sanger 基准集阈值为合成语料标定**（2026-11-07，goal T23）：
@@ -48,10 +48,8 @@ SANGER_ALGORITHM_REPORT.md 第 1 节、第 2.7 节）：
 8. ~~**个别样品头行「已测」后为空**~~ ✅ 已修（2026-11-18，见修复历史「Sanger 重构收尾」）。
 9. ~~**正文 6 行预算会把「疑似混合样品」汇总行挤进折叠组**~~ ✅ 已修（2026-11-18，
    见修复历史「Sanger 重构收尾」）。
-10. **主变异行与 poly 子行的 indel 长度可能不同**：变体重复数行改读 PolyCall 后，
-    子行写的是综合多条 read 的 poly 计数，主变异行写的是比对报出的 indel 长度，
-    两者可能不一致（如一个写缺 39bp、一个写比对报出的长度）。目前已在子行注明
-    「此为综合 N 条 read 的 poly 计数，比对报出的是 Xbp」，数字本身未统一。
+10. ~~**主变异行与 poly 子行的 indel 长度可能不同**~~ ✅ 已修（2026-12-06，`SANGER_ALGO_VERSION="v19"`）：
+    当同聚物/重复区 `PolyCall` 处于 `COUNT_CONFIRMED` 且增减方向一致时，`render_site.severity_lines` 主变异行（含移码分支）与批量整理包 Markdown 报告统一对齐至多 read 综合计数 `abs(PolyCall.delta)`，并在与单条比对长度不一致时括注「`比对报 Xbp`」；`SANGER_REPEAT_FROM_POLYCALL=0` 可回退旧口径。
 11. ~~**酶库仍有两份**~~ ✅ 已修（2026-11-18，见修复历史「Sanger 重构收尾」）。
 12. ~~**`infer_scope` 独立于 `resolve_scope`**~~ ✅ 已修（2026-11-18，见修复历史
     「Sanger 重构收尾」）。
@@ -70,12 +68,12 @@ SANGER_ALGORITHM_REPORT.md 第 1 节、第 2.7 节）：
 
 **2026-11-18 全项目审核挂账**（16–22；确认可修的已于 2026-12-03 去重落地，见「修复历史」，以下为暂不处理的）：
 
-16. **删户后该用户的测序记录仅管理员可见**：`delete_user` 改为级联删除设计/批量任务后，`sequencing_analyses.owner_id` 仍指向已删用户，普通用户一律 403、仅管理员可见；记录靠 `SEQUENCING_DB_MAX_RECORDS` 上限自然淘汰。如需随户一并清理再改（涉及连删峰图数据，先挂账）。
+16. ~~**删户后该用户的测序记录仅管理员可见**~~ ✅ 已修（2026-12-06）：`crud.delete_user` 在同一事务内级联物理删除该用户名下的 `SequencingAnalysisDB`（含压缩峰图）、`SequencingScopeMemoryDB` 与 `RevokedTokenDB`，管理端删户同时经 `purge_owner_cache` 清除进程内存 `_ANALYSES`、待落库队列、磁盘批量整理包与分块上传会话及设计/批量内存镜像。
 17. ~~**发信端点限额与登录同桶、无按地址冷却**~~ ✅ 已修（2026-12-03）：`verify-email` 与 `resend-verification` 拆入独立于登录的 `auth_verify` / `auth_send` / `auth_email_ip` 配额桶（按 `IP + 验证会话` 计数，与同出口 IP 登录互不挤占），并在受保护键表新增跨 IP、防洪泛淘汰的按目标邮箱发信冷却（`email_send_cooldown`）与日上限（`email_send_daily`），注册首发与重发共用。
 18. ~~**`persist_record` 在 heavy 槽内落库**~~ ✅ 已修（2026-12-04）：单样品分析、批量分析与分块上传 `finalize` 改为在 `_heavy_slot` 释放后经独立 `_persist_slot` 线程池执行 `persist_record` 与范围记忆写入，并在 `_PENDING_PERSIST_IDS` 保护下防止容量淘汰在落库前清空峰图，单核 VPS 大批量落库期间不再阻塞后续比对任务进槽。
 19. ~~**前端 `tsconfig` 不含 `tests/`**~~ ✅ 已修（2026-12-04）：`src/frontend/tsconfig.json` 已将 `tests/**/*.ts` 纳入检查范围并升级目标库至 `ES2022`，同步修正 `BatchSubmitResponse` / `AuthTokenResponse` 等前后端接口类型漂移与单测夹具，`vue-tsc --noEmit` 全目录零报错。
 20. ~~**证据包面板无重试按钮**~~ ✅ 已修（2026-12-03）：`EvidencePackPanel.vue` 在拉取或下载失败时展示内联「重试」按钮，且下载失败时保留已加载的位点证据包内容不被遮蔽。
-21. **兼容再导出与双跑期收尾**：分阶段重构留下的兼容再导出（app 层旧入口转发）与旧字段适配层仍在，等外发口径稳定后集中清理一次。
+21. ~~**兼容再导出与双跑期收尾**~~ ✅ 已修（2026-12-06）：业务模块内导入已全部对齐至权威定义模块（`app.schemas`、`core.primer_base`、`core.enzyme_sites`、`core.sanger.clone_match/params/homopolymer`），GenBank 共识导出直接读取 `PolyCall` 正式状态替代 `LEGACY_VERDICT` 反查，清理无外部引用的冗余转发，并将 `pipeline.py` 的一期 `SiteCall` 影子双跑收口至仅在 `SANGER_SITECALL_SHADOW=1` 调试时执行。
 22. **`abif_repair` 目录布局假设**：染料团修复按常见 3730/3100 的 ABIF 目录布局处理；非常见仪器/布局的异常文件未在真实数据核对过，遇到时按实测修。
 
 ---

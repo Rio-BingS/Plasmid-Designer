@@ -14,6 +14,7 @@ const gibsonLinearization = defineModel<'double_digest' | 'single_site' | 'custo
 const homologyArm = defineModel<number>('homologyArm', { required: true })
 const homologyArm5 = defineModel<string>('homologyArm5', { required: true })
 const homologyArm3 = defineModel<string>('homologyArm3', { required: true })
+const designBackbonePrimers = defineModel<boolean>('designBackbonePrimers', { default: false })
 const keepRestrictionSites = defineModel<boolean>('keepRestrictionSites', { required: true })
 const enzyme5 = defineModel<string>('enzyme5', { required: true })
 const enzyme3 = defineModel<string>('enzyme3', { required: true })
@@ -115,6 +116,12 @@ const adhocMode = computed<'upload' | 'online'>(() =>
         <div class="form-group">
           <label class="form-label">3′ 重组臂序列</label>
           <input v-model="homologyArm3" type="text" class="form-input" placeholder="载体右连接点外侧序列" />
+        </div>
+        <div class="form-group">
+          <label class="checkbox-label">
+            <input type="checkbox" v-model="designBackbonePrimers" />
+            <span>同时产出反向 PCR 载体线性化引物（Backbone_F / Backbone_R）</span>
+          </label>
         </div>
       </template>
 

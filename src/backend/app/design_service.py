@@ -13,7 +13,11 @@ from core.genbank_format import (
     format_feature_line, format_locus_line, format_qualifier, render_origin_block,
 )
 from core.enzyme_sites import backbone_recut_warnings as _backbone_recut_warnings
-from core.primer_designer import screen_gg_overhang_pair
+from core.primer_base import (
+    gg_junction_extra_sites,
+    gg_site_count,
+    screen_gg_overhang_pair,
+)
 from app.schemas import (
     MAP_MAX_LENGTH,
     CloningMethod,
@@ -124,20 +128,30 @@ def _circular_backbone_window(backbone: str, start: int, length: int,
     return backbone[start:] + backbone[:start + length - n]
 
 
-def _fusion_frame_warnings(fusion: Dict, pos: int) -> List[str]:
-    """融合克隆的读码框 / 内部 Met 告警（Gibson 单点与自定义臂共用口径）"""
+def _fusion_frame_warnings(
+    fusion: Dict,
+    pos: int,
+    *,
+    minus_strand: bool = False,
+    starts_with_atg: bool = True,
+) -> List[str]:
+    """融合克隆的读码框 / 内部 Met 告警（Gibson 单点与自定义臂正/负链共用口径）"""
     name = fusion.get("name") or fusion.get("type") or "CDS"
-    cnt = pos - int(fusion["start"]) + 1   # 融合元件在插入点前的碱基数
+    # 正链：从元件 start 数到 left_cut（pos）；负链：从元件 end 数到 right_cut+1（共 end - pos）
+    cnt = (int(fusion["end"]) - pos) if minus_strand else (pos - int(fusion["start"]) + 1)
+    strand_note = "（负链读法）" if minus_strand else ""
     if cnt % 3 == 0:
+        if not starts_with_atg:
+            return []
         return [
             "Gibson 融合克隆提示："
-            f"线性化点紧邻 {name}（CDS）末端且同框，插入序列开头的 ATG 会作为"
+            f"线性化点紧邻 {name}（CDS）末端{strand_note}且同框，插入序列开头的 ATG 会作为"
             "内部甲硫氨酸进入融合蛋白；如需纯融合请去掉序列开头的 ATG，"
             "保留与否请按实验意图确认"
         ]
     return [
         "Gibson 融合克隆读码框不匹配："
-        f"线性化点位于 {name}（CDS）内，插入点前该 CDS 已有 {cnt} bp"
+        f"线性化点位于 {name}（CDS）内{strand_note}，插入点前该 CDS 已有 {cnt} bp"
         f"（非 3 的倍数），直接拼接会使下游读码框移位 {3 - cnt % 3} bp；"
         "请调整线性化位置或同源臂设计"
     ]
@@ -942,26 +956,34 @@ def _resolve_redundant_start_codon(
 def _resolve_custom_arms_start_codon(
     request, vector, backbone: str, plan, optimized_dna: str,
 ) -> Tuple[str, List[str]]:
-    """自定义同源臂：起始密码子按基因 5′ 连接点的载体碱基判定。
+    """自定义同源臂：融合读码框检查（正链与负链对称，KNOWN_ISSUES #3）与起始密码子判定。
 
-    正链装配看左连接点前 3bp，负链装配（臂角色互换）看右连接点后 3bp 的
-    反向互补；去除的是插入序列自己开头的 ATG（基因读法），蛋白仍与输入
-    氨基酸一致。正链装配先做融合克隆检查（连接点落在正链 CDS/tag 内或
-    紧贴其末端时与 Gibson 单点同口径：只告警读码框/内部 Met，不自动去除）；
-    负链臂落进 minus CDS 的融合检测仍挂账。环状载体的连接点碱基跨原点时
-    按绕回窗口取（不再漏检）。
+    正链装配先查 left_cut 是否落在正链 CDS/tag 内，负链装配对称检查 right_cut+1
+    是否落在负链 CDS/tag 内（移码无论插入序列是否以 ATG 开头均告警；同框且以 ATG
+    开头时提示内部 Met，不自动裁剪）。非融合场景下按基因 5′ 连接点的载体碱基判定
+    冗余起始 ATG（环状载体跨原点按绕回窗口取）。
     """
     if not backbone or not optimized_dna:
         return optimized_dna, []
-    if not str(optimized_dna).upper().startswith("ATG"):
-        return optimized_dna, []
+    starts_atg = str(optimized_dna).upper().startswith("ATG")
     circular = _vector_is_circular(vector) if vector is not None else True
-    if not plan.insert_reverse and vector is not None:
-        from core.construct_assembly import gibson_junction_fusion
-        fusion = gibson_junction_fusion(
-            _vector_element_dicts(vector), plan.left_cut)
-        if fusion is not None:
-            return optimized_dna, _fusion_frame_warnings(fusion, plan.left_cut)
+    if vector is not None:
+        from core.construct_assembly import gibson_junction_fusion, gibson_junction_fusion_minus
+        elems = _vector_element_dicts(vector)
+        if plan.insert_reverse:
+            fusion = gibson_junction_fusion_minus(elems, plan.right_cut)
+            if fusion is not None:
+                return optimized_dna, _fusion_frame_warnings(
+                    fusion, plan.right_cut, minus_strand=True, starts_with_atg=starts_atg
+                )
+        else:
+            fusion = gibson_junction_fusion(elems, plan.left_cut)
+            if fusion is not None:
+                return optimized_dna, _fusion_frame_warnings(
+                    fusion, plan.left_cut, minus_strand=False, starts_with_atg=starts_atg
+                )
+    if not starts_atg:
+        return optimized_dna, []
     if plan.insert_reverse:
         from core.seq_utils import revcomp as _rc
         leading_ok = _rc(_circular_backbone_window(
@@ -1644,6 +1666,23 @@ def design_primers_for_method(
     else:
         primers = _cloning_pair()
 
+    # KNOWN_ISSUES #4：custom_arms 模式可选产出反向 PCR 载体线性化引物（Backbone_F / Backbone_R）
+    if (
+        request.cloning_method == CloningMethod.GIBSON
+        and getattr(request, "gibson_linearization", "double_digest") == "custom_arms"
+        and getattr(request, "design_backbone_primers", False)
+        and gibson_arms_plan is not None
+        and backbone
+        and _vector_is_circular(vector)
+    ):
+        bb_pair = designer.design_backbone_linearization_primers(
+            backbone,
+            gibson_arms_plan.left_cut,
+            gibson_arms_plan.right_cut,
+            primer_name=name,
+        )
+        primers.extend([_primer_to_info(bb_pair.forward), _primer_to_info(bb_pair.reverse)])
+
     return primers
 
 
@@ -1653,7 +1692,6 @@ def _golden_gate_site_warning(sequence: str, enzyme_name: str) -> Optional[str]:
     酶参数走 REBASE（get_enzyme），任何 Golden Gate 候选酶都能检查，
     不再只认默认菜单里的 BsaI/BsmBI/BbsI。"""
     from core.enzyme_sites import get_enzyme
-    from core.primer_designer import gg_site_count
 
     spec = get_enzyme(enzyme_name)
     if spec is None:
@@ -1672,8 +1710,6 @@ def _golden_gate_site_warning(sequence: str, enzyme_name: str) -> Optional[str]:
 def _golden_gate_junction_warning(primers: List[PrimerInfo], insert: str,
                                   enzyme_name: str) -> Optional[str]:
     """克隆引物对（最后一对带尾的 _F/_R）组成的扩增子里，拼接处额外形成的位点"""
-    from core.primer_designer import gg_junction_extra_sites
-
     fwd = [p for p in primers if p.overhang and p.name.endswith("_F")]
     rev = [p for p in primers if p.overhang and p.name.endswith("_R")]
     if not fwd or not rev:
@@ -1971,6 +2007,10 @@ def run_design(
                     "拼接定位："
                     + gibson_arms_plan.junction
                     + "；两臂在载体上均唯一精确匹配")
+                if getattr(request, "design_backbone_primers", False) and not _vector_is_circular(vector):
+                    result.warnings.append(
+                        "提示：线性载体不支持单对反向 PCR 载体线性化引物，已仅生成插入片段引物"
+                    )
             elif gibson_same_enzyme:
                 # 同酶双填回退的单点线性化：优先落在这把酶自己的切点上
                 # （MCS 窗口内优先），与用户填这把酶的意图一致，而不是

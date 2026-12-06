@@ -1,12 +1,13 @@
-"""密码子表数据守门（终审 A-04）。
+"""密码子表数据守门（终审 A-04 + ALGORITHM_ROADMAP #6 FDA CoCoPUTs 校准）。
 
-历史事故：Human.yaml/CHO.yaml 的 His 行与终止密码子行是从大肠杆菌表复制的
-（人源 Kazusa 实际 CAT 0.42/CAC 0.58，表里写成 0.57/0.43——正是 E. coli 的
-值；主终止子 TAA/TGA 占比也随复制颠倒），Yeast Pro 最优密码子错误，
-optimal_codons 段与频率行自相矛盾。本文件锁住三类错误：
+历史事故：Human.yaml/CHO.yaml 的 His 行与终止密码子行是从大肠杆菌表复制的，
+Yeast Pro 最优密码子错误，optimal_codons 段与频率行自相矛盾；Kazusa 数据停留在
+2007 年（如 CHO 仅 331 条 CDS）。现已统一校准至 FDA HIVE-CUTs / CoCoPUTs
+Refseq_species.tsv。本文件锁住四类错误：
 1. 同一家族行在任意两物种间不得完全相同（防复制粘贴）；
-2. 每个表必须带 Kazusa 数据源留痕（taxonomy_id + data_provenance + 抓取日期）；
-3. 每个同义家族内 fraction 求和为 1（±容差），保证归一化语义。
+2. 每个表必须带 FDA CoCoPUTs 数据源留痕（taxonomy_id + cocoputs:refseq:<taxid> + 抓取日期）；
+3. 每个同义家族内 fraction 精确求和为 1.00（最大余数法归一化）；
+4. CHO 表必须锁定中国仓鼠 Cricetulus griseus (10029)，防误替为叙利亚仓鼠 (10036)。
 """
 
 import math
@@ -72,12 +73,13 @@ EXPECTED_TAXIDS = {
 
 
 @pytest.mark.parametrize("name", ["Human", "CHO", "Yeast", "Ecoli_K12"])
-def test_table_has_kazusa_provenance(name):
-    """每张表必须带物种分类号与数据源留痕（无来源的数字不可信）。"""
+def test_table_has_cocoputs_provenance(name):
+    """每张表必须带物种分类号与 FDA CoCoPUTs 数据源留痕（无来源的数字不可信）。"""
     data = _load(name)
     assert isinstance(data.get("taxonomy_id"), int), f"{name} 缺 taxonomy_id"
     provenance = data.get("data_provenance", "")
-    assert "kazusa" in provenance.lower(), f"{name} 缺 Kazusa 数据源留痕: {provenance!r}"
+    assert "cocoputs:refseq:" in provenance.lower(), f"{name} 缺 CoCoPUTs 数据源留痕: {provenance!r}"
+    assert "hive-cuts" in provenance.lower() and "fetched" in provenance.lower(), provenance
 
 
 @pytest.mark.parametrize("name", ["Human", "CHO", "Yeast", "Ecoli_K12"])
@@ -91,34 +93,36 @@ def test_table_declares_expected_taxon(name):
     taxid, species_hint = EXPECTED_TAXIDS[name]
     assert data["taxonomy_id"] == taxid, (
         f"{name} 应为 taxid {taxid}（{species_hint}），实际 {data['taxonomy_id']}")
-    assert f"kazusa:{taxid}" in str(data.get("data_provenance", "")), (
+    assert f"cocoputs:refseq:{taxid}" in str(data.get("data_provenance", "")), (
         f"{name} 数据源留痕与 taxonomy_id 不一致: {data.get('data_provenance')!r}")
 
 
 def test_cho_values_come_from_chinese_hamster():
-    """CHO 表数值须取自 Kazusa 10029（中国仓鼠），抽查与 10036 区分度最大的行。
+    """CHO 表数值须取自 CoCoPUTs RefSeq 10029（中国仓鼠），抽查与 10036（叙利亚仓鼠）区分度最大的行。
 
-    Kazusa 10029: TTT 0.47/19.6、CAC 0.56/12.9、AAA 0.39/24.6
-    Kazusa 10036: TTT 0.41/17.4、CAC 0.60/15.1、AAA 0.36/20.0
+    CoCoPUTs RefSeq 10029 (82201 CDS): TTT 0.48/16.88、TGT 0.51/11.19 (TGT > TGC)、CCT 0.33/20.36、CAC 0.54/14.48
+    CoCoPUTs RefSeq 10036 (52091 CDS): TTT 0.46/15.85、TGT 0.49/10.49 (TGT < TGC)、CCT 0.31/19.86、CAC 0.57/14.80
     """
     cho, pt = _load("CHO"), _per_thousand("CHO")
-    for codon, frac, per_k in (("TTT", 0.47, 19.6), ("CAC", 0.56, 12.9),
-                               ("AAA", 0.39, 24.6), ("GAT", 0.47, 24.6)):
+    for codon, frac, per_k in (("TTT", 0.48, 16.88), ("TGT", 0.51, 11.19),
+                               ("CCT", 0.33, 20.36), ("CAC", 0.54, 14.48)):
         assert cho[codon] == frac, f"CHO {codon} 应为 10029 的 {frac}，实际 {cho[codon]}"
         assert pt[codon] == per_k, f"CHO {codon} per_thousand 应为 {per_k}，实际 {pt.get(codon)}"
+    assert cho["TGT"] > cho["TGC"]
 
 
 @pytest.mark.parametrize("name", ["Human", "CHO", "Yeast", "Ecoli_K12"])
 def test_families_sum_to_one(name):
-    """同义家族内 fraction 求和 = 1（±0.03 容差，两位小数舍入）。"""
+    """同义家族内 fraction 精确求和 = 1.00（最大余数法两位小数归一化）。"""
     data = _load(name)
     for aa, codons in FAMILIES.items():
         if aa == "M" or aa == "W":
-            continue  # 单密码子家族无归一化语义
+            assert math.isclose(float(data[codons[0]]), 1.0, abs_tol=1e-9)
+            continue
         vals = [data.get(c) for c in codons]
         assert all(isinstance(v, (int, float)) for v in vals), f"{name} {aa} 家族缺值: {vals}"
         s = sum(vals)
-        assert math.isclose(s, 1.0, abs_tol=0.03), f"{name} {aa} 家族求和 {s:.3f} != 1"
+        assert math.isclose(s, 1.0, abs_tol=1e-6), f"{name} {aa} 家族求和 {s:.4f} != 1.00"
 
 
 def test_human_rows_differ_from_ecoli():

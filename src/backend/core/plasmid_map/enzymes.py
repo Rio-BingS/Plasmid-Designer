@@ -25,10 +25,9 @@ import os
 from typing import Dict, Iterable, List, Optional, Tuple
 
 # 酶数据（菜单、酶集合、单酶属性/详情、厂商表）的唯一数据源是 core.enzyme_sites，
-# 这里原样 re-export，对外接口不变；本模块只保留图谱契约形状的扫描与裁剪。
-from core.enzyme_sites import (  # noqa: F401  (re-export)
-    DEFAULT_ENZYMES, GOLDEN_GATE_CANDIDATES, _commercial_names, _commercial_relatives,
-    _recognition, _specific_bases, _supplier_table, enzyme_detail, enzyme_info,
+# 此处仅保留本模块与图谱测试实际使用的接口；本模块负责图谱契约形状的扫描与裁剪。
+from core.enzyme_sites import (  # noqa: F401
+    DEFAULT_ENZYMES, _recognition, enzyme_detail, enzyme_info,
     enzyme_set_names, enzyme_sets, get_enzyme, golden_gate_geometry,
     is_modification_dependent, is_type_iis, scan_sites, suppliers, type_iis_enzymes,
 )

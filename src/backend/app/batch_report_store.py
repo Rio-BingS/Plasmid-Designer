@@ -126,6 +126,18 @@ def delete(batch_id: str) -> None:
             os.remove(p)
 
 
+def delete_by_owner(owner_id: str) -> int:
+    """按属主删除磁盘上的批量测序整理包（删户级联清理用），返回删除条数。"""
+    if not owner_id:
+        return 0
+    removed = 0
+    for meta in _list():
+        if meta.get("owner_id") == owner_id and meta.get("batch_id"):
+            delete(meta["batch_id"])
+            removed += 1
+    return removed
+
+
 def _list() -> List[Dict]:
     root = report_root()
     try:

@@ -154,6 +154,29 @@ def gibson_junction_fusion(elements, pos: int) -> Optional[Dict]:
     return None
 
 
+def gibson_junction_fusion_minus(elements, right_cut: int) -> Optional[Dict]:
+    """负链装配时，基因 5′ 连接点（right_cut + 1）是否落在负链 CDS/tag 元件内或紧贴其末端（KNOWN_ISSUES #3）。
+
+    负链转录/翻译沿高坐标向低坐标行进：保留右侧骨架从 1-based `right_cut + 1` 起，
+    若负链 CDS/tag 满足 `start <= right_cut + 1 <= end`，则从元件 5′ 端 `end` 读到
+    `right_cut + 1` 共 `end - right_cut` 个碱基直接续接基因 5′ 端，与正链融合对称。
+    """
+    pos_minus = int(right_cut) + 1
+    for el in elements or []:
+        kind = str(el.get("type") or "").strip().lower()
+        if kind not in ("cds", "tag"):
+            continue
+        if str(el.get("strand") or "+") != "-":
+            continue
+        try:
+            s, e = int(el.get("start") or 0), int(el.get("end") or 0)
+        except (TypeError, ValueError):
+            continue
+        if s > 0 and s <= pos_minus <= e:
+            return el
+    return None
+
+
 def physical_sites(sequence: str, enzyme: str, *, circular: bool = True) -> List[Dict]:
     """载体的某酶位点（每个物理位点一条；回文酶正反链重复上报已去重）"""
     if not sequence:
