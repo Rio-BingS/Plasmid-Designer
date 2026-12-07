@@ -34,11 +34,12 @@
 
    | 文件 | 行数 | 建议切分线 |
    |---|---|---|
-   | `core/sanger/pipeline.py` | ~2630 | 2026-11 分阶段重构已拆出 S0/S4/S6/S7 各模块；剩下的比对编排 / 共识构建 / CDS 判读可继续按阶段外移 |
-   | `app/design_service.py` | ~2330 | 载体组装 / 引物 / 校验 三段 |
+   | `core/sanger/pipeline.py` | 1004（已于 2026-12-07 拆出 `consensus` / `cds_translate` / `confidence_pass`） | 主管线保留 tracy basecall 与 S0–S7 编排 |
+   | `app/design_service.py` | 886（已于 2026-12-07 拆出 `design_restriction` / `design_fusion` / `design_primers_flow`） | 主入口保留顶层流水线与 GenBank 组装 |
    | `views/BatchDesignView.vue` | 617（已于 2026-12-03 拆出 4 个子组件） | 载体池 / 序列输入与预览表 / 公共参数 / 进度区 |
-   | `views/DesignView.vue` | ~1260 | 同上 |
-   | `core/clone_strategy.py`、`core/primer_designer.py` | ~1050 | 策略与评分分开 |
+   | `views/DesignView.vue` | 732（已于 2026-12-07 拆出 `DesignSequenceAndVectorSection` / `DesignCloningAndOptimizationSection`） | 序列与载体来源 / 克隆与密码子优化 |
+   | `components/SequencingPanel.vue` | 1155（已于 2026-12-07 拆出 `SequencingWorkbenchHeader` / `SequencingUploadSection` / `SequencingDetailDrawers`） | 峰图画布宿主保留于主面板，其余抽离至 `components/sequencing/` |
+   | `core/primer_designer.py`、`core/clone_strategy.py` | 822 / 1136（`primer_designer` 已于 2026-12-07 拆出 `core/synthesis_oligos.py`） | 策略与全基因合成分离 |
 
    重构时以「职责边界 + 现有测试不改」为准，不为凑行数而拆。
 

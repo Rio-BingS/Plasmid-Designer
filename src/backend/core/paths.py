@@ -63,3 +63,7 @@ def vectors_dir() -> Path:
 
 def codon_tables_dir() -> Path:
     return resolve_dir("CODON_TABLES_DIR", PROJECT_ROOT / "data" / "codon_tables")
+
+
+def codon_pairs_dir() -> Path:
+    return resolve_dir("CODON_PAIRS_DIR", PROJECT_ROOT / "data" / "codon_pairs")

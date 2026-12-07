@@ -54,7 +54,8 @@ VECTOR_CACHE_TTL = 604800  # 7 天
 # v2.2：密码子表按 Kazusa 重建、CHO 改回中国仓鼠、迭代循环生效、
 #       motif 避让覆盖反向链、滑窗精修（v2.5.0–v2.8.0）
 # v2.4：终止符不入 ramp/CAI、物种词边界匹配、收尾告警去重
-CODON_OPT_ALGO = "v2.5"  # v2.5：四物种密码子表升级至 FDA CoCoPUTs（HIVE-CUTs RefSeq/GenBank）基准（ALGORITHM_ROADMAP #6）
+# v2.5：四物种密码子表升级至 FDA CoCoPUTs（HIVE-CUTs RefSeq/GenBank）基准（ALGORITHM_ROADMAP #6）
+CODON_OPT_ALGO = "v2.6"  # v2.6：接入同源 FDA CoCoPUTs Refseq_Bicod 61×61 密码子对偏好评分 CPS/CPB（ALGORITHM_ROADMAP #4）
 # v2：酶表统一到 Bio.Restriction（REBASE），由 26 种扩为 47 种（v2.8.0）
 # v3：增加 golden_gate_enzymes（REBASE 数据驱动的 Golden Gate 候选酶）
 # v4：克隆与排除酶全面对齐 REBASE 商业酶
@@ -311,11 +312,13 @@ class CacheManager:
         自动失效，不必手动递增 CODON_OPT_ALGO（审查 10 M6）。
         """
         from core.codon_optimizer import codon_table_fingerprint
+        from core.codon_pairs import codon_pair_fingerprint
 
         return self._generate_key(
             "codon_opt",
             algo=CODON_OPT_ALGO,
             table=codon_table_fingerprint(species),
+            pair_table=codon_pair_fingerprint(species),
             sequence=sequence,
             species=species,
             gc_min=gc_min,

@@ -1,20 +1,16 @@
-"""Sanger 测序全自动分析管线
+"""Sanger 测序全自动分析管线（阶段编排入口）。
 
-输入：一个或多个 .ab1 字节流 + 参考载体序列（与特征注释）
-输出：每条 read 的比对与变体、合并突变表、共识序列（consensus）、自动结论
-
-流程：ABIF 解析 → 质量修剪 → 双向比对（自动判向）→ 多 read 一致性投票
-      → 共识序列生成 → 特征级注释 → 自动结论
-双峰（疑似混合样品）：逐位次级峰检测（剔除 poly 滑移伪影与饱和峰拖影
-pull-up）→ read 级分级（widespread 疑似混合 / scattered 个别双峰）→
-结论显式提示；widespread 时批量一句话结论以「疑似混合」开头。
-可选：检测到 tracy 可执行文件时，对疑似混合样品执行 tracy decompose 解卷积。
+子模块分工（KNOWN_ISSUES #7）：
+- core.sanger.consensus：多 read Phred 加权共识投票与列质量
+- core.sanger.cds_translate：ORF 护栏定位与单段/join 多段 CDS 翻译判读
+- core.sanger.confidence_pass：峰图信号扫描、置信度分层、同聚物报告与自动结论文本组装
+本模块负责 tracy basecall 探测、单 read 质量修剪/比对与 S0–S7 全链路编排（analyze），
+并保留历史公开/单测兼容重导出符号。
 """
 
 import bisect
 import json
 import logging
-import math
 import os
 import re
 import shutil
@@ -24,88 +20,155 @@ from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
+from core.sanger import indel_norm, peak_shape, stage_cache
 from core.sanger.abif_reader import (  # noqa: F401
-    AbiParseError, extract_read, estimate_quality_from_trace,
+    AbiParseError,
+    estimate_quality_from_trace,
+    extract_read,
     peak_window as _peak_window,
 )
-from core.sanger.noise import peak_snr
-from core.sanger.orf_guard import find_guarded_orf, suspect_site
-from core.sanger.primer_check import check_reads
-from core.sanger.scoring import confidence_tier as _variant_confidence
-from core.sanger.sitecall import (
-    apply_overlap_discordance, build_site_calls, decide_variant, dual_run_diffs)
-from core.sanger.readcall import ReadCalls, build_read_calls
-from core.sanger.polycall import aggregate_run, build_poly_calls, poly_call
-from core.sanger import render_poly
-from core.sanger.split_read import classify_segment
-from core.sanger.artifacts import detect_artifacts, artifact_at as _artifact_at, dye_blob_at
-from core.sanger.overlap import (
-    find_discordances,
-    double_strand_fraction as _double_strand_fraction,
-)
 from core.sanger.aligner import (
-    align_read, align_read_circular, aln_segments, fold_pos, merge_coverage,
+    align_read,
+    align_read_circular,
+    aln_segments,
     check_unaligned_hq_segment,
+    fold_pos,
+    merge_coverage,
 )
 from core.sanger.annotator import annotate_variants
-from core.sanger import render_cds, render_mixed, render_site
-from core.sanger.crosscheck import MIXED_STRETCH_MIN, mixed_summary as build_mixed_summary  # noqa: F401
-from core.seq_utils import revcomp as _seq_revcomp
-from core.sanger.signal import (
-    baseline_correct, property_maps, estimate_run_length,
-    detect_phase_shift, detect_post_poly_dropout, continuous_read_length,
+from core.sanger.artifacts import artifact_at as _artifact_at, detect_artifacts
+from core.sanger.cds_translate import (  # noqa: F401
+    _ALT_STARTS,
+    _STOP_CODONS,
+    _build_cds_reports,
+    _cds_reports_safe,
+    _find_orf,
+    _joined_cds_report,
 )
-from core.sanger import conclusion_fold, indel_norm, peak_shape
-from core.sanger.zone_signal import TAIL_CLEAN_WIDTH_MAX, local_width_ratio
-from core.sanger.reliable_zone import (
-    zone_class, core_zone,
-    DEFAULT_ZONE, ZoneParams, compute_reliable_zone, custom_zone_params, in_zone,
+from core.sanger.confidence_pass import (  # noqa: F401
+    _CONCLUSION_BUDGET,
+    _annotate_confidence,
+    _build_conclusion,
+    _homopolymer_report_pass,
+    _partial_alignment_note,
+    _peak_snr,
+    _run_offset,
+    _signal_analysis_pass,
+    _signal_maps,
+    _variant_confidence_pass,
+)
+from core.sanger.consensus import (  # noqa: F401
+    _AMBIGUOUS_BASES,
+    _ambiguous_columns,
+    _build_consensus,
+    _column_quality,
+    _merged_zone_artifact,
+    _phred_weight,
+    _pick_base_vote,
+    _read_segments,
+    _variant_key,
+)
+from core.sanger.coverage import (  # noqa: F401
+    _coverage_gaps,
+    _gap_span_text,
+    compute_coverage,
+    expected_ranges,
+)
+from core.sanger.crosscheck import MIXED_STRETCH_MIN, mixed_summary as build_mixed_summary  # noqa: F401
+from core.sanger.decompose import try_tracy_decompose
+from core.sanger.evidence import (  # noqa: F401
+    _collect_unresolved_sites,
+    _conclusion_summary,
+    _iupac_merge,
+    _variant_peak_evidence,
+    _variant_reason_codes,
+    attach_evidence_by_read,
+    covering_not_supporting,
+    low_confidence_cause,
+    variant_type_text,
+)
+from core.sanger.homopolymer import (  # noqa: F401
+    CROSS_CHECK_MIN_Q,
+    POLY_COMPRESSION_RATIO,
+    _COMPLEMENT,
+    _aligned_run_window,
+    _anchor_quality,
+    _anchor_verdict_for_read,
+    _annotate_homopolymer,
+    _circ_len,
+    _clean_cover_reads,
+    _clean_cover_reads_sub,
+    _corroborate_mixed,
+    _poly_peak_amplitude_ratio,
+    _poly_peak_count,
+    _read_ref_maps,
+    _read_run_verdict,
+    collect_post_poly_dropouts,
+    find_homopolymers,
+    find_repeat_runs,
+    mixed_sample_confirmed,
+    pos_ranges_str,
+    run_label,
+)
+from core.sanger.judge import judge
+from core.sanger.mixed_call import collect_mixed_variants
+from core.sanger.mixed_model import (  # noqa: F401
+    classify_mixed as _classify_mixed,
+    detect_and_classify,
+    detect_mixed_detail as _detect_mixed_detail,
+    detect_mixed_positions as _detect_mixed_positions,
+    load_params as load_mixed_params,
+)
+from core.sanger.overlap import double_strand_fraction as _double_strand_fraction, find_discordances  # noqa: F401
+from core.sanger.params import (
+    DEGRADED_READ_SHARE,
+    END_MARGIN,
+    MIN_TRIM_Q,
+    MIN_WINDOW,
+    PARTIAL_ALIGN_RATIO,
+)
+from core.sanger.polycall import build_poly_calls
+from core.sanger.primer_check import check_reads
+from core.sanger.readcall import build_read_calls
+from core.sanger.readmap import ReadRefMap
+from core.sanger.refprofile import build_reference_profile
+from core.sanger.reliable_zone import (  # noqa: F401
+    DEFAULT_ZONE,
+    ZoneParams,
+    compute_reliable_zone,
+    core_zone,
+    custom_zone_params,
+    in_zone,
+    zone_class,
     zone_text,
 )
+from core.sanger.scoring import confidence_tier as _variant_confidence  # noqa: F401
+from core.sanger.signal import baseline_correct, continuous_read_length
+from core.sanger.sitecall import apply_overlap_discordance, build_site_calls, dual_run_diffs
+from core.sanger.split_read import classify_segment
+from core.sanger.verdict import build_verdict  # noqa: F401
+from core.seq_utils import revcomp as _seq_revcomp
 
-# 同聚物判读簇已迁至 core/sanger/homopolymer.py；仅保留单测与内部调用仍在使用的符号
-from core.sanger.homopolymer import (  # noqa: F401
-    CROSS_CHECK_MIN_Q, POLY_COMPRESSION_RATIO,
-    _circ_len, _COMPLEMENT, _aligned_run_window,
-    _anchor_quality, _anchor_verdict_for_read, _annotate_homopolymer,
-    _clean_cover_reads, _clean_cover_reads_sub, _corroborate_mixed,
-    _poly_peak_amplitude_ratio,
-    _poly_peak_count, _read_ref_maps, _read_run_verdict,
-    collect_post_poly_dropouts, find_homopolymers,
-    find_repeat_runs, mixed_sample_confirmed,
-    pos_ranges_str, run_label,
-)
-from core.sanger.resolved_regions import (
-    build_resolved_regions, scattered_pending_lines,
-)
-from core.sanger.judge import compose_conclusion, judge
-from core.sanger.verdict import build_verdict  # noqa: F401  测试桩锚点
-from core.sanger.refprofile import build_reference_profile  # S0a 参考画像
-from core.sanger import stage_cache  # 步骤 6：按阶段缓存（默认关）
-from core.sanger.params import (
-    DEGRADED_READ_SHARE, END_MARGIN, MIN_TRIM_Q, MIN_WINDOW, PARTIAL_ALIGN_RATIO,
-)
-from core.sanger.readmap import ReadRefMap
-from core.sanger.mixed_call import collect_mixed_variants
-from core.sanger.coverage import (  # noqa: F401
-    _coverage_gaps, _gap_span_text, compute_coverage, expected_ranges,
-)
+_try_tracy_decompose = try_tracy_decompose
+_normalize_indel = indel_norm.normalize_left
+_normalize_indel_all = lambda ref, vs: [indel_norm.normalize_left(ref, v) for v in vs]
+_pos_ranges_str = pos_ranges_str
+_run_label = run_label
 
-# 证据三态与结论资格门已迁至 core/sanger/evidence.py；保留单测与本模块实际使用项
-from core.sanger.evidence import (  # noqa: F401
-    _collect_unresolved_sites, _conclusion_summary, _iupac_merge,
-    low_confidence_cause, _variant_peak_evidence, _variant_reason_codes,
-    attach_evidence_by_read, covering_not_supporting, variant_type_text,
-)
+_TRACY_VERSION_CACHE: Dict[str, Optional[Tuple[int, ...]]] = {}
+
 
 TRACY_BIN = os.environ.get("TRACY_BIN", "tracy")
+
+
 # 结果口径版本（goal_sanger_full_fix_v2 §2）：写入每次分析 result["algo_version"]，
 # 任何改变结论口径的提交都要递增并在 HANDOVER §2 登记
 SANGER_ALGO_VERSION = "v19"  # v19: 2026-12-06 同聚物 COUNT_CONFIRMED 变体主行 indel 长度与 poly 子行 abs(PolyCall.delta) 对齐并括注比对长度（KNOWN_ISSUES #10）；v18: 2026-12-03 重叠区相邻(±5bp)不一致单 read indel 互检分歧降为 unresolved（overlap_discordance），不再双双确证判 ✗（xr1b）；v17: 2026-11-12 二期 ReadCall——read 级套峰判定（全程/某点后/局部，readcall.py），套峰段内差异与 split-read 断点不作确证、不逐位记 mixed_variant；单条 read 套峰报 seq_overlap_peaks 待定，不同 read 同区段套峰才报 mixed_template 疑似混合模板；SANGER_READ_MIXED_CALL=0 回旧口径；v16: 2026-11-10 v3.2 回归修复——可信区分核心区(≤700)/尾端扩展区(计覆盖、单 read 不确证、双峰不计分级)、单 read 区外低置信、未决差异按分区进待核或只列出、孤立双峰按 AF 0.23 分流、低丰度双峰须 2 read 印证、删 mutual_support、ORF ≤12bp 同框校正；v15: goal v3.1——峰形门控（peak_shape）、复核队列三级聚合+结论行预算、头行唯一来源 verdict.headline、indel 双坐标(左对齐+HGVS 3′)+consequence、范围记忆按用户隔离；v14: goal v3 W10——scope 来源推断 infer_scope（design_insert/filename_match）、parse-reference 预设、Form scope、批量「验证范围」列；v13: W9——resolve_auto 参考名×read 名歧义判别、显式选择未去重（嵌套可选/重名报错）、变体 coords 双坐标（质粒+c./p.）
+
+
 # tracy basecall -f json 的 primarySeq/secondarySeq 字段自 v0.3.10 起已稳定
 # （gear-genomics/tracy src/json.h）；更早版本或无法解析的输出只用 primary
 TRACY_JSON_MIN_VERSION = (0, 3, 10)
-
 
 
 def _read_grade(trimmed: str, trimmed_q: List[int]) -> Tuple[str, float, int]:
@@ -127,112 +190,11 @@ def _read_grade(trimmed: str, trimmed_q: List[int]) -> Tuple[str, float, int]:
     return "B", q20_ratio, continuous_read_length(trimmed_q)
 
 
-def _peak_snr(trace: Dict[str, List[int]], peak_indices: List[Optional[int]],
-              read_pos: int, alt_base: str, called_bases: str = ""):
-    """变体碱基通道信噪比（T13 起委托 noise.peak_snr：噪声本底改为
-    局部非调用通道峰窗面积的 max(1, 1.4826×MAD)——旧「全轨迹中位数」
-    在大面积静默通道（如 3730.ab1 的 T 通道）上恒 0 → None → 被误当
-    响亮；新口径全零通道也给出确定 SNR）"""
-    return peak_snr(trace, peak_indices, read_pos, alt_base, called_bases)
-
-
-
-
-def _variant_confidence(v: Dict, mixed_positions: set,
-                        evidence: Optional[Dict] = None,
-                        zone: Optional[Dict] = None) -> str:
-    """变异置信度分级（Mutation Surveyor 评分要素：峰强比 + 信噪比 + Q 值 + 多 read 支持）
-
-    - 混合峰信号（次级峰占比 >30%，或峰级突变占比落在 30-70%）→ 低：疑似混合/杂合
-    - 信噪比 < 5（突变峰接近本底）→ 低
-    - 突变峰占比 ≥80% 且信号强，Q≥40（或多 read 支持 Q≥30）→ 高
-    - 无峰证据（indel / trace 缺失）时退回 Q + 支持数口径；indel 假阳性率远高于
-      替换（同聚物滑移、错配区比对补偿），单 read 低质量 indel 的门槛为 Q30
-    - read 可信区（reliable_zone：首端硬区/灰区判定、尾端灰区与硬区、中段
-      提前衰减）之外 basecaller 错误率天然偏高（与修剪阈值无关），落在该区的
-      单 read 差异直接判低，多 read 支持才升级
-    """
-    support = v.get("support_reads") or 1
-    rp = v.get("read_pos")
-    # N/模糊调用本身就是未解析（basecaller 拿不准才给 N），无论 Q 值多高
-    # 都不构成"与参考不同"的证据，恒低置信、不进共识与确证判定
-    alt_up = (v.get("alt_base") or "").upper()
-    if v.get("type") in ("substitution", "insertion") and any(
-            c not in "ACGT" for c in alt_up):
-        return "low"
-    # 2026-11-10：单 read 差异只在核心区（首端不可信区之后、tail_gray 之前）
-    # 按证据定置信；首端、尾端扩展区（信号达标但 >700bp）、信号区外一律
-    # 低置信，多 read 支持才升级。尾端扩展区的差异在 verdict 进待核（不
-    # 静默、不确证，T12 原意），信号区外的只列出备查
-    if (zone and rp and support < 2 and zone_class(zone, rp) != "core"
-            and not v.get("tail_clean")):
-        return "low"
-    ins_ratio = evidence.get("insertion_peak_ratio") if evidence else None
-    if v.get("read_pos") and v["read_pos"] in mixed_positions:
-        # 插入位点的峰级证据更具体：插入峰接近邻峰（≥0.6）时，GC 压缩区的
-        # 通道拖尾（次级峰 30-40%）不按混合样品处理，交由插入峰规则分级
-        if ins_ratio is None or ins_ratio < 0.6:
-            return "low"
-    q = v.get("read_q") or 0
-    # poly（同聚物）区的单 read indel：滑移伪影高发，峰压缩时重复数计数
-    # 本身不可靠——压缩明显（峰幅 < 一半）不给高置信，压缩轻微仍走常规口径
-    hp = v.get("homopolymer")
-    if (hp and v.get("type") in ("insertion", "deletion") and support < 2
-            and hp.get("peak_amplitude_ratio") is not None
-            and hp["peak_amplitude_ratio"] < POLY_COMPRESSION_RATIO):
-        return "medium" if q >= 30 else "low"
-    if evidence is not None:
-        if ins_ratio is not None:
-            # 插入峰强度比：峰接近邻峰（≥0.6）说明峰真实存在——Q 值在峰压缩区
-            # 系统性偏低（basecaller 对 indel/压缩区的已知短板），不应一票否决
-            if ins_ratio < 0.3:
-                return "low"  # 几乎无独立峰：疑似 caller 伪影
-            if ins_ratio >= 0.6 and (support >= 2 or q >= 25):
-                return "high"
-            return "medium" if (ins_ratio >= 0.6 or q >= 15) else "low"
-        mp = evidence.get("mutant_pct")
-        snr = evidence.get("snr")
-        if mp is not None and mp < 70:
-            return "low"  # 突变通道弱于参考通道（<30 疑似误读）或与参考通道相当（30-70 双峰混合）
-        if snr is not None and snr < 5:
-            return "low"  # 突变峰淹没在本底附近
-        clean = mp is None or mp >= 80
-        # T13：snr 不可估（None）视为不确定——不再当响亮（噪声淹没的弱峰
-        # 不构成强证据）；snr 有值时按 ≥10 判响亮
-        loud = snr is not None and snr >= 10
-        if clean and loud and (q >= 40 or (support >= 2 and q >= 30)):
-            return "high"
-        if q >= 25:
-            return "medium"
-        return "low"
-    floor = 30 if v.get("type") in ("insertion", "deletion") else 25
-    if q < floor:
-        return "medium" if support >= 2 else "low"
-    if q >= 40:
-        return "high"
-    return "high" if support >= 2 else "medium"
-
-
-
-
 def alignment_span_text(aln: Dict, sep: str = "–") -> str:
     """read 比对区段的展示文本（报告用）：线性即「s–e」；环状跨原点按折回
     坐标分两段「s–L、1–e'」"""
     return "、".join(f"{a}{sep}{b}" for a, b in aln_segments(aln)) or \
         f"{aln.get('ref_start', 0)}{sep}{aln.get('ref_end', 0)}"
-
-
-
-
-def _run_offset(aln: Dict, start: int, end: int) -> int:
-    """参考区间 [start,end]（1..L）在该 read 展开坐标中的平移量：环状比对
-    跨原点时，原点后段的区间位于 L+1.. 处（返回 L），否则 0。
-    线性比对恒为 0，与此前的逐位比较完全一致。"""
-    L = _circ_len(aln)
-    if (L and aln.get("ref_end", 0) > L and end < aln.get("ref_start", 0)
-            and start + L <= aln["ref_end"]):
-        return L
-    return 0
 
 
 def _check_partial_alignment(trimmed: str, aln: Dict,
@@ -251,15 +213,6 @@ def _check_partial_alignment(trimmed: str, aln: Dict,
         "trimmed_length": n,
         "circular": bool(circular),
     }
-
-
-def _partial_alignment_note(filename: str, info: Dict) -> str:
-    head = (f"注意：{filename} 修剪后 {info['trimmed_length']}bp，仅 "
-            f"{info['aligned_read_len']}bp 比对上参考")
-    txt = head + "——其余部分未验证（可能是载体外序列、污染或参考有误"
-    if not info.get("circular"):
-        txt += "；若参考实为环状质粒，请按环状参考分析"
-    return txt + "），建议核对"
 
 
 def _trim_by_quality(bases: str, quality: List[int], min_q: int) -> Tuple[int, int]:
@@ -292,40 +245,6 @@ def _trim_span_mask(quality: List[int], min_q: int) -> Tuple[int, int]:
     if not good:
         return (0, 0)
     return (good[0], good[-1] + 1)
-
-
-# 双峰检测与 read 级混合分级迁 core/sanger/mixed_model.py（goal T11；A 3.1；
-# B P2-14 自适应背景模型）。此处 re-export 维持既有导入路径（tests/app 从
-# pipeline 取名）；MIXED_* 绝对计数常量退役——判定改走证据形态学（详见
-# mixed_model 模块注），常量仅作历史兼容保留。
-from core.sanger.mixed_model import (  # noqa: F401
-    classify_mixed as _classify_mixed,
-    detect_and_classify, detect_mixed_detail as _detect_mixed_detail,
-    detect_mixed_positions as _detect_mixed_positions,
-    load_params as load_mixed_params,
-)
-
-
-# tracy decompose 解析与等位判读在 core/sanger/decompose.py
-from core.sanger.decompose import try_tracy_decompose
-_try_tracy_decompose = try_tracy_decompose  # 公开化前的私有名（历史引用兼容）
-# X4 拆分后保留旧名（decompose / 测试按此导入）；实现在 indel_norm
-_normalize_indel = indel_norm.normalize_left
-_normalize_indel_all = lambda ref, vs: [indel_norm.normalize_left(ref, v) for v in vs]
-
-
-def _variant_key(v: Dict) -> Tuple[int, str, str, int]:
-    """归一化后的合并 key：同一 indel 无论被哪个 caller/read 报在哪一等价位都聚合。
-
-    长度必须入 key：同一锚点上长度不同的删除（如 polyA 少 2 个 vs 少 3 个）
-    是不同的构建体，不能合并——否则 support_reads 虚增、长度取决于 read 顺序。
-    """
-    return (int(v["ref_pos"]), v.get("type", ""), v.get("alt_base", "").upper(),
-            int(v.get("length") or 1))
-
-
-# tracy 版本探测结果按可执行路径缓存（每次 basecall 都跑 --version 太贵）
-_TRACY_VERSION_CACHE: Dict[str, Optional[Tuple[int, ...]]] = {}
 
 
 def _tracy_version(tracy: str) -> Optional[Tuple[int, ...]]:
@@ -436,890 +355,6 @@ def _tracy_basecall_fastq(tracy: str, src: str, td: str) -> Optional[Tuple[str, 
     if not bases or len(qual) < len(bases) or not all(q >= 0 for q in qual[: len(bases)]):
         return None
     return bases, qual[: len(bases)]
-
-
-def _phred_weight(q: float) -> float:
-    """Phred Q → 投票权重：log10(3p/e)，e = 10^(-Q/10)、p = 1 - e
-
-    即「该列为 read 所报碱基」相对「为另外三种之一」的对数似然比，独立
-    read 的票直接相加就是各候选碱基的后验比较（phred/phrap 的口径）；
-    Q 截在 [2, 60]，保证权重为正、极端 Q 不至于一票压死其余全部 read。"""
-    q = min(60.0, max(2.0, float(q)))
-    e = 10.0 ** (-q / 10.0)
-    return math.log10(3.0 * (1.0 - e) / e)
-
-
-def _column_quality(aln: Dict, L: int, circular: bool
-                    ) -> Tuple[Dict[int, int], Dict[int, int]]:
-    """由逐列对齐视图得到 read 在每个参考位点（0-based 投票下标）的 Q
-
-    返回 (base_q, ins_q)：base_q 为参考列上的 read Q（read 缺失列取左右
-    相邻 read 碱基 Q 的较小者）；ins_q 为插入碱基 Q 的均值，键为插入点
-    右侧参考位点。视图缺失或与比对长度不符时返回空表（调用方用 mean_q）。"""
-    av = aln.get("aligned") or {}
-    ref_al = av.get("ref_aligned") or ""
-    read_al = av.get("read_aligned") or ""
-    qs = av.get("q_aligned") or []
-    if not ref_al or len(qs) != len(ref_al) or len(read_al) != len(ref_al):
-        return {}, {}
-    n = len(ref_al)
-    # read 缺失列没有自己的 Q：取左右最近 read 碱基 Q 的较小者
-    left = [0] * n
-    last = None
-    for i in range(n):
-        if read_al[i] != "-":
-            last = qs[i]
-        left[i] = last
-    right = [0] * n
-    last = None
-    for i in range(n - 1, -1, -1):
-        if read_al[i] != "-":
-            last = qs[i]
-        right[i] = last
-
-    def idx(p: int) -> int:
-        return (fold_pos(p, L) - 1) if circular else p - 1
-
-    base_q: Dict[int, int] = {}
-    ins_q: Dict[int, int] = {}
-    pos = int(av.get("ref_start") or aln.get("ref_start") or 1)
-    ins_buf: List[int] = []
-    for i in range(n):
-        if ref_al[i] == "-":
-            ins_buf.append(qs[i])
-            continue
-        if ins_buf:
-            ins_q[idx(pos)] = int(round(sum(ins_buf) / len(ins_buf)))
-            ins_buf = []
-        if read_al[i] == "-":
-            flank = [x for x in (left[i], right[i]) if x is not None]
-            base_q[idx(pos)] = min(flank) if flank else 0
-        else:
-            base_q[idx(pos)] = qs[i]
-        pos += 1
-    if ins_buf:
-        ins_q[idx(pos)] = int(round(sum(ins_buf) / len(ins_buf)))
-    return base_q, ins_q
-
-
-# 模糊调用（N 与 IUPAC 简并码）：它们可以代表"该 read 在这里没读清"，
-# 但不能压过另一条 read 干净读出的具体碱基（见 _pick_base_vote）
-_AMBIGUOUS_BASES = frozenset("NRYSWKMBDHVU")
-
-
-def _pick_base_vote(cell: Dict[str, float]) -> str:
-    """多位点投票的胜出键：明确碱基优先于 N/IUPAC 模糊调用。
-
-    单 read 覆盖时调用方根本不走这里（以该 read 为准，N 如实保留）。
-    多个 read 打平时，只要有一条 read 给出具体碱基（ACGT 或插入/缺失），
-    就选它在权重最高的那个；只有全场都是模糊调用时才让 N 胜出——
-    否则"一条 read 读 N、另一条干净读出参考碱基"会让共识序列出现 N。
-    插入（"+A"）与缺失（"-"）不是模糊调用，照常参与。"""
-    definite = {k: w for k, w in cell.items() if k not in _AMBIGUOUS_BASES}
-    return max((definite or cell).items(), key=lambda kv: kv[1])[0]
-
-
-def _merged_zone_artifact(v: Dict, src: Optional[Dict]) -> bool:
-    """变异是否落在源 read 的合并压缩窗内、且只靠单条 read 支撑。
-
-    read 在那段同聚物区没有可分辨证据（逐位判定含 indel 锚点都不可信），
-    所以单 read 报告一律降级；但跨 read 互证一致（support_reads >= 2）的
-    变异不受影响——各 read 的证据是独立的，合并压缩只削弱其中一条。"""
-    if src is None or v.get("confidence") == "low":
-        return False
-    if (v.get("support_reads") or 1) >= 2:
-        return False
-    positions = set()
-    for zone in src.get("poly_merged_zones") or []:
-        positions.update(zone.get("positions") or ())
-    return v.get("read_pos") in positions
-
-
-def _build_consensus(reference: str, read_results: List[Dict],
-                     skip_keys: Optional[set] = None,
-                     unresolved_keys: Optional[set] = None,
-                     circular: bool = False) -> Dict:
-    """按参考坐标逐位质量加权投票生成共识序列
-
-    每个 read 在其覆盖的每个参考位点投一票，票投给它在该位点的观测：
-    参考碱基，或该处变体（替换碱基 / 缺失 '-' / 插入 '+ALT'，插入记在插入点
-    右侧位点）。票的权重取该列自身的 Q（aligned.q_aligned，经 _phred_weight
-    由错误概率换算成对数似然比）——Sanger read 沿读长单调退化，后段低 Q
-    误判不应与前段高 Q 正确调用同权；无逐列 Q 时退回 read 的 mean_q。
-    单 read 覆盖的位点显式以该 read 为准（模拟人工核对）；多 read 覆盖时
-    按列 Q 加权多数，孤立低质量差异被压制。
-
-    skip_keys：rejected（有正面反证被互检定案）变体的 key 集合。这些调用
-    不写入共识——该 read 在此处按参考碱基投票（T1 三态：只有 rejected
-    可以从判定中剔除）。
-
-    unresolved_keys：证据不足（低置信）变体的 key 集合。这些位点不再回填
-    参考碱基：unresolved 替换输出 IUPAC 合并码（如 K=R? K=G/T），unresolved
-    indel 照实写入共识并在 diffs 标 unresolved: true——「没读清」不冒充
-    「与参考一致」（goal T1；A 3.3）。
-
-    circular=True：环状参考，跨原点 read 的展开坐标、跨原点的缺失与
-    原点处（L 与 1 之间）的插入都按环折回，不再有「参考末端之后」的插入。
-    """
-    L = len(reference)
-
-    def _idx(p: int) -> int:  # 1-based 参考坐标 → 0-based 投票下标（环状折回）
-        return (fold_pos(p, L) - 1) if circular else p - 1
-
-    votes: List[Dict[str, float]] = [{} for _ in range(L)]
-    voters: List[List[str]] = [[] for _ in range(L)]   # 每位点各 read 的观测
-    end_insert_votes: Dict[str, float] = {}  # 参考末端之后的插入（无右侧锚定位）
-    end_insert_voters: Dict[str, int] = {}   # 各候选插入的票数（单票 → unresolved）
-    # 重叠区分歧明细（goal T21；A 4.4）：非参考票全记，热位点（已出现非参
-    # 考票）上的参考票也记——分歧判定与各 read 调用/Q 下发都用它
-    voter_info: Dict[int, List[Dict]] = {}
-    hot_pos: set = set()
-
-    for r in read_results:
-        mean_q = float(r.get("mean_q") or 0)
-        aln = r["alignment"]
-        base_q, ins_q = _column_quality(aln, L, circular)
-        observed: Dict[int, str] = {}      # 投票下标 → 该 read 的非参考观测
-        obs_q: Dict[int, float] = {}       # 插入票的 Q（插入碱基自身的 Q）
-        for v in aln["variants"]:
-            if skip_keys and _variant_key(v) in skip_keys:
-                continue
-            if v["type"] == "substitution":
-                idx = _idx(v["ref_pos"])
-                if 0 <= idx < L:
-                    observed[idx] = v["alt_base"].upper()
-            elif v["type"] == "deletion":
-                for k in range(v["length"]):
-                    idx = _idx(v["ref_pos"] + k)
-                    if 0 <= idx < L:
-                        observed[idx] = "-"
-            elif v["type"] == "insertion":
-                idx = _idx(v["ref_pos"] + 1)  # 插入点右侧参考位置
-                key = f"+{v['alt_base'].upper()}"
-                q = ins_q.get(idx, v.get("quality", mean_q))
-                if 0 <= idx < L:
-                    observed[idx] = key
-                    obs_q[idx] = q
-                elif idx == L:
-                    # 参考末端之后的插入（无右侧锚定位）。T25.3 与 skip_keys
-                    # 同口径：rejected（skip_keys）与 unresolved（低置信）票
-                    # 不参与定插——单 low 票不把插入写进共识
-                    if skip_keys and _variant_key(v) in skip_keys:
-                        continue
-                    if unresolved_keys and \
-                            (L, "insertion", v.get("alt_base", "").upper(),
-                             int(v.get("length") or 1)) in unresolved_keys:
-                        continue
-                    end_insert_votes[key] = end_insert_votes.get(key, 0.0) + _phred_weight(q)
-                    end_insert_voters[key] = end_insert_voters.get(key, 0) + 1
-        # read 在参考列上调用为 N/IUPAC 的位点：投它自己的调用，而不是默认投参考碱基——
-        # 否则只有 N 覆盖的位点会被参考碱基悄悄填上，拼接结果看起来就是参考序列
-        ambig = _ambiguous_columns(aln, L, circular)
-        for pos in range(aln["ref_start"], aln["ref_end"] + 1):
-            if circular:
-                pos = fold_pos(pos, L)
-            if 1 <= pos <= L:
-                i = pos - 1
-                key = observed.get(i) or ambig.get(i) or reference[i].upper()
-                q = obs_q.get(i, base_q.get(i, mean_q))
-                w = _phred_weight(q)
-                votes[i][key] = votes[i].get(key, 0.0) + w
-                voters[i].append(key)
-                if key != reference[i].upper():
-                    hot_pos.add(i)
-                if i in hot_pos:
-                    voter_info.setdefault(i, []).append(
-                        {"read": r.get("filename") or "?", "call": key,
-                         "q": q, "w": w})
-
-    consensus_chars: List[str] = []
-    char_ref: List[int] = []      # 每个共识字符对应的参考位点（插入碱基记插入点右侧位点）
-    char_cov: List[bool] = []     # 该字符是否来自 read 实测（False = 未测位置的参考填充）
-    diffs: List[Dict] = []  # 共识与参考的差异位（供前端高亮，人工核对最终构建体）
-    covered: List[bool] = []
-    # 近平局分歧位点（goal T21；A 4.4）：共识输出 IUPAC 合并码，不再静默
-    # 按投票顺序取一边；分歧记录随共识下发
-    discordances = find_discordances(voter_info, reference)
-    discordance_map = {_idx(d["ref_pos"]): d for d in discordances}
-
-    def _emit(chars, pos: int, cov: bool) -> None:
-        for ch in chars:
-            consensus_chars.append(ch)
-            char_ref.append(pos)
-            char_cov.append(cov)
-
-    for pos in range(1, L + 1):
-        cell = votes[pos - 1]
-        if not cell:
-            _emit(reference[pos - 1].upper(), pos, False)
-            covered.append(False)
-            continue
-        covered.append(True)
-        d = discordance_map.get(_idx(pos))
-        if d is not None:
-            _emit(d["consensus"], pos, True)
-            diffs.append({
-                "ref_pos": pos, "ref_base": reference[pos - 1].upper(),
-                "cons_base": d["consensus"],
-                "cons_index": len(consensus_chars) - 1,
-                "unresolved": True, "overlap_discordance": True,
-            })
-            continue
-        if len(voters[pos - 1]) == 1:
-            best_key = voters[pos - 1][0]   # 单 read 覆盖：以该 read 为准
-        else:
-            best_key = _pick_base_vote(cell)
-
-        def _is_unresolved(key: str) -> bool:
-            if not unresolved_keys:
-                return False
-            if key.startswith("+"):
-                # 插入票挂在锚点右侧参考位（ref_pos+1），变体 key 用左侧锚位
-                # ——查表前折回锚位（环状 pos=1 时锚为 L）
-                anchor = ((pos - 2) % L) + 1
-                return (anchor, "insertion", key[1:], len(key) - 1) in unresolved_keys
-            if key == "-":
-                return (pos, "deletion", "-", 1) in unresolved_keys or \
-                    any(k[0] == pos and k[1] == "deletion" for k in unresolved_keys)
-            return (pos, "substitution", key, 1) in unresolved_keys
-
-        if best_key.startswith("+"):
-            alt = best_key[1:]
-            cons_index = len(consensus_chars)
-            _emit(alt, pos, True)
-            # 插入只新增碱基，紧跟其后的参考碱基必须保留，
-            # 否则共识序列会悄悄吞掉插入位点右侧的参考碱基
-            _emit(reference[pos - 1].upper(), pos, True)
-            diffs.append({
-                "ref_pos": pos, "ref_base": "-", "cons_base": alt,
-                "cons_index": cons_index,
-                **({"unresolved": True} if _is_unresolved(best_key) else {}),
-            })
-        elif best_key == "-":
-            diffs.append({
-                "ref_pos": pos, "ref_base": reference[pos - 1].upper(), "cons_base": "-",
-                **({"unresolved": True} if _is_unresolved(best_key) else {}),
-            })
-        else:
-            unresolved_sub = (best_key != reference[pos - 1].upper()
-                              and _is_unresolved(best_key))
-            # unresolved 替换：共识输出 IUPAC 合并码（ref 与 alt 的并集），
-            # 不再回填参考碱基冒充「与参考一致」
-            _emit(_iupac_merge(reference[pos - 1], best_key)
-                  if unresolved_sub else best_key, pos, True)
-            if best_key != reference[pos - 1].upper():
-                diffs.append({
-                    "ref_pos": pos, "ref_base": reference[pos - 1].upper(),
-                    "cons_base": _iupac_merge(reference[pos - 1], best_key)
-                    if unresolved_sub else best_key,
-                    "cons_index": len(consensus_chars) - 1,
-                    **({"unresolved": True} if unresolved_sub else {}),
-                })
-
-    if end_insert_votes:
-        best_key = max(end_insert_votes.items(), key=lambda kv: kv[1])[0]
-        alt = best_key[1:]
-        cons_index = len(consensus_chars)
-        _emit(alt, L, True)
-        # 单票（仅一条 read 报告该末端插入）：照实写入但标 unresolved，
-        # 不冒充已验证序列（与主循环插入位点的 unresolved 口径一致）
-        diffs.append({"ref_pos": L, "ref_base": "-", "cons_base": alt,
-                      "cons_index": cons_index,
-                      **({"unresolved": True}
-                         if end_insert_voters.get(best_key, 0) <= 1 else {})})
-
-    covered_ranges = merge_coverage(
-        [(i + 1, i + 1) for i, c in enumerate(covered) if c], L
-    )
-    # 峰形退化区段（goal v3.1 X1，read 级占比 ≥30%）不算实测覆盖：从共识
-    # 覆盖区间里扣除，使 measured 口径与 coverage_ranges 同源（SC6 的
-    # 500bp 退化段 → measured 掉到缺口口径 → partial + read_shortfall）。
-    # 小段退化（SC10 的尾端 3%）保留为实测、由 verified 排除——那是
-    # 「读了但读不清」，不是「没测到」。
-    _bad_ref = set()
-    for r in read_results:
-        if peak_shape.degraded_share(r) < DEGRADED_READ_SHARE:
-            continue
-        rmap = ReadRefMap.from_alignment(r)
-        zone = r.get("reliable_zone") or {}
-        z0, z1 = int(zone.get("start") or 1), int(zone.get("end") or 0)
-        for ds, de in (r.get("degraded_ranges") or []):
-            for rp in range(ds, de + 1):
-                # 只扣「本来算实测」的碱基：可信区外（含尾端硬区）已被
-                # verified/trusted 排除，重复扣除会把 S17 的实测覆盖切掉
-                if z1 and not (z0 <= rp <= z1):
-                    continue
-                rf = rmap.read_to_ref(rp)
-                if rf:
-                    _bad_ref.add(int(rf))
-    if _bad_ref:
-        covered_ranges = merge_coverage(
-            [(i + 1, i + 1) for i, c in enumerate(covered)
-             if c and (i + 1) not in _bad_ref], L)
-    coverage = sum(1 for c in covered if c) / L if L else 0.0
-    sequence = "".join(consensus_chars)
-    segments = _read_segments(sequence, char_ref, char_cov)
-    return {
-        "sequence": sequence,
-        "covered_ranges": covered_ranges,
-        "coverage_percent": round(coverage * 100, 2),
-        "diffs": diffs,
-        # 重叠区近平局分歧记录（goal T21）：ref_pos/calls/vote_gap/consensus
-        "overlap_discordances": discordances,
-        # 由 read 实测拼接出的连续片段（不含未测位置的参考填充）；
-        # cons_start/cons_end 为 sequence 内 1 起始闭区间，ref_start/ref_end 为参考坐标
-        "segments": segments,
-        "assembled_length": sum(len(g["sequence"]) for g in segments),
-    }
-
-
-def _read_segments(sequence: str, char_ref: List[int], char_cov: List[bool]) -> List[Dict]:
-    """把共识序列中 read 实测的字符切成连续片段。
-
-    共识序列为了坐标对齐用参考碱基填充了未测位置；用户要的「拼接结果」是
-    测序结果本身拼出来的序列，因此单独给出实测片段。片段按共识下标切分，
-    有插入/缺失时与参考坐标不再一一对应，下游一律用 cons_start/cons_end 切。"""
-    out: List[Dict] = []
-    i, n = 0, len(sequence)
-    while i < n:
-        if not char_cov[i]:
-            i += 1
-            continue
-        j = i
-        while j + 1 < n and char_cov[j + 1]:
-            j += 1
-        out.append({
-            "cons_start": i + 1, "cons_end": j + 1,
-            "ref_start": char_ref[i], "ref_end": char_ref[j],
-            "sequence": sequence[i:j + 1],
-        })
-        i = j + 1
-    return out
-
-
-def _ambiguous_columns(aln: Dict, L: int, circular: bool) -> Dict[int, str]:
-    """read 在参考列上的 N/IUPAC 调用：{0-based 投票下标: 调用字符}"""
-    av = aln.get("aligned") or {}
-    ref_al = av.get("ref_aligned") or ""
-    read_al = av.get("read_aligned") or ""
-    if not ref_al or len(read_al) != len(ref_al):
-        return {}
-    out: Dict[int, str] = {}
-    pos = int(av.get("ref_start") or aln.get("ref_start") or 1)
-    for rc, qc in zip(ref_al, read_al):
-        if rc == "-":
-            continue
-        q = qc.upper()
-        if q not in ("A", "C", "G", "T", "-"):
-            out[(fold_pos(pos, L) - 1) if circular else pos - 1] = q
-        pos += 1
-    return out
-
-
-_ALT_STARTS = ("ATG", "GTG", "TTG", "ATT", "CTG", "ATC", "ATA")  # 细菌起始密码子
-_STOP_CODONS = {"TAA", "TAG", "TGA"}
-
-
-def _find_orf(ref: str, start: int, end: int, strand: str,
-              transl_table=None, codon_start=None) -> Optional[Dict]:
-    """特征区间内最佳 ORF（T16 起委托 orf_guard.find_guarded_orf：校正
-    只允许同读框 ±3bp 标注偏差，超出保留原标注并给 suspect）"""
-    return find_guarded_orf(ref, start, end, strand, transl_table, codon_start)
-
-
-def _build_cds_reports(
-    ref: str, features: List[Dict], variants: List[Dict], consensus: Dict,
-    _ref_pos_of=None, unresolved_sites: Optional[List[Dict]] = None,
-) -> List[Dict]:
-    """CDS 级别测序结论：覆盖完整性 + 共识重建 CDS 的翻译产物与参考逐位比对
-
-    回答“整段 CDS 测序结果有没有问题”：
-    - 覆盖：CDS 区间与共识覆盖区间求交，未覆盖部分按参考填充、不参与判定；
-    - 编码区校正：特征边界偏差（1-3bp 很常见）时自动对齐区间内最佳 ORF，
-      以真实编码区翻译，避免阅读框整体错位；
-    - 嵌套去重：被更大 CDS 完全包含的小特征（如 6xHis 标签）不单独出结论；
-    - 蛋白：从共识差异重建 CDS 序列（按链方向翻译），与参考翻译逐位比对，
-      给出一致/不一致、移码数、无义提前终止位置与氨基酸替换清单；
-      CDS 内有 N/模糊调用位点时蛋白判定降级为待定（protein_identical=None，
-      goal T1；B P0-2——N 参与翻译只会产出 X，「一致」无从谈起）。
-    - 多段 CDS（GenBank join，含跨原点）：各段按编码方向拼成虚拟参考后
-      走同一套判读，见 _joined_cds_report。
-
-    _ref_pos_of：内部参数，把本次调用的坐标映射回原参考坐标（仅用于
-    结论文案里的位置；多段 CDS 递归时传入）。
-    unresolved_sites：N/模糊调用等未决位点清单（analyze 下发，用于 CDS 待定判定）。
-    """
-    from Bio.Seq import Seq
-    from core.sanger.annotator import group_feature_segments
-
-    _rp = _ref_pos_of or (lambda pos: pos)
-
-    ALT_START_CODONS = set(_ALT_STARTS)
-
-    def _translate(seq: str, strand: str) -> str:
-        s = _seq_revcomp(seq) if strand == "-" else seq
-        s = s[:len(s) - len(s) % 3]  # 移码可能留下不足整密码子的尾部
-        prot = str(Seq(s).translate(table=11))
-        if prot and s[:3] in ALT_START_CODONS:
-            prot = "M" + prot[1:]  # 细菌替代起始密码子按惯例显示为 M
-        return prot[:-1] if prot.endswith("*") else prot  # 去掉末尾终止密码子
-
-    covered_ranges = consensus.get("covered_ranges", [])
-    verified_ranges = consensus.get("verified_ranges") or covered_ranges
-    trusted_ranges = consensus.get("trusted_ranges") or covered_ranges
-
-    def _span_coverage(start: int, end: int, ranges=None) -> float:
-        cov = 0
-        for s, e in (ranges or covered_ranges):
-            lo, hi = max(s, start), min(e, end)
-            if hi >= lo:
-                cov += hi - lo + 1
-        length = end - start + 1
-        return round(cov / length * 100, 1) if length else 0.0
-
-    L_ref = len(ref)
-
-    def _del_positions(v: Dict) -> List[int]:
-        """缺失覆盖的参考坐标。环状参考上跨原点的缺失（ref_pos+len-1 > L）
-        折回 1..L（与 _joined_cds_report 的折回口径一致）；线性参考上缺失
-        不会越过 L，结果与原线性区间相同"""
-        a, n = int(v["ref_pos"]), int(v.get("length") or 1)
-        return [(p - 1) % L_ref + 1 for p in range(a, a + n)] if L_ref else []
-
-    def _rebuild_from_variants(start: int, end: int, vs: List[Dict]) -> str:
-        """按变体列表重建区间核酸（anchor 语义：插入位于 ref_pos 与 ref_pos+1 之间）"""
-        subs = {v["ref_pos"]: v["alt_base"] for v in vs if v["type"] == "substitution"}
-        dels: set = set()
-        for v in vs:
-            if v["type"] == "deletion":
-                dels.update(_del_positions(v))
-        ins_at: Dict[int, List[str]] = {}
-        for v in vs:
-            if v["type"] == "insertion" and start <= v["ref_pos"] < end:
-                ins_at.setdefault(v["ref_pos"], []).append(v["alt_base"])
-        out: List[str] = []
-        for pos in range(start, end + 1):
-            if pos not in dels:
-                out.append(subs.get(pos) or ref[pos - 1])
-            for alt in ins_at.get(pos, []):
-                out.append(alt)
-        return "".join(out)
-
-    def _protein_alignment(ref_prot: str, alt_prot: str) -> Dict:
-        """蛋白层面全局比对（BLOSUM62，blastp 同款 gap 罚分；HGVS 要求的对比方式）
-
-        返回一致残基数、首个分歧参考位置（0-based，含 gap 事件）、
-        错义替换清单（仅对齐块内）与残基水平的插入/缺失总数。
-        """
-        from Bio import Align
-
-        # 终审 C-08：任一侧为空（如起始密码子突变为终止 → alt 截断为空串）
-        # 时 Biopython 抛 ValueError: sequence has zero length，整份分析 500。
-        # 空比对 = 全部残基为 gap 事件的退化对齐，直接构造结果。
-        if not ref_prot or not alt_prot:
-            return {
-                "identical": 0,
-                "aligned_ref": 0,
-                "aligned_alt": 0,
-                "first_diff": 0,
-                "subs": [],
-                "gap_residues": len(ref_prot) + len(alt_prot),
-            }
-        aligner = Align.PairwiseAligner()
-        try:
-            from Bio.Align import substitution_matrices
-            aligner.substitution_matrix = substitution_matrices.load("BLOSUM62")
-        except Exception:
-            aligner.match_score = 2
-            aligner.mismatch_score = -1
-        aligner.open_gap_score = -11
-        aligner.extend_gap_score = -1
-        best = aligner.align(ref_prot, alt_prot)[0]
-
-        blocks = best.aligned
-        identical = 0
-        aligned_ref = 0
-        aligned_alt = 0
-        first_diff: Optional[int] = None
-        prev_ref_end = 0
-        subs: List[str] = []
-        for (rs, re_), (qs, qe_) in zip(blocks[0], blocks[1]):
-            if rs > prev_ref_end and first_diff is None:
-                first_diff = prev_ref_end  # 比对 gap：参考缺失或 alt 插入残基
-            for k in range(re_ - rs):
-                a, b = ref_prot[rs + k], alt_prot[qs + k]
-                if a == b:
-                    identical += 1
-                else:
-                    if first_diff is None:
-                        first_diff = rs + k
-                    subs.append(f"{a}{rs + k + 1}{b}")
-            aligned_ref += re_ - rs
-            aligned_alt += qe_ - qs
-            prev_ref_end = re_
-        if first_diff is None and aligned_ref < len(ref_prot):
-            first_diff = aligned_ref  # 尾部参考残基在 alt 中缺失
-        return {
-            "identical": identical,
-            "aligned_ref": aligned_ref,
-            "aligned_alt": aligned_alt,
-            "first_diff": first_diff if first_diff is not None else len(ref_prot),
-            "subs": subs,
-            "gap_residues": (len(ref_prot) - aligned_ref) + (len(alt_prot) - aligned_alt),
-        }
-
-    reports: List[Dict] = []
-    # 嵌套去重：被更大 CDS 完全包含的小特征（如 6xHis 标签）不单独出结论
-    cds_feats = [f for f in (features or []) if f.get("type") == "CDS"]
-    cds_groups = group_feature_segments(cds_feats)
-    nested_ids = {
-        id(f)
-        for f in cds_feats
-        for g in cds_feats
-        if g is not f
-        and int(g["start"]) <= int(f["start"]) and int(f["end"]) <= int(g["end"])
-        and (int(g["end"]) - int(g["start"])) > (int(f["end"]) - int(f["start"]))
-    }
-    for group in cds_groups:
-        if len(group) > 1:
-            # 多段 CDS 的各段不参与嵌套去重（段本身不是独立编码区）
-            reports.extend(_joined_cds_report(ref, group, variants, consensus,
-                                              unresolved_sites=unresolved_sites))
-            continue
-        f = group[0]
-        if id(f) in nested_ids:
-            continue
-        feat_start, feat_end = int(f["start"]), int(f["end"])
-        if feat_start < 1 or feat_end > len(ref) or feat_start > feat_end:
-            continue
-        strand = f.get("strand") or "+"
-        # 编码区校正（T16 护栏）：特征边界常有 1-3bp 偏差（如起点多含上游
-        # 碱基），对齐区间内最佳 ORF 后再翻译，此后 start/end 均指真实编码
-        # 区；偏差超出 ±3bp 同读框护栏 → 保留原标注并记 orf_annotation_suspect
-        # （标注疑点交人工确认，不被静默改写）
-        orf = _find_orf(ref, feat_start, feat_end, strand,
-                        transl_table=f.get("transl_table"),
-                        codon_start=f.get("codon_start"))
-        start, end = (orf["orf_start"], orf["orf_end"]) if orf else (feat_start, feat_end)
-        if orf and orf.get("suspect") and unresolved_sites is not None:
-            # 注意不能写 (unresolved_sites or [])：空列表为假值会拿到新
-            # 抛弃列表，位点丢失
-            unresolved_sites.append(
-                suspect_site(feat_start, feat_end, f.get("name") or "CDS"))
-        # 读框注（S7 第 4 片：结构化，文案在 render_cds.frame_note_text）
-        if orf and (start, end) != (feat_start, feat_end):
-            frame = {"kind": "orf_shift",
-                     "feat_start": int(_rp(feat_start)), "feat_end": int(_rp(feat_end)),
-                     "start": int(_rp(start)), "end": int(_rp(end)),
-                     "shift_side": "start" if start != feat_start else "end",
-                     "shift_bp": int(abs(start - feat_start) if start != feat_start
-                                     else abs(end - feat_end))}
-        elif (end - start + 1) % 3:
-            frame = {"kind": "len_not_mult3", "length": end - start + 1}
-        else:
-            frame = None
-        cov_pct = _span_coverage(start, end)
-        # verified 口径（goal T3；B P0-4）：verified/trusted 覆盖随报告下发
-        # （verified_percent 字段 + coverage 区块 + 导出小写标注），full 判定
-        # 与状态语义的切换随 T5 ROI / T12 可信区变宽落地——T3 单独切换会让
-        # 短 CDS（首端硬区占比高）的对照组误降级（约束：对照组不得变红）
-        cov_verified = _span_coverage(start, end, verified_ranges)
-        cov_trusted = _span_coverage(start, end, trusted_ranges)
-        cov_ok = cov_pct >= 99
-        # CDS 内的 N/模糊调用位点（goal T1；B P0-2）：重建时置 N（翻译产出
-        # X），蛋白判定降级待定——「N 读成参考碱基」的老口径会把错义位点的
-        # 蛋白误报成与设计一致
-        n_sites = [u for u in (unresolved_sites or [])
-                   if u.get("kind") in ("n_call", "iupac")
-                   and start <= int(u.get("ref_pos") or 0) <= end]
-        n_in_cds = len(n_sites)
-        base = {
-            "name": f.get("name") or "CDS",
-            "start": start,
-            "end": end,
-            "strand": strand,
-            "covered_percent": cov_pct,
-            "verified_percent": cov_verified,
-            "trusted_percent": cov_trusted,
-            "coverage_status": "full" if cov_ok else ("uncovered" if cov_pct <= 0 else "partial"),
-            # 目的基因模式的分析目标标记（cds_extract 伪特征）；结论头据此做
-            # 覆盖资格判定（_conclusion_summary）。全质粒模式的 CDS 无此键
-            **({"analysis_target": True} if f.get("analysis_target") else {}),
-        }
-        if cov_pct <= 0:
-            reports.append({
-                **base,
-                "ref_protein_length": None,
-                "alt_protein_length": None,
-                "protein_identical": None,
-                "premature_stop_aa": None,
-                "frameshift_count": 0,
-                "aa_changes": [],
-                "consequences": [],
-                "synonymous_count": 0,
-                "pending_low_confidence": 0,
-                "verdict": render_cds.uncovered_text(),
-            })
-            continue
-
-        ref_prot = _translate(ref[start - 1:end], strand)
-
-        # 变体是否影响该 CDS：替换/缺失按碱基区间与 CDS 相交判定；
-        # 插入发生在 ref_pos 与 ref_pos+1 之间，插入点严格落在 CDS 内部
-        #（anchor ∈ [start, end-1]）才影响该 CDS，紧贴边界的插入不改变 CDS 自身序列
-        def _affects(v: Dict) -> bool:
-            if v.get("type") == "insertion":
-                return start <= v["ref_pos"] < end
-            if v.get("type") == "deletion":
-                return any(start <= p <= end for p in _del_positions(v))
-            return start <= v["ref_pos"] <= end
-
-        in_cds = [v for v in variants if _affects(v)]
-        # 置信度分层：低置信变异（峰级证据/Q 值不支持，疑似测序噪声）不计入
-        # 确证判定，单独提示待复核——避免噪声推翻整段 CDS 结论。
-        # S5：三态只读 SiteCall 写回的 status（sitecall.site_status 唯一入口）
-        from core.sanger.sitecall import site_status
-        confirmed = [v for v in in_cds if site_status(v) == "confirmed"]
-        pending = [v for v in in_cds if site_status(v) != "confirmed"]
-        # 重建不掺 N：N 位点按参考填充参与翻译，N 的影响只体现为「判定待定」
-        # （protein_identical=None）——若把 N 强制掺进产物，X 残基会把
-        # 「没读清」误算成「与设计不一致」（未决 ≠ 反证）
-        alt_nt_full = _rebuild_from_variants(start, end, confirmed)
-        alt_prot_raw = _translate(alt_nt_full, strand)
-        stop_idx = alt_prot_raw.find("*")  # 内部终止（-1 为无）
-        alt_prot = alt_prot_raw[:stop_idx] if stop_idx >= 0 else alt_prot_raw
-        indels = [v for v in confirmed if v.get("type") in ("insertion", "deletion")]
-        # 移码自判定：删除按其实际落入 CDS 的碱基数取模——跨边界删除只有
-        # 部分落在 CDS 内时，按变体全长取模会误判 inframe/frameshift
-        #（不依赖全局注释——注释器只看变体自身所在特征，会漏掉边界插入）
-        def _indel_len_in_cds(v: Dict) -> int:
-            vlen = int(v.get("length") or 1)
-            if v["type"] == "insertion":
-                return vlen  # anchor 落在 CDS 内部（_affects 已保证）
-            return sum(1 for p in _del_positions(v) if start <= p <= end)
-        frameshifts = [v for v in indels if _indel_len_in_cds(v) % 3 != 0]
-        inframe_ins = sum(1 for v in indels if v["type"] == "insertion" and int(v.get("length") or 1) % 3 == 0)
-        inframe_del = sum(1 for v in indels if v["type"] == "deletion" and int(v.get("length") or 1) % 3 == 0)
-        protein_identical = ref_prot == alt_prot_raw
-        # ✓ 资格门（CDS 层，goal T1；B P0-2）：CDS 内有 N/模糊调用时蛋白
-        # 「一致」无从判定（该位点可能是任何错义/无义），降级待定（None）；
-        # 确证损伤（False）保留——真差异证据优先于未决提示
-        if n_in_cds and protein_identical:
-            protein_identical = None
-
-        # 起始/终止密码子状态（参考方向核酸层面判定，参照 VEP/snpEff 的 start_lost/stop_lost）
-
-        def _orient(s: str) -> str:
-            return _seq_revcomp(s) if strand == "-" else s
-
-        start_codons = {"ATG"} | ALT_START_CODONS
-        stop_codons = {"TAA", "TAG", "TGA"}
-        ref_o = _orient(ref[start - 1:end])
-        alt_o = _orient(alt_nt_full)
-        alt_o_codons = alt_o[:len(alt_o) - len(alt_o) % 3]
-        start_lost = ref_o[:3] in start_codons and alt_o[:3] not in start_codons
-        # 移码下整个下游阅读框已改变，参考终止密码子无从谈起，不报 stop_lost
-        stop_lost = (
-            not frameshifts
-            and len(ref_o) >= 3 and ref_o[-3:] in stop_codons
-            and (len(alt_o_codons) < 3 or alt_o_codons[-3:] not in stop_codons)
-        )
-
-        # CDS 区间内的 DNA 替换数（确证变体，用于同义突变统计）
-        dna_subs = sum(
-            1 for v in confirmed
-            if v.get("type") == "substitution" and start <= v["ref_pos"] <= end
-        )
-
-        aln = _protein_alignment(ref_prot, alt_prot)
-        first_diff = aln["first_diff"]  # 0-based；一致前缀长度
-        aa_diffs = [] if frameshifts else aln["subs"]  # 移码区的“替换”是移码噪声，不列
-        # 同义计数仅在无移码/无内部终止时可靠（错义数来自蛋白比对）
-        synonymous = max(0, dna_subs - len(aa_diffs)) if not frameshifts and stop_idx < 0 else 0
-
-        # Sequence Ontology 标准后果词表（与 VEP/snpEff/bcftools csq 对齐，按影响从高到低）
-        consequences: List[str] = []
-        if stop_idx >= 0:
-            consequences.append("stop_gained")
-        if stop_lost:
-            consequences.append("stop_lost")
-        if start_lost:
-            consequences.append("start_lost")
-        if frameshifts:
-            consequences.append("frameshift_variant")
-        if inframe_ins:
-            consequences.append("inframe_insertion")
-        if inframe_del:
-            consequences.append("inframe_deletion")
-        if aa_diffs:
-            consequences.append("missense_variant")
-        if synonymous:
-            consequences.append("synonymous_variant")
-
-        # S7 第 4 片：结论句所需的结构化事实（位置已映射回原参考坐标），
-        # 文案在 render_cds.verdict_text 生成
-        def _pv(v: Dict) -> Dict:
-            d = {k: v[k] for k in ("type", "length", "ref_base", "alt_base",
-                                   "low_reason") if k in v}
-            d["ref_pos"] = int(_rp(v["ref_pos"]))
-            return d
-
-        pending_impact = None
-        pending_plain: List[Dict] = []
-        pending_conflicted: List[Dict] = []
-        if pending:
-            would_change = _translate(_rebuild_from_variants(start, end, in_cds), strand) != alt_prot_raw
-            pending_impact = "would_change" if would_change else "no_effect"
-            pending_plain = [_pv(v) for v in pending if not v.get("cross_read_conflict")]
-            pending_conflicted = [
-                {**_pv(v), "reads": list((v.get("cross_read_conflict") or {}).get("reads") or [])}
-                for v in pending if v.get("cross_read_conflict")]
-        confirmed_subs = []
-        if frameshifts or stop_idx >= 0:
-            confirmed_subs = [_pv(v) for v in confirmed
-                              if v.get("type") == "substitution" and start <= v["ref_pos"] <= end]
-        cds_facts = {
-            "name": base["name"],
-            "cov_pct": cov_pct,
-            "frame": frame,
-            "protein_identical": protein_identical,
-            "n_in_cds": n_in_cds,
-            "n_positions": sorted(int(u["ref_pos"]) for u in n_sites),
-            "aa_diffs": list(aa_diffs),
-            "ref_len": len(ref_prot),
-            "alt_len": len(alt_prot),
-            "frameshifts": [_pv(v) for v in frameshifts],
-            "first_diff": int(first_diff),
-            "stop_idx": int(stop_idx),
-            "start_lost": [ref_o[:3], alt_o[:3]] if start_lost else None,
-            "stop_lost": bool(stop_lost),
-            "inframe_ins": inframe_ins,
-            "inframe_del": inframe_del,
-            "inframe_bp": sum(int(v.get("length") or 1) for v in indels
-                              if int(v.get("length") or 1) % 3 == 0),
-            "synonymous": synonymous,
-            "confirmed_subs": confirmed_subs,
-            "pending_impact": pending_impact,
-            "pending_plain": pending_plain,
-            "pending_conflicted": pending_conflicted,
-        }
-        verdict = render_cds.verdict_text(cds_facts)
-        reports.append({
-            **base,
-            "coverage_status": "full" if cov_ok else "partial",
-            "ref_protein_length": len(ref_prot),
-            "alt_protein_length": len(alt_prot),
-            "protein_identical": protein_identical,
-            "premature_stop_aa": stop_idx + 1 if stop_idx >= 0 else None,
-            "frameshift_count": len(frameshifts),
-            "aa_changes": aa_diffs[:10],
-            "consequences": consequences,
-            "synonymous_count": synonymous,
-            "pending_low_confidence": len(pending),
-            # N/模糊调用位点的机器字段（goal T1；B P0-2）：待定判定与前端渲染用
-            "n_in_cds": n_in_cds,
-            "pending_impact": pending_impact,
-            "cds_facts": cds_facts,
-            "verdict": verdict,
-        })
-    return reports
-
-
-def _joined_cds_report(
-    ref: str, parts: List[Dict], variants: List[Dict], consensus: Dict,
-    unresolved_sites: Optional[List[Dict]] = None,
-) -> List[Dict]:
-    """多段 CDS（GenBank join，含环状质粒跨原点的 join(2701..3000,1..300)）
-
-    各段按编码方向拼接成虚拟参考（正链即段顺序；负链段逆序拼正链序列，
-    其反向互补即编码序列），把变体与覆盖区间映射到虚拟坐标后复用单段
-    判读；报告的 start/end 映射回原参考坐标（跨原点时 start > end），
-    并附 segments 列出编码区实际落在参考上的各段（编码方向顺序）。
-    段间链方向不一致（反式剪接）时无法拼接，不出报告。
-    """
-    strands = {p.get("strand") or "+" for p in parts}
-    if len(strands) != 1:
-        return []
-    strand = strands.pop()
-    L = len(ref)
-    fwd = list(reversed(parts)) if strand == "-" else list(parts)
-    vmap: List[int] = []  # 虚拟坐标（0-based 下标）→ 原参考 1-based 坐标
-    part_vranges: List[Tuple[int, int]] = []  # 各段（fwd 顺序）的虚拟 1-based 区间
-    for p in fwd:
-        s, e = int(p["start"]), int(p["end"])
-        if s < 1 or e > L or s > e:
-            return []
-        part_vranges.append((len(vmap) + 1, len(vmap) + e - s + 1))
-        vmap.extend(range(s, e + 1))
-    inv: Dict[int, List[int]] = {}
-    for k, pos in enumerate(vmap, 1):
-        inv.setdefault(pos, []).append(k)
-    vref = "".join(ref[pos - 1] for pos in vmap)
-
-    vvars: List[Dict] = []
-    for v in variants:
-        t, a = v.get("type"), int(v["ref_pos"])
-        if t == "substitution":
-            vvars.extend({**v, "ref_pos": k} for k in inv.get(a, []))
-        elif t == "insertion":
-            # 插入位于 a 与 a+1 之间：两者在虚拟序列中也相邻才算落在 CDS 内
-            nxt = a % L + 1 if L else a + 1
-            vvars.extend({**v, "ref_pos": k} for k in inv.get(a, [])
-                         if k < len(vmap) and vmap[k] == nxt)
-        elif t == "deletion":
-            n = int(v.get("length") or 1)
-            ks = sorted(k for i in range(n) for k in inv.get((a - 1 + i) % L + 1, []))
-            run_start = prev = None
-            for k in ks + [None]:
-                if k is not None and prev is not None and k == prev + 1:
-                    prev = k
-                    continue
-                if run_start is not None:
-                    vvars.append({**v, "ref_pos": run_start, "length": prev - run_start + 1})
-                run_start = prev = k
-
-    covered = bytearray(L + 2)
-    for s, e in consensus.get("covered_ranges", []):
-        for pos in range(max(1, int(s)), min(L, int(e)) + 1):
-            covered[pos] = 1
-    vcov: List[Tuple[int, int]] = []
-    for k, pos in enumerate(vmap, 1):
-        if covered[pos]:
-            if vcov and vcov[-1][1] == k - 1:
-                vcov[-1] = (vcov[-1][0], k)
-            else:
-                vcov.append((k, k))
-
-    head = parts[0]
-    vfeat = {"name": head.get("name") or "CDS", "type": "CDS",
-             "start": 1, "end": len(vref), "strand": strand}
-    # N/模糊调用位点同样映射进虚拟坐标（蛋白判定待定口径与单段一致）
-    vns: List[Dict] = []
-    for u in unresolved_sites or []:
-        if u.get("kind") in ("n_call", "iupac"):
-            vns.extend({**u, "ref_pos": k} for k in inv.get(int(u["ref_pos"]), []))
-    reports = _build_cds_reports(vref, [vfeat], vvars, {"covered_ranges": vcov},
-                                 _ref_pos_of=lambda k: vmap[k - 1],
-                                 unresolved_sites=vns)
-    for r in reports:
-        vs, ve = int(r["start"]), int(r["end"])
-        segs = []
-        for ps, pe in part_vranges:
-            lo, hi = max(ps, vs), min(pe, ve)
-            if lo <= hi:
-                segs.append([vmap[lo - 1], vmap[hi - 1]])
-        if strand == "-":
-            segs.reverse()
-        r["start"], r["end"] = vmap[vs - 1], vmap[ve - 1]
-        r["segments"] = segs
-    return reports
-
-
-def _signal_maps(r: Dict) -> Optional[Dict]:
-    """read 级 H(x)/W(x) property map（B1；惰性计算并缓存，_sigmaps 不进输出）"""
-    if "_sigmaps" not in r:
-        r["_sigmaps"] = property_maps(r["trace"], r["trimmed_peaks"])
-    return r["_sigmaps"]
 
 
 def _analyze_one_read(
@@ -1497,663 +532,6 @@ def _analyze_one_read(
         "degraded_ranges": [],
     }, None)
 
-def _signal_analysis_pass(read_results: List[Dict], poly_runs: List[Dict],
-                          poly_local_ratio: bool) -> None:
-    """B4/B5 每 read 的信号层分析（就地修改 read_results）：滑移 echo、
-    poly 下游骤降、合并压缩区、mixed 逐位判定与分级（P17：stutter 先于 merge）。
-    """
-    # 每 read 的信号层分析（B4/B5）：滑移 echo 位置 → 从 mixed 中剔除；
-    # poly 末端下游骤降记录。mixed 判定在此进行（P17 顺序：stutter 先于 merge）。
-    # Step A：run 窗口对该 read 呈"合并压缩"（无可分辨峰/强压缩）时记入
-    # merged_zones——该 read 在 run 内的逐位双峰不可分辨，属伪差异证据源
-    poly_runs_p1 = [r for r in poly_runs if r["period"] == 1]
-    for r in read_results:
-        aln = r["alignment"]
-        rmap = ReadRefMap.from_alignment(r)
-        slip: set = set()
-        dropouts: List[Dict] = []
-        merged_zones: List[Dict] = []
-        for run in poly_runs_p1:
-            # run 窗口走统一坐标映射（goal T9）：折回键直查，软剪切/indel/
-            # 反向镜像都在映射内处理（线性偏移式已删）
-            win = rmap.run_window(run["start"], run["end"])
-            if win is None:
-                continue
-            i0, i1 = win
-            if i1 < 0 or i0 > len(r["trimmed_peaks"]) - 1:
-                continue
-            w0, w1 = max(0, i0), min(i1, len(r["trimmed_peaks"]) - 1)
-            slip.update(detect_phase_shift(
-                r["trace"], r["trimmed_peaks"], w0, w1,
-                # 反向 read 的 trace 通道按读向（互补链）记录，必须取互补碱基
-                run["base"] if aln["direction"] == "+" else _COMPLEMENT[run["base"]],
-            ))
-            drop = detect_post_poly_dropout(
-                r["trace"], r["trimmed_peaks"], w0, w1,
-                bases=r["trimmed_bases"], end_margin=2 * END_MARGIN,
-            )
-            if drop:
-                dropouts.append({"base": run["base"], "ref_start": run["start"],
-                                 "ref_end": run["end"], "read_pos": i1, **drop})
-            # 压缩判定（与 report 循环同口径）：峰计数为 0 或峰幅比过半压缩
-            wpc = _poly_peak_count(r["trace"], r["trimmed_peaks"], w0 + 1, w1 - w0 + 1)
-            wamp = _poly_peak_amplitude_ratio(
-                r["trace"], r["trimmed_peaks"], w0 + 1, w1 - w0 + 1,
-                local=poly_local_ratio)
-            if wpc == 0 or (wamp is not None and wamp < POLY_COMPRESSION_RATIO):
-                # run 窗内（含 echo 边界 ±2）逐位双峰均不可作证据
-                merged_zones.append({
-                    "base": run["base"], "ref_start": run["start"],
-                    "ref_end": run["end"],
-                    "positions": list(range(max(1, w0 - 1), w1 + 3)),
-                })
-        r["slippage_positions"] = sorted(slip)
-        r["post_poly_dropouts"] = dropouts
-        r["poly_merged_zones"] = merged_zones
-        merged_span: set = set()
-        for z in merged_zones:
-            merged_span.update(z["positions"])
-        # 峰形退化区段（goal v3.1 X1 / RB P0-1）：read 坐标（修剪后 1-based）。
-        # exclude 传入合并压缩区 + 滑移 echo——同聚物高台/滑移处峰宽同样变大，
-        # 但那是结构本身的形态（已有专门处理），不是「尾端展宽」。
-        r["degraded_ranges"] = peak_shape.read_degraded(
-            r["trace"], r["trimmed_peaks"], exclude=merged_span | slip)
-        # 双峰检出 + read 级分级走 mixed_model 自适应背景模型（goal T11；
-        # A 3.1）：滑移 echo / 合并压缩区剔除、可信区外剔除（末端拖尾不凭空
-        # 触发「连续双峰段」误报），通道对比值表一次构图，站点检测与
-        # floor 兜底路径共用
-        # 峰形退化区段（goal v3.1 X1 / RB P0-1）：段内双峰是峰展宽的产物
-        # （相邻峰半高宽交叠冒充次峰），不是独立次等位——剔除出 mixed，
-        # 与 Q 衰减同等计入「测序未达」。exclude 用 read 坐标（1-based）
-        _degr = peak_shape.expand_runs(
-            r.get("degraded_ranges") or [], len(r.get("trimmed_bases") or ""))
-        _degr_span = set()
-        for _ds, _de in _degr:
-            _degr_span.update(range(max(1, _ds), _de + 1))
-        mixed_detail, r["mixed_profile"] = detect_and_classify(
-            r["trimmed_bases"], r["trace"], r["trimmed_peaks"],
-            # 双峰分级只采核心区（2026-11-10）：尾端扩展区的成串次峰是衰减
-            # 段常态（真实单克隆 40003 尾端 15 处，Q45-57），不作混合证据
-            quality=r.get("trimmed_quality"), zone=core_zone(r.get("reliable_zone")),
-            tracy_calls=r.get("tracy_calls"),
-            params=load_mixed_params(r.get("instrument")),
-            exclude=slip | merged_span | _degr_span,
-        )
-        # mixed_positions 只收硬检出位点（soft 带不进置信度/互检闸，
-        # goal v3 W4：软带仅供 verdict 在声明范围×功能区出 pending 复核项）
-        r["mixed_positions"] = [e["pos"] for e in mixed_detail
-                                if not e["pullup"] and not e.get("soft")]
-        # 逐位证据（次级通道/占比/自适应 z 值）随结果下发，供前端峰图标注；
-        # call_disagrees_with_trace（T24.4）：调用碱基不在峰面积前两通道。
-        # 软检出带（W4）单列 mixed_soft——所有既有消费方（互检分母、poly
-        # 判读、报告双峰计数）口径不变，verdict 侧合并读取
-        _md = [e for e in mixed_detail if not e["pullup"] and not e.get("soft")]
-        r["mixed_detail"] = [
-            {"pos": e["pos"], "ratio": round(e["ratio"], 3),
-             "secondary_base": e["secondary_base"], "mixed_z": e.get("mixed_z"),
-             **({"call_disagrees_with_trace": True}
-                if e.get("call_disagrees_with_trace") else {})}
-            for e in _md
-        ]
-        r["mixed_soft"] = [
-            {"pos": e["pos"], "ratio": round(e["ratio"], 3),
-             "secondary_base": e["secondary_base"]}
-            for e in mixed_detail if not e["pullup"] and e.get("soft")
-        ]
-        if r.get("tracy_calls") is not None:
-            tags = {e["pos"]: e.get("tracy") for e in mixed_detail if not e["pullup"]}
-            for d in r["mixed_detail"]:
-                d["tracy"] = tags.get(d["pos"])
-
-# 结论正文行数预算（goal v3.1 §3.2「头行 + 最多 5 行要点」；含头行共 6 行）。
-# 折叠逻辑见 conclusion_fold（真实子集 15 行 → 6 行，短结论不受影响）
-_CONCLUSION_BUDGET = conclusion_fold.CONCLUSION_BUDGET
-
-
-def _variant_confidence_pass(variants: List[Dict], read_results: List[Dict],
-                             poly_local_ratio: bool,
-                             read_calls: Optional[ReadCalls] = None) -> List[Dict]:
-    """二期 k：S3 置信阶段的纯函数入口——不改上游传入的 variants，返回标注
-    后的新列表（逐条深拷贝后在副本上标注；判定逻辑与旧版逐字相同）"""
-    import copy
-    out = [copy.deepcopy(v) for v in variants]
-    _annotate_confidence(out, read_results, poly_local_ratio, read_calls)
-    return out
-
-
-def _annotate_confidence(variants: List[Dict], read_results: List[Dict],
-                         poly_local_ratio: bool,
-                         read_calls: Optional[ReadCalls] = None) -> None:
-    """变异置信度（Mutation Surveyor 式：峰强比 + 信噪比 + Q 值 + 多 read 支持），
-    含跨 read 干净覆盖反证与互检定案、合并压缩区降级（只在
-    _variant_confidence_pass 生成的副本上标注）。
-    """
-    # 变异置信度（Mutation Surveyor 式：峰强比 + 信噪比 + Q 值 + 多 read 支持）
-    by_read = {r["filename"]: r for r in read_results}
-    mixed_by_read = {r["filename"]: set(r["mixed_positions"]) for r in read_results}
-    # 跨 read 反证预计算：每 read 的 参考坐标→比对列 映射与自身变体 key 集
-    ref2call_by_read = {r["filename"]: _read_ref_maps(r)[1] for r in read_results}
-    keys_by_read = {
-        r["filename"]: {_variant_key(vv) for vv in r["alignment"]["variants"]}
-        for r in read_results
-    }
-    for v in variants:
-        # T14 多 read 证据聚合（A 3.4 / B P1-6）：evidence_by_read + 代表
-        # read 择强（重绑 read/read_pos/read_q——后续置信度分级、混合背景、
-        # zone 强制、互检全部基于代表 read，与上传顺序无关，M2）；
-        # peak_evidence 取代表 read 的峰证据
-        attach_evidence_by_read(v, by_read, mixed_by_read)
-        evidence = v.get("peak_evidence")
-        src = by_read.get(v.get("read", ""))
-        # 尾端扩展区干净替换（2026-11-10，保留 T12/S1 原意）：Q≥40、主峰为
-        # 突变碱基（mutant_pct≥85）、局部峰宽 ≤ 中段 1.2 倍 → 按证据定置信；
-        # 其余尾端扩展区单 read 差异（indel、峰展宽、次峰高）低置信进待核
-        v.pop("tail_clean", None)
-        if (src is not None and v.get("type") == "substitution"
-                and (v.get("support_reads") or 1) < 2
-                and zone_class(src.get("reliable_zone"), v.get("read_pos")) == "tail_ext"
-                and (v.get("read_q") or 0) >= 40
-                and ((evidence or {}).get("mutant_pct") or 0) >= 85):
-            _wr = local_width_ratio(src, v.get("read_pos"))
-            if _wr is not None and _wr <= TAIL_CLEAN_WIDTH_MAX:
-                v["tail_clean"] = True
-        # poly 区 indel 的峰压缩评估：决定重复数计数是否可靠（参与置信度分级）
-        hp = v.get("homopolymer")
-        if hp and v.get("type") in ("insertion", "deletion") and src is not None:
-            # run 窗长以碱基计：period>1 的重复（如 (CAG)n）按单元数×period 折算
-            period = hp.get("period") or 1
-            run_len_read = hp["ref_repeat_count"] * period
-            if v["type"] == "insertion":
-                run_len_read += int(v.get("length") or 1)
-            hp["peak_amplitude_ratio"] = _poly_peak_amplitude_ratio(
-                src["trace"], src["trimmed_peaks"], v.get("read_pos"), run_len_read,
-                local=poly_local_ratio,
-            )
-            hp["count_reliable"] = (
-                hp["peak_amplitude_ratio"] is None
-                or hp["peak_amplitude_ratio"] >= POLY_COMPRESSION_RATIO
-            )
-            if period == 1:
-                # 峰图独立计数交叉验证（仅同聚物）：可分辨峰与该 read 的调用数
-                # 有任何出入即判计数不可靠——人工核对以可见峰为准，不设容差；
-                # 二/三核苷酸重复只做结构标注，不做峰图计数
-                _pc = _poly_peak_count(
-                    src["trace"], src["trimmed_peaks"], v.get("read_pos"),
-                    hp["observed_repeat_count"],
-                )
-                hp["peak_count"] = _pc
-                if _pc is not None and _pc != hp["observed_repeat_count"]:
-                    hp["count_reliable"] = False
-            else:
-                hp["peak_count"] = None
-        if src is not None and v.get("read_pos") in set(src.get("slippage_positions") or []):
-            v["slippage_artifact"] = True
-        # 跨 read 干净覆盖反证（Step B 推广到非 poly 区）：indel 仅单 read
-        # 支持、另一条 read 完整跨过同一 junction 却未报 → 互检矛盾。
-        # 真实变异（clonal）必然被覆盖该位的每条 read 独立报出，单 read
-        # 独有的 indel 是伪影高发形态，不能单独驱动"蛋白与设计不一致"
-        # T14：互检信息扩展到所有变体（A 3.4）——覆盖该位点但未支持该变体
-        # 的其他 read 一律记录（只记覆盖事实，含 N 列/质量不足/邻近有差异的
-        # read）；反证推断仍走下面的干净覆盖口径，判定语义不变
-        v["covering_reads_not_supporting"] = covering_not_supporting(
-            v, ref2call_by_read, keys_by_read, by_read)
-        contradicts: List[Dict] = []
-        weak_cover: List[Dict] = []
-        discordant_indels: List[Dict] = []
-        if (v.get("support_reads") or 1) == 1:
-            if v.get("type") in ("insertion", "deletion"):
-                contradicts = _clean_cover_reads(
-                    v, read_results, ref2call_by_read, keys_by_read,
-                    weak_cover, discordant_indels)
-            elif v.get("type") == "substitution":
-                contradicts = _clean_cover_reads_sub(
-                    v, read_results, ref2call_by_read, keys_by_read,
-                    mixed_by_read, weak_cover)
-            if weak_cover and not contradicts:
-                # 有其他引物读出设计碱基但该区质量不够：明确告诉用户为什么没能互检
-                v["cross_read_weak"] = sorted(
-                    weak_cover, key=lambda h: -h["region_mean_q"])
-            if discordant_indels and not contradicts:
-                v["adjacent_indel_discordance"] = sorted(
-                    discordant_indels, key=lambda h: -h["region_mean_q"])
-            if contradicts:
-                # 按验证区域平均 Q 从高到低排序，首条即质量最高的验证 read
-                v["cross_read_conflict"] = {
-                    "reads": [h["read"] for h in contradicts],
-                    "evidence": contradicts,
-                }
-        v["confidence"] = _variant_confidence(
-            v, mixed_by_read.get(v.get("read", ""), set()), evidence,
-            zone=src.get("reliable_zone") if src is not None else None,
-        )
-        # 分区标记（2026-11-10，verdict 据此决定低置信差异进待核还是只列出）：
-        # 单 read 才有意义；首端干净替换（Q≥30、非双峰位）单独标记——引物
-        # 3′ 附近的真实连接错误不能静默（S9），而首端 indel/低 Q/双峰是噪声
-        _z = src.get("reliable_zone") if src is not None else None
-        if (v.get("support_reads") or 1) < 2:
-            v["zone_class"] = zone_class(_z, v.get("read_pos"))
-            if v["zone_class"] == "core" and _z and v.get("read_pos"):
-                # 首端灰区（原始 31–60bp，front_gray）：信号刚稳定，与首端同一
-                # 处置（M13R-88 在原始 31bp 的 Q30 双峰插入，main 判 ✓）
-                _raw = v["read_pos"] + (_z["raw_start"] - _z["start"])
-                if _raw <= ((_z.get("params") or {}).get("front_gray") or 60):
-                    v["zone_class"] = "front_gray"
-            if v["zone_class"] == "outside":
-                # 信号区外仍有 Q≥40 清晰突变主峰：不确证，但进待核不静默
-                # （S13）；真实 40001 的 969bp Q12 替换不满足，只列出
-                v["outside_clean"] = bool(
-                    v.get("type") == "substitution"
-                    and (v.get("read_q") or 0) >= 40
-                    and ((evidence or {}).get("mutant_pct") or 0) >= 85)
-            if v["zone_class"] in ("front", "front_gray"):
-                v["front_clean"] = bool(
-                    v.get("type") == "substitution"
-                    and (v.get("read_q") or 0) >= 30
-                    and v.get("read_pos") not in mixed_by_read.get(v.get("read", ""), set()))
-        # 互检定案：单 read 差异被其他引物在可靠区干净读出参考碱基——
-        # 判为源 read 的测序误差，直接排除，不再作为"不确定"写进结论。
-        # indel 是伪影高发形态，一律定案；替换只有源 read 自身证据不强
-        # （非高置信）时定案——强峰对强峰才是真正需要人工看的互检矛盾
-        if contradicts and (v.get("type") != "substitution"
-                            or v["confidence"] != "high"):
-            v["cross_read_resolved"] = True
-        # Step A 抑制：变异位点落在源 read 的合并压缩 run 窗内 → 该 read 在
-        # 此处根本没有可分辨证据，逐位判定（含 indel 锚点）不可信，强制降级
-        # （跨 read 互证一致的变异不受单 read 降级影响——support_reads 聚合
-        # 来自各 read 独立证据，merged read 的伪差异已被 mixed 抑制挡在门外）
-        if _merged_zone_artifact(v, src):
-            v["confidence"] = "low"
-            v["merged_zone_artifact"] = True
-        # 互检矛盾：另一条 read 的干净覆盖压过单 read 的 indel 报告——
-        # 与 poly 合并区抑制同口径，矛盾证据不进确证判定与共识
-        if v.get("cross_read_conflict") and v.get("confidence") != "low":
-            v["confidence"] = "low"
-        # 单 read indel 遇到"读出设计序列但区域质量不够定案"的验证 read：
-        # 不足以排除，但也不能让单条 read 的 indel 独自改写蛋白结论（与此前
-        # junction 反证同口径），降为低置信、写明原因待人工核对
-        if (v.get("cross_read_weak") and v.get("type") in ("insertion", "deletion")
-                and v.get("confidence") != "low"
-                and v["cross_read_weak"][0].get("core_min_q", 0) >= CROSS_CHECK_MIN_Q):
-            v["confidence"] = "low"
-        if v.get("adjacent_indel_discordance") and v.get("confidence") != "low":
-            v["confidence"] = "low"
-        # v3.5：单 read 差异落在该 read 的单通道染料团区（±1 位）→ 不得确证
-        if (src is not None and (v.get("support_reads") or 1) < 2
-                and v.get("confidence") != "low"):
-            _rp = v.get("read_pos")
-            _arts = src.get("artifacts") or []
-            _bl = None
-            if _rp:
-                _bl = (dye_blob_at(_arts, _rp) or dye_blob_at(_arts, _rp - 1)
-                       or dye_blob_at(_arts, _rp + 1))
-            if _bl and _bl.get("channel"):
-                v["confidence"] = "low"
-                v["dye_blob"] = {k: _bl[k] for k in ("channel", "start", "end")}
-        # S4 第 2 步：位点结论由 SiteCall 唯一判定（sitecall.decide_variant）
-        # ——含 ReadCall 套峰阻断（UNR_IN_MIXED_TEMPLATE）、p_real、三态、
-        # 四档 action 与 confidence 回填；本函数此后只生成说明文案
-        decide_variant(v, evidence, read_calls)
-        if v.get("confidence") == "low" and not v.get("cross_read_resolved"):
-            # S7 第 2 片：分析阶段只给结构化原因，文案由呈现层生成
-            v["low_cause"] = low_confidence_cause(
-                v, mixed_by_read.get(v.get("read", ""), set()), evidence,
-                zone=src.get("reliable_zone") if src is not None else None)
-            v["low_reason"] = render_site.low_reason_text(v)
-        # 机器可读原因码（goal T1）：在 SiteCall 定案之后计算
-        v["reason_codes"] = _variant_reason_codes(
-            v, evidence,
-            src.get("reliable_zone") if src is not None else None,
-            mixed_by_read.get(v.get("read", ""), set()),
-        )
-
-
-def _homopolymer_report_pass(poly_runs: List[Dict], variants: List[Dict],
-                             read_results: List[Dict],
-                             coverage_ranges: List[Tuple[int, int]]) -> List[Dict]:
-    """poly 重复结构清单：仅列出落在测序覆盖范围内的结构，回填测得重复数。
-    对每条覆盖该结构的 read 做峰图独立计数并交叉验证（B2/B3/B4 口径），
-    并给出整段重复数的 Step B 综合评判。"""
-    # poly 重复结构清单：仅列出落在测序覆盖范围内的结构，回填测得重复数。
-    # 除调用碱基外，对每条覆盖该结构的 read 做峰图独立计数并交叉验证：
-    # 正反 read 的滑移位置不同，计数互差或与调用数不符 → 重复数不可靠。
-    # B2：每条覆盖 read 同时输出宽度法长度估计（峰完全合并时峰数法失效的
-    # 救援）；B3：period>1 重复只做结构标注（重复数以单元计），不做峰图计数
-    homopolymer_report: List[Dict] = []
-    for run in poly_runs:
-        if not any(max(run["start"], s) <= min(run["end"], e) for s, e in coverage_ranges):
-            continue
-        entry = {
-            "base": run["base"], "unit": run["unit"], "period": run["period"],
-            "tier": run["tier"], "lus": run["lus"],
-            "start": run["start"], "end": run["end"], "length": run["length"],
-            "ref_repeat_count": run["repeat_count"],
-            "observed_repeat_count": run["repeat_count"],
-            "count_reliable": True,
-            "variant": None,
-        }
-        for v in variants:
-            hp = v.get("homopolymer")
-            if (hp and hp["base"] == run["base"] and hp["unit"] == run["unit"]
-                    and hp["start"] == run["start"]
-                    and v["type"] in ("insertion", "deletion")):
-                entry["observed_repeat_count"] = hp["observed_repeat_count"]
-                entry["count_reliable"] = hp.get("count_reliable", True)
-                entry["variant"] = {
-                    "ref_pos": v["ref_pos"], "type": v["type"],
-                    "length": int(v.get("length") or 1),
-                    "confidence": v.get("confidence"),
-                }
-                break
-        run_reads: List[Dict] = []
-        if run["period"] == 1:
-            for r in read_results:
-                aln = r["alignment"]
-                # 环状跨原点 read：run 位于原点后段时在展开坐标中平移 +L，
-                # 覆盖段 cs/ce 折回 run 自身坐标（线性 off 恒为 0）
-                off = _run_offset(aln, run["start"], run["end"])
-                rs_, re_ = run["start"] + off, run["end"] + off
-                if aln["ref_end"] < rs_ or aln["ref_start"] > re_:
-                    continue
-                # 覆盖判读（B4）：完整跨过才给整段证据；截断/起始落在结构内的
-                # read 只对覆盖段负责——人工核对会综合两条 read 而不是整体舍弃，
-                # 部分覆盖的 read 照常数峰、只与其覆盖段比较
-                full_aln = aln["ref_start"] <= rs_ and aln["ref_end"] >= re_
-                cs = run["start"] if full_aln else max(rs_, aln["ref_start"]) - off
-                ce = run["end"] if full_aln else min(re_, aln["ref_end"]) - off
-                win = _aligned_run_window(aln, cs, ce, run["base"])
-                called = None
-                pc = None
-                est = None
-                full = full_aln
-                if win is not None:
-                    i0, i1, aln_called = win
-                    # B4：质量修剪常把 poly 末端低 Q 压缩区剪掉，而那里正是
-                    # 计数证据所在（SnapGene 显示原始 read，所以人工看到的
-                    # 覆盖比修剪后长）——峰窗沿原始 read 的连续同碱基外扩、
-                    # 越出修剪边界。两侧都见到非 run 碱基侧翼时，该 read 的
-                    # run 完整对应参考整段（人类"数两个侧翼之间的 A 串"口径）
-                    s_off = r.get("trim_start") or 0
-                    raw_bases = (r.get("raw_bases") or "").upper()
-                    b_up = run["base"]
-                    # 反向 read 的原始碱基串是读向的：run 在读向为互补碱基
-                    b_read = b_up if aln["direction"] == "+" else _COMPLEMENT[b_up]
-                    r0, r1 = s_off + i0, s_off + i1
-                    if raw_bases:
-                        while r0 > 0 and raw_bases[r0 - 1] == b_read:
-                            r0 -= 1
-                        while r1 < len(raw_bases) - 1 and raw_bases[r1 + 1] == b_read:
-                            r1 += 1
-                        # 对齐列窗口可能比连续 run 段宽（缺失放 run 前端时
-                        # 末端多包非 run 碱基）：向内收紧到连续 run 碱基，
-                        # 峰窗即"两个侧翼之间的 A 串"——非 run 碱基自己的
-                        # 通道峰会经跨通道 max 混进 _poly_peak_count 计数
-                        while r0 <= r1 and raw_bases[r0] != b_read:
-                            r0 += 1
-                        while r1 >= r0 and raw_bases[r1] != b_read:
-                            r1 -= 1
-                        flank_l = r0 > 0 and raw_bases[r0 - 1] not in (b_read, "N")
-                        flank_r = (r1 < len(raw_bases) - 1
-                                   and raw_bases[r1 + 1] not in (b_read, "N"))
-                        full = full_aln or (flank_l and flank_r)
-                        if full:
-                            cs, ce = run["start"], run["end"]
-                        called = sum(1 for c in raw_bases[r0:r1 + 1] if c == b_read)
-                        pc = _poly_peak_count(r["trace"], r["peak_indices"],
-                                              r0 + 1, r1 - r0 + 1)
-                        if not full:
-                            ext_low, ext_high = (s_off + i0) - r0, r1 - (s_off + i1)
-                            if aln["direction"] == "-":
-                                ext_low, ext_high = ext_high, ext_low
-                            cs = max(run["start"], cs - ext_low)
-                            ce = min(run["end"], ce + ext_high)
-                        est = estimate_run_length(
-                            r["trace"], r["peak_indices"], r0, r1,
-                            maps=_signal_maps(r))
-                    else:
-                        called = aln_called
-                        pc = _poly_peak_count(r["trace"], r["trimmed_peaks"],
-                                              i0 + 1, i1 - i0 + 1)
-                        est = estimate_run_length(
-                            r["trace"], r["trimmed_peaks"], max(0, i0),
-                            min(i1, len(r["trimmed_peaks"]) - 1),
-                            maps=_signal_maps(r))
-                run_reads.append({
-                    "filename": r["filename"], "direction": aln["direction"],
-                    "coverage": "full" if full else "partial",
-                    "covered_span": [cs, ce],
-                    "called_count": called,
-                    "peak_count": pc,
-                    "length_estimate": est["n"] if est else None,
-                    "length_method": est["method"] if est else None,
-                    "length_ci": ([est["ci_low"], est["ci_high"]] if est else None),
-                    # Step A 单 read 判读（先单条分析）：resolvable 峰图证据
-                    # 完整 / merged 峰合并不可判定 / conflicting 证据内部矛盾
-                    **_read_run_verdict(
-                        called, pc, est,
-                        *_anchor_verdict_for_read(r, run, aln)),
-                })
-        entry["read_counts"] = run_reads
-        # S4 PolyCall（polycall.aggregate_run，纯函数）：跨 read 综合评判
-        entry.update(aggregate_run(run, run_reads))
-        homopolymer_report.append(entry)
-
-    return homopolymer_report
-def _cds_reports_safe(ref: str, features: List[Dict], variants: List[Dict],
-                      consensus: Dict,
-                      unresolved_sites: Optional[List[Dict]] = None) -> List[Dict]:
-    """CDS 判读（终审 C-08）：意外异常降级为单条失败报告，不得让一条
-    畸形特征（空蛋白比对、非法翻译边界等）拖垮整份多 read 分析。
-    独立成函数供 analyze 先于结论文本调用（verdict 需要它）。"""
-    try:
-        return _build_cds_reports(ref, features, variants, consensus,
-                                  unresolved_sites=unresolved_sites)
-    except Exception as e:
-        logger.exception("CDS 判读整体失败，降级为占位报告")
-        return [{
-            "name": "CDS",
-            "start": 0,
-            "end": 0,
-            "strand": "+",
-            "covered_percent": 0.0,
-            "coverage_status": "partial",
-            "ref_protein_length": None,
-            "alt_protein_length": None,
-            "protein_identical": None,
-            "premature_stop_aa": None,
-            "frameshift_count": 0,
-            "aa_changes": [],
-            "consequences": [],
-            "synonymous_count": 0,
-            "pending_low_confidence": 0,
-            "verdict": render_cds.failed_text(type(e).__name__),
-        }]
-
-
-def _build_conclusion(
-    read_results: List[Dict], variants: List[Dict], mixed_corroboration: Dict,
-    edge_ambiguous_reads: List[Dict], consensus: Dict,
-    coverage_ranges: List[Tuple[int, int]], coverage_gaps: List[Dict],
-    homopolymer_report: List[Dict], ref: str, features: List[Dict],
-    unresolved_sites: Optional[List[Dict]] = None,
-    errors: Optional[List[Dict]] = None,
-    cds_reports: Optional[List[Dict]] = None,
-    mixed_profiles: Optional[Dict] = None,
-    verdict: Optional[Dict] = None,
-    poly_calls: Optional[List[Dict]] = None,
-    mixed_summary: Optional[Dict] = None,
-    dropouts: Optional[List[Dict]] = None,
-) -> Tuple[str, List[Dict], Dict]:
-    """结论文本组装：互检定案行、CDS 判读、dropout/mixed/可信区提示与
-    自动结论（编码区结论放最前）。返回 (conclusion, cds_reports,
-    mixed_profiles, resolved_regions)——resolved_regions 为区间裁决行的
-    结构化形态（前端高亮用）。cds_reports/mixed_profiles/verdict 可由
-    analyze 预计算传入（T5：结构化判定先行，结论头由 verdict.status 驱动）；
-    缺省时内部自算（兼容直调）。
-    """
-    # 互检定案的差异（单 read 报告、其他引物可靠区干净读出参考）不再进入
-    # 任何判读文本：变体清单保留并标注，结论只用一句话交代排除了几处
-    shown_variants = [v for v in variants if not v.get("cross_read_resolved")]
-    resolved_variants = [v for v in variants if v.get("cross_read_resolved")]
-    # S7：poly 文案只读 PolyCall（未传时由条目转换，兼容直调）
-    if poly_calls is None:
-        poly_calls = [poly_call(e) for e in homopolymer_report]
-
-    if cds_reports is None:
-        cds_reports = _cds_reports_safe(ref, features, shown_variants, consensus,
-                                        unresolved_sites=unresolved_sites)
-
-    # B5：poly 下游信号骤降注记（S7 第 4 片：汇总在 homopolymer，
-    # 文案在 render_poly.dropout_lines）
-    if dropouts is None:
-        dropouts = collect_post_poly_dropouts(read_results)
-    dropout_notes: List[str] = render_poly.dropout_lines(dropouts)
-
-    # 双峰（疑似混合样品）结论行：read 级分级后给可行动的提示。
-    # 混合样品影响整份判读（主峰序列只是多数克隆），必须显式写出——此前
-    # mixed_positions 只进结构化字段，结论与报告完全不可见，混合样品会被
-    # 报成"与设计一致"。多条 read 全部 widespread 时聚合成一条综合判读
-    # （逐 read 明细在报告双峰章节），否则 N 条近似长句把关键建议淹没
-    if mixed_profiles is None:
-        mixed_profiles = {r["filename"]: r["mixed_profile"] for r in read_results
-                          if r["mixed_profile"]["count"] > 0}
-    # S7 第 3 片：判定在 crosscheck.mixed_summary，文案在 render_mixed
-    if mixed_summary is None:
-        mixed_summary = build_mixed_summary(read_results, mixed_corroboration)
-    crossable = mixed_summary["crossable"]
-    mixed_lines: List[str] = render_mixed.read_lines(mixed_summary)  # 待折叠组（R6）
-    # scattered（个别双峰位点）只提示不升级结论：待核行与区间裁决行同款
-    # 表述（2026-11-06 用户定稿），构建在 resolved_regions 模块（T0 拆分）
-    mixed_lines.extend(
-        scattered_pending_lines(read_results, mixed_corroboration, crossable,
-                                features))
-    # 跨引物互检汇总：只保留「多引物同报双峰」（真实混合的最强信号）；
-    # R6：⚠ 信号行不进折叠组（前端正文常驻）
-    mixed_signal_lines: List[str] = render_mixed.signal_lines(mixed_summary)
-    # 差异摘要行（「共检出 N 处差异…」）：按对象身份交给折叠预算，作为第 5 级
-    # 可挤行——只在给 ⚠ 级混合汇总行（永不折叠）腾位、且挤掉就回到预算内时移走
-    summary_lines: List[str] = []
-
-    # read 可信区提示（2026-11-06 用户定稿）：默认边界的「首尾不可信区按低置信
-    # 处理」教育行删——差异该标低置信的已在变体表标注，结论里这句话是噪声；
-    # 只有用户自定义了边界时才说明边界（此时 Read 表数字与直觉可能不符）
-    end_note = render_site.custom_zone_note(custom_zone_params(read_results))
-
-    # 互检定案 → 区间裁决行（2026-11-05 用户定稿结构）：文本行与结构化
-    # resolved_regions 同源产出，构建在 resolved_regions 模块（T0 拆分）
-    resolved_lines, resolved_regions = build_resolved_regions(
-        resolved_variants, read_results, features)
-
-    # 自动结论（编码区结论放最前，直接回答“整段 CDS 有没有问题”）
-    cds_lines = render_cds.conclusion_lines(cds_reports)
-    if not read_results:
-        conclusion = "没有可分析的测序文件"
-    elif not shown_variants:
-        # 用户定稿结构（2026-11-05）：正文 = 区间裁决行 → CDS 行。裁决头
-        # 由 _conclusion_summary 统一生成（✓/✗/△ + 强度），正文不再重复
-        # 覆盖数字与「构建序列与设计一致」复述
-        body_lines = list(resolved_lines)
-        # scattered 双峰提示：互检能归为噪声的不再打扰；仅剩「无覆盖待核」的
-        # 位点才保留一行（双峰是源 read 自身属性，与构建判读无关）
-        body_lines.extend(mixed_lines + mixed_signal_lines)
-        body_lines.extend(cds_lines)
-        # poly 重复数峰图计数存疑时不能只报“一致”（观察级 run 不告警）；
-        # 按 PolyCall 状态分措辞（render_poly.warning_lines）
-        poly_warnings = render_poly.warning_lines(poly_calls)
-        # 端点歧义按 PolyCall 豁免：已确证计数时端点滑动不影响判定
-        poly_warnings.extend(render_poly.edge_lines(edge_ambiguous_reads, poly_calls))
-        # accepted 但锚不可靠的 run：计数确证 ≠ 定位确证，须显式写明
-        poly_warnings.extend(render_poly.anchor_notes(poly_calls))
-        body_lines.extend(poly_warnings)
-        body_lines.extend(dropout_notes)
-        body_lines.append(end_note)
-        conclusion = "\n".join(x for x in body_lines if x)
-    else:
-        # 有确认差异：区间裁决行 → 差异摘要 → CDS 行（确认差异是主要事件，
-        # 但被排除的区间行依然靠前——它们是 read 质量信息，不是待办）
-        lines = list(resolved_lines)  # 区间裁决行紧跟头行（2026-11-05 定稿结构）
-        _diff_header = render_site.diff_header(
-            len(shown_variants), consensus["coverage_percent"], coverage_ranges)
-        summary_lines.append(_diff_header)
-        lines.append(_diff_header)
-        # 疑似混合样品影响整份判读，紧跟首行（⚠ 汇总行 + ↳ 逐 read 明细）
-        lines.extend(mixed_lines)
-        lines.extend(mixed_signal_lines)
-        severity_tagged = render_site.severity_lines(shown_variants, poly_calls)
-        lines.extend(text for text, _kind in severity_tagged)
-        # CDS 结论紧随其后（整段编码区有没有问题是第一信息，此前重构时遗漏）
-        lines.extend(cds_lines)
-        # poly 判读（合并口径，C2）：峰图计数与调用不一致的 poly 结构只出一条
-        # 线——变体锚点 + 峰图实测 + 逐 read 调用/峰数。此前变体行与峰图判读
-        # 行两条 ↳ 各说一遍，同一事件在结论里出现两次
-        # 计数可靠的重复区 indel 单列重复数变化（实验员关心的“多了/少了几个”）；
-        # 峰图矛盾的结构由下面的峰图判读行统一覆盖
-        lines.extend(render_poly.repeat_variant_lines(shown_variants, poly_calls))
-        # 峰图判读行（PolyCall 状态分措辞，同一 run 只出一条，逐 read 证据随行）
-        lines.extend(render_poly.detail_lines(poly_calls))
-        lines.extend(dropout_notes)
-        # 端点歧义行按 verdict 豁免（Step B）：run 已有可分辨 read 互证出
-        # 确定重复数（accepted）时，端点滑动不再影响判定——只有无判决或
-        # 判决存疑的 run 才提示定位偏差
-        lines.extend(render_poly.edge_lines(edge_ambiguous_reads, poly_calls))
-        # accepted 但锚不可靠的 run：计数确证 ≠ 定位确证，须显式写明
-        lines.extend(render_poly.anchor_notes(poly_calls))
-        lines.append(end_note)
-        # 覆盖 % 首行已有；「部分测序是常规策略」安抚话术删（2026-11-05 用户
-        # 定稿）——只保留未覆盖缺口的位置提示（判断是否补引物用得上）
-        gap_line = render_site.gap_note(consensus["coverage_percent"], coverage_gaps)
-        if gap_line:
-            lines.append(gap_line)
-        conclusion = "\n".join(lines)
-
-    # 结论头部一句话总结：✓/✗/△ 先给判读结果，区间裁决行紧跟其后
-    # （2026-11-05 定稿结构；scattered 双峰只提示不升级，不算混合）
-    partial_reads = [r for r in read_results if r.get("partial_alignment")]
-    if partial_reads:
-        conclusion = "\n".join(
-            [conclusion] + [_partial_alignment_note(r["filename"], r["partial_alignment"])
-                            for r in partial_reads])
-    # R6 结构化分组（goal §2 判定不依赖文案）：前端折叠组由构建端显式给出，
-    # 不靠文案匹配。X2 起混合判读行（⚠ 汇总 + ↳ 逐 read）归 mixed_detail——
-    # 它是 read 级问题，由复核队列承载，正文只在预算允许时展示
-    conclusion_groups = {
-        "low": [text for text, kind in (severity_tagged if shown_variants else [])
-                if kind == "low"],
-        "mixed_detail": list(mixed_lines) + list(mixed_signal_lines),
-        "resolved": list(resolved_lines),
-    }
-    # 正文全量（原顺序）：报告/导出按行消费，折叠只是正文展示层面的取舍
-    conclusion_detail: List[str] = [ln for ln in conclusion.split("\n") if ln.strip()]
-    if read_results:
-        # has_mixed 用机器判定（A 5.2：不靠文案匹配），与 mixed_lines 同源
-        has_mixed = mixed_sample_confirmed(read_results, mixed_corroboration)
-        # goal v3.1 X3（RB P0-3）：结论首行**只**由 verdict.headline 生成，
-        # 三出口逐字同源；else 支是「旧记录无 verdict」的降级路径（旧文案）
-        _head = (verdict or {}).get("headline") or ""
-        if _head:
-            conclusion = compose_conclusion(_head, [conclusion], verdict)
-        else:
-            conclusion = (_conclusion_summary(
-                shown_variants, cds_reports, has_mixed,
-                partial_reads=len(partial_reads),
-                resolved=len(resolved_variants),
-                unresolved_sites=len(unresolved_sites or []),
-                failed_reads=len(errors or []),
-                failed_names="、".join(
-                    e.get("filename", "?") for e in (errors or [])[:2])
-                + ("等" if len(errors or []) > 2 else ""),
-                verdict=verdict) + "\n" + conclusion)
-        # 正文预算（goal v3.1 §3.2，RB P0-2）：头行 + 最多 5 行要点，明细
-        # 按优先级进折叠组。优先级与判读要点的白名单见 conclusion_fold。
-        conclusion = conclusion_fold.apply_budget(
-            conclusion, conclusion_groups, mixed_lines, mixed_signal_lines,
-            budget=_CONCLUSION_BUDGET, summary_lines=summary_lines)
-
-    return (conclusion, cds_reports, mixed_profiles, resolved_regions,
-            conclusion_groups, conclusion_detail)
-
-
-from core.sanger.crosscheck import mixed_noise_like  # noqa: E402
-
 
 def _bc_background_positions(batch_control: Optional[Dict]) -> Dict[str, set]:
     from core.sanger.batch_control import background_positions
@@ -2176,8 +554,6 @@ def _mark_mixed_noise_evidence(mixed_variants: List[Dict], corroboration: Dict) 
         if srcs:
             m["noise_evidence"] = sorted(set(srcs))
 
-
-# ==================== S1 / S2 阶段函数（步骤 6：拆阶段）====================
 
 def _make_norm_all(ref: str, circular: bool):
     """indel 最左归一化：环状参考上可越过原点左移——在三倍参考的中间一份
@@ -2626,9 +1002,3 @@ def analyze(
         "warnings": warnings,
         "engine": "internal+biopython+tracy-basecall" if any_tracy else "internal+biopython",
     }
-
-
-# ==================== 公开化别名（跨层契约原为私有名）====================
-_try_tracy_decompose = try_tracy_decompose  # 公开化前的私有名（历史引用兼容）
-_pos_ranges_str = pos_ranges_str  # 公开化前的私有名（历史引用兼容）
-_run_label = run_label  # 公开化前的私有名（历史引用兼容）

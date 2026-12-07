@@ -19,7 +19,7 @@ src/backend/                FastAPI（Sanger 分析依赖 biopython + snapgene-r
   app/routes/               design|batch|vector|online_source|map_online|codon|sequencing 路由 + models.py（共享 Pydantic 契约）
   app/vector_import.py      ★ 外部/在线序列 → 载体库 YAML（形状与 data/vectors/*.yaml 一致，导入统一入口）
   app/online_import.py      ★ 在线来源共享装配层（来源清单/许可、SnapGene 集合索引缓存、单序列下载+命名）
-  app/design_service.py     ★ 单任务与批量共用的设计流水线（核心业务）
+  app/design_service.py     ★ 单任务与批量共用的设计流水线（子职责见 design_restriction / design_fusion / design_primers_flow）
   app/auth/                 JWT 会话：httpOnly Cookie（pd_session）+ CsrfMiddleware（X-Requested-With）
                             + 登出吊销（jti）；middleware.py 写 request.state.user 供限流
   app/gating.py / features.py / site_settings.py   功能矩阵门控与站点开关（管理员不受限）
@@ -27,8 +27,8 @@ src/backend/                FastAPI（Sanger 分析依赖 biopython + snapgene-r
   app/sequencing_store.py   测序分析记录落库（database 模式）
   app/sequencing_batch.py   批量测序归组与逐组分析（网页端点与离线脚本共用）
   app/sequencing_report.py  批量整理包（报告/归档/回填信息表）构建（同上共用）
-  core/codon_optimizer.py   ★ 密码子优化 v2（5' ramp/发夹削减/隐蔽motif审查/滑窗精修/score）
-  core/primer_designer.py   ★ PCR/Gibson/GoldenGate/双酶切引物 + 合成 oligo（错位交替/Tm均一）
+  core/codon_optimizer.py   ★ 密码子优化 v2（5' ramp/发夹削减/隐蔽motif审查/滑窗精修/CPB 密码子对偏好 core/codon_pairs.py/score）
+  core/primer_designer.py   ★ PCR/Gibson/GoldenGate/双酶切引物 + 合成 oligo（core/synthesis_oligos.py 错位交替/Tm均一/交叉杂交规避）
   core/sequence_analysis.py 酶切位点/ORF/GC/消化模拟/兼容性；RESTRICTION_ENZYMES 兼容视图
   core/clone_strategy.py    克隆方案文本生成；core/export_formats.py 多格式导出
   core/vector_library.py    载体库（data/vectors/*.yaml）
@@ -83,9 +83,9 @@ powershell -ExecutionPolicy Bypass -File smoke_test.ps1
 .venv/Scripts/python scripts/smoke_online_sources.py --run
 ```
 
-测试基线（2026-12-06 实测，分支 `feat/matchmap-focus`）：
+测试基线（2026-12-07 实测，分支 `feat/matchmap-focus`）：
 pytest
-**2380 passed / 49 skipped / 0 failed / 0 xfailed**（Windows），vitest **737 passed**，
+**2389 passed / 49 skipped / 0 failed / 0 xfailed**（Windows），vitest **741 passed**，
 vue-tsc **0**（含 `src/` 与 `tests/`）、build/文档同步/真实数据守卫门禁全绿。Windows 的 49 skipped 含 42 deploy
 需 bash/sh（Linux 上真跑）+ 显式登记项；全部历史 Sanger `xfail` 已清零。
 已知口径差（见 `docs/KNOWN_ISSUES.md`「未解决」第 14 条）。真实数据回归

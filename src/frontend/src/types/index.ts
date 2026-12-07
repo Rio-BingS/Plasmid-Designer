@@ -221,6 +221,7 @@ export interface DesignResult {
   insert_end?: number
   cai?: number
   gc_content?: number
+  cpb?: number | null
   vector_id: string
   vector_name: string
   final_length?: number

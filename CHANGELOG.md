@@ -8,6 +8,26 @@
 
 ## [Unreleased]
 
+## [2.37.0-alpha.12] - 2026-12-07
+
+> 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.11`。
+> 本版按职责无损拆分前后端五大超长核心文件，接入同源 FDA CoCoPUTs 四物种 61×61 密码子对偏好评分（CPB / CPS），补齐 Golden Gate 全基因合成 oligo 一步法末端酶切盒，并修复目的基因测序模式在线性参考与负链多段 `join` 下的边界问题。
+
+### 升级注意
+
+- **`CODON_OPT_ALGO` `v2.5→v2.6`**：密码子优化滑窗精修与综合评分接入同源 FDA HIVE-CUTs / CoCoPUTs `Refseq_Bicod.tsv` 四物种 61×61 有义双密码子对数比评分（`CPS` / `CPB`），在同等同义候选下主动规避强负向抑制密码子对；缓存键同时纳入 `data/codon_pairs/*.yaml` 文件内容指纹自动隔离。
+- **Golden Gate 全基因合成一步法末端酶切盒**：当克隆方法为 `golden_gate` 且插入来源为 `gene_synthesis` 时，生成的拼装 oligo 组现直接包含两端外侧 Type IIS 酶切盒与 4 nt 粘端（`GG + site + spacer + overhang`），重叠延伸拼装产物可直接进入一管法 Golden Gate 边切边连反应，不再额外附带第二轮加尾 PCR 扩增引物对。
+
+### 新增
+
+- **FDA CoCoPUTs 61×61 密码子对偏好评分（`ALGORITHM_ROADMAP` #4）**：新增复现脚本 `scripts/fetch_cocoputs_bicod.py`、四物种评分表 `data/codon_pairs/{Human,CHO,Yeast,Ecoli_K12}.yaml` 与 `core/codon_pairs.py` 进程级惰性缓存加载器（O(1) 查表）；`CodonOptimizationResult` 与 `DesignResult` 新增向后兼容可选字段 `cpb`（全编码区平均 CPS），结果页同步展示 `密码子对偏好 (CPB)` 指标卡。
+- **前后端超长核心文件按职责无损拆分（`KNOWN_ISSUES` #7）**：后端 `design_service.py` 拆出 `design_restriction.py`、`design_fusion.py`、`design_primers_flow.py`（主文件降至 885 行）；`core/sanger/pipeline.py` 拆出 `consensus.py`、`cds_translate.py`、`confidence_pass.py`（主文件降至 1004 行）；`core/primer_designer.py` 拆出 `core/synthesis_oligos.py`（主文件降至 822 行）；前端 `DesignView.vue` 与 `SequencingPanel.vue` 拆出 5 个独立子组件并补齐组件级 Vitest 单测，既有公开导入与测试桩锚点保持 100% 兼容。
+
+### 修复
+
+- **目的基因模式（`cds_target`）线性参考越界与负链多段 `join` 裁剪反弧修复**：`core/sanger/cds_extract.prepare_scope_mode` 在 `circular=False` 时将接合区 `±30 bp` 与超长取窗严格钳制至 `[1, L]`，消除线性分子首尾跨端伪缺口；环状超长质粒多段 `join` 取窗改为计算覆盖全部外显子的最短圆环弧包络，修复负链 `complement(join(...))` 按转录顺序倒排段坐标时误取反向补弧丢失外显子的问题。
+- **超短序列全基因合成前置长度守卫**：`design_primers_for_method` 在拼入两侧克隆末端前校验纯插入序列最短长度（`≥ 6 bp`），防止单密码子等非法超短输入因两端酶切盒填充而绕过长度拦截。
+
 ## [2.37.0-alpha.11] - 2026-12-06
 
 > 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.10`。
@@ -2342,7 +2362,8 @@
 - 设计/批量/测序分析记录属主校验；验证码防爆破与并发注册竞态。
 - FormData 上传 422；负链 CDS 密码子注释方向；ab1 通道映射。
 
-[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.11...HEAD
+[Unreleased]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.12...HEAD
+[2.37.0-alpha.12]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.11...v2.37.0-alpha.12
 [2.37.0-alpha.11]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.10...v2.37.0-alpha.11
 [2.37.0-alpha.10]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.9...v2.37.0-alpha.10
 [2.37.0-alpha.9]: https://github.com/Rio-BingS/Plasmid-Designer/compare/v2.37.0-alpha.8...v2.37.0-alpha.9

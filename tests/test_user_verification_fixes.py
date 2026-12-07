@@ -438,16 +438,21 @@ def test_synthesis_gibson_arms_oligos_include_arms():
     assert molecule == ARM5 + cloned + ARM3
 
 
-def test_synthesis_golden_gate_keeps_cloning_pair():
-    """Golden Gate 末端语义不同（BsaI 位点+overhang）：保留合成后扩增的旧路径"""
-    from app.routes.models import CloningMethod as CM, DesignRequest, DesignStatus
+def test_synthesis_golden_gate_includes_type_iis_cassettes():
+    """Golden Gate 全基因合成一步法：首/尾 oligo 直接包含外侧 Type IIS 酶切盒与粘端，无需再附带扩增引物对"""
+    from app.schemas import CloningMethod as CM, DesignRequest, DesignStatus
     result = run_design("uvf_syn_gg", DesignRequest(
         sequence=AA, sequence_type="amino_acid", vector_id="pET-28a",
         cloning_method=CM.GOLDEN_GATE, enzyme="BsaI",
         insert_source="gene_synthesis", sequence_name="myGene"))
     assert result.status == DesignStatus.COMPLETED, result.errors
-    assert any(p.name.endswith("_F") for p in result.primers), \
-        "Golden Gate 未把末端合进 oligo，应保留组装后扩增加末端的引物对"
+    assert not any(p.name.endswith(("_F", "_R")) for p in result.primers), \
+        "Golden Gate 一步法合成分子已包含两侧 Type IIS 酶切盒，不应再额外生成扩增引物对"
+    first, last = result.primers[0], result.primers[-1]
+    assert first.full_sequence.startswith("GGGGTCTC"), first.full_sequence
+    assert last.full_sequence.startswith("GGGGTCTC"), last.full_sequence
+    assert "粘端" in (first.notes or "") and "BsaI" in (first.notes or ""), first.notes
+    assert "粘端" in (last.notes or "") and "BsaI" in (last.notes or ""), last.notes
 
 
 def test_synthesis_end_oligos_annotate_vector_flanks():

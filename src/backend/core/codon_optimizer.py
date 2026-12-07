@@ -41,6 +41,7 @@ class CodonOptimizationResult:
     avoided_motifs: List[str]
     codon_table_used: str = ""  # 实际使用的密码子表名（终审 A-05 透明度）
     score: float = 0.0  # 综合评分 (0-100)
+    cpb: Optional[float] = None  # 密码子对偏倚 Codon Pair Bias（有义双密码子 CPS 均值）
 
 
 # 5' 翻译起始区参数（translational ramp，文献支持 15-30 密码子）
@@ -215,6 +216,17 @@ class CodonOptimizer:
         if custom_codon_table:
             self.codon_freq.update(custom_codon_table)
             self.codon_table_used = "custom"
+            self.codon_pair_scores: Dict[str, float] = {}
+        else:
+            from core.codon_pairs import load_codon_pair_scores
+
+            self.codon_pair_scores = load_codon_pair_scores(species)
+
+    def calculate_cpb(self, dna_seq: str) -> Optional[float]:
+        """计算编码序列的密码子对偏倚 CPB（相邻有义双密码子 CPS 算术均值）。"""
+        from core.codon_pairs import calculate_cpb as _calc_cpb
+
+        return _calc_cpb(dna_seq, self.codon_pair_scores)
     
     def _load_codon_frequency(self, species: str) -> Dict[str, float]:
         """从 data/codon_tables/*.yaml 加载物种特异性密码子使用频率表；未知物种显式报错。"""
@@ -362,7 +374,10 @@ class CodonOptimizer:
         if self._has_poly_x(dna_sequence, 4):
             warnings.append("警告：序列中仍存在 ≥4 连续同聚碱基（poly-X）")
 
-        score = self._optimization_score(dna_sequence, cai, gc_content, gc_target, final_motifs)
+        cpb_val = self.calculate_cpb(dna_sequence)
+        score = self._optimization_score(
+            dna_sequence, cai, gc_content, gc_target, final_motifs, cpb=cpb_val
+        )
 
         return CodonOptimizationResult(
             dna_sequence=dna_sequence,
@@ -374,6 +389,7 @@ class CodonOptimizer:
             avoided_motifs=[m for m in all_avoid if m not in final_motifs],
             score=score,
             codon_table_used=self.codon_table_used or "",
+            cpb=round(cpb_val, 4) if cpb_val is not None else None,
         )
 
     def _sliding_window_refinement(
@@ -444,7 +460,7 @@ class CodonOptimizer:
         window: int,
         gc_target: Tuple[float, float]
     ) -> float:
-        """窗口评分：局部 CAI + GC 向目标中值的贴近度。"""
+        """窗口评分：局部 CAI + GC 向目标中值的贴近度 + 相邻有义双密码子 CPS 偏好。"""
         seq = dna[start * 3:(start + window) * 3]
         ws = []
         for i in range(0, len(seq), 3):
@@ -458,7 +474,19 @@ class CodonOptimizer:
         gc = self._calculate_gc_content(seq)
         mid = (gc_target[0] + gc_target[1]) / 2
         gc_part = max(0.0, 1.0 - abs(gc - mid) / mid) if mid > 0 else 0.0
-        return local_cai + 0.3 * gc_part
+        cpb_bonus = 0.0
+        if self.codon_pair_scores:
+            n_codons = len(dna) // 3
+            p_lo = max(0, start - 1)
+            p_hi = min(n_codons - 1, start + window)
+            pair_vals = []
+            for idx in range(p_lo, p_hi):
+                sc = self.codon_pair_scores.get(dna[idx * 3:(idx + 2) * 3].upper())
+                if sc is not None:
+                    pair_vals.append(sc)
+            if pair_vals:
+                cpb_bonus = 0.15 * (sum(pair_vals) / len(pair_vals))
+        return local_cai + 0.3 * gc_part + cpb_bonus
 
     def _host_class(self) -> str:
         """目标宿主类别（prokaryote / eukaryote）。
@@ -775,14 +803,23 @@ class CodonOptimizer:
         cai: float,
         gc: float,
         gc_target: Tuple[float, float],
-        final_motifs: List[str]
+        final_motifs: List[str],
+        cpb: Optional[float] = None,
     ) -> float:
-        """综合评分 (0-100)：CAI、GC 达标度、5' 结构、motif 干净度加权。"""
+        """综合评分 (0-100)：CAI、GC 达标度、5' 结构、motif 干净度与 CPB 加权。"""
         mid = (gc_target[0] + gc_target[1]) / 2
         half = max(1e-6, (gc_target[1] - gc_target[0]) / 2)
         gc_part = max(0.0, 1.0 - abs(gc - mid) / (half * 1.5))
         hair_part = max(0.0, 1.0 - self._five_prime_hairpin_count(dna) / 8)
         motif_part = 1.0 / (1 + len(final_motifs))
+        if cpb is None and self.codon_pair_scores:
+            cpb = self.calculate_cpb(dna)
+        if cpb is not None:
+            cpb_part = min(1.0, max(0.0, 0.5 + 2.0 * cpb))
+            return round(
+                100 * (0.42 * cai + 0.25 * gc_part + 0.18 * hair_part + 0.10 * motif_part + 0.05 * cpb_part),
+                1,
+            )
         return round(100 * (0.45 * cai + 0.25 * gc_part + 0.2 * hair_part + 0.1 * motif_part), 1)
     
     def _has_poly_x(self, dna: str, threshold: int) -> bool:

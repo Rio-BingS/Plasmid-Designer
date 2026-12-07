@@ -285,6 +285,10 @@ onUnmounted(() => {
               <span class="metric-label">GC 含量</span>
               <span class="metric-value">{{ result.gc_content?.toFixed(1) || 'N/A' }}%</span>
             </div>
+            <div v-if="result.cpb != null" class="metric-card" title="密码子对偏倚（Codon Pair Bias，相邻有义双密码子 CPS 均值；>0 表示富集宿主偏好密码子对）">
+              <span class="metric-label">密码子对偏好 (CPB)</span>
+              <span class="metric-value">{{ (result.cpb >= 0 ? '+' : '') + result.cpb.toFixed(3) }}</span>
+            </div>
             <div class="metric-card">
               <span class="metric-label">构建体长度</span>
               <span class="metric-value">{{ result.final_length?.toLocaleString() || 'N/A' }} bp</span>

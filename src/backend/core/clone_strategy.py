@@ -529,8 +529,12 @@ class GoldenGateStrategy:
         first_step = (
             _pca_insert_step(
                 insert_name, insert_len, oligo_length=oligo_length, overlap_length=overlap_length,
-                notes_en=f"Assemble synthetic oligos then amplify with outer {enzyme} Golden Gate primers",
-                notes_zh=f"先由合成寡核苷酸重叠延伸组装全长基因，再用外侧 Golden Gate 引物引入 {enzyme} 位点与粘端",
+                notes_en=(f"Synthetic oligos include outer {enzyme} Type IIS cassettes and "
+                          f"{overhang_5}/{overhang_3} overhangs; assembled dsDNA enters one-pot "
+                          "Golden Gate directly without extra tailing PCR"),
+                notes_zh=(f"合成寡核苷酸已包含两端外侧 {enzyme} Type IIS 酶切盒与 "
+                          f"{overhang_5}/{overhang_3} 粘端，重叠延伸拼装产物可直接进入一管法 "
+                          "Golden Gate 反应，无需额外 PCR 扩增加尾"),
             )
             if insert_source == "gene_synthesis"
             else CloningStep(
@@ -552,6 +556,17 @@ class GoldenGateStrategy:
             )
         )
 
+        insert_reagent_en = (
+            "Assembled synthetic dsDNA (with outer Type IIS cassettes)"
+            if insert_source == "gene_synthesis"
+            else "Insert PCR product"
+        )
+        insert_reagent_zh = (
+            "合成拼装双链DNA（含两端酶切盒）"
+            if insert_source == "gene_synthesis"
+            else "插入片段PCR产物"
+        )
+
         steps = [
             first_step,
             CloningStep(
@@ -563,14 +578,14 @@ class GoldenGateStrategy:
                     f"{enzyme} (Type IIS restriction enzyme)",
                     "T4 DNA Ligase",
                     "ATP",
-                    "Insert PCR product",
+                    insert_reagent_en,
                     "Destination vector"
                 ],
                 reagents_zh=[
                     f"{enzyme} (IIS型限制性内切酶)",
                     "T4 DNA连接酶",
                     "ATP",
-                    "插入片段PCR产物",
+                    insert_reagent_zh,
                     "目标载体"
                 ],
                 conditions={

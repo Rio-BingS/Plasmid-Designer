@@ -218,6 +218,47 @@ def _resolve_candidate(features: List[Dict], ref_stem: str,
     return cand, how
 
 
+def _shortest_covering_arc(
+    ranges: List[Tuple[int, int]], length: int, circular: bool
+) -> Tuple[int, int]:
+    """求覆盖全部区间的最短弧段 [arc_start, arc_end]（1-based 闭区间）。
+
+    - 线性参考（circular=False）：直接返回 [min(s), max(e)]，禁止跨首尾折回；
+    - 环状参考（circular=True）：先合并区间，再在圆环相邻间隙（含首尾跨原点
+      间隙）中排除最长的一段空白，使跨原点 join(39800..40000, 1..300) 取跨原点
+      短弧 [39800, 40300]，而负链多外显子 complement(join(100..200, 300..400))
+      （parts 按转录方向倒排为 [(300,400),(100,200)]）正确取正向短弧 [100, 400]，
+      不会误取反向补弧把外显子裁丢。
+    """
+    if not ranges or length <= 0:
+        return (1, max(1, length))
+    if not circular:
+        return (
+            max(1, min(s for s, _ in ranges)),
+            min(length, max(e for _, e in ranges)),
+        )
+    merged: List[Tuple[int, int]] = []
+    for s, e in sorted((max(1, a), min(length, b)) for a, b in ranges if a <= b):
+        if merged and s <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    if not merged:
+        return (1, length)
+    if len(merged) == 1:
+        return merged[0]
+
+    # 默认不跨原点：排除环尾到环首的间隙
+    best_gap = (merged[0][0] + length) - merged[-1][1] - 1
+    best_arc = (merged[0][0], merged[-1][1])
+    for i in range(len(merged) - 1):
+        gap = merged[i + 1][0] - merged[i][1] - 1
+        if gap > best_gap:
+            best_gap = gap
+            best_arc = (merged[i + 1][0], merged[i][1] + length)
+    return best_arc
+
+
 def prepare_scope_mode(ref_seq: str, features: List[Dict], ref_stem: str,
                        read_names: List[str],
                        explicit_name: Optional[str] = None,
@@ -235,12 +276,10 @@ def prepare_scope_mode(ref_seq: str, features: List[Dict], ref_stem: str,
       scope.ranges = 目标 CDS 各段（跨原点 join 按折回形态自然成两段），
       scope.junctions = 各段两端 ±30bp（属需测范围但不进头行区间——
       cds_target 路径与「全质粒 + scope」的结论才能逐字同源，CM5）；
-    - 超限才裁剪（goal W8）：侧翼 = max(1500, 最长 read + 200)；窗口 =
-      「CDS 首段 5′ 侧翼起点 → 末段 3′ 侧翼终点」的环状跨原点切片——
-      跨原点 CDS 的窗口天然穿过原点（等价于「旋转使 CDS 连续」），近原点
-      CDS 的两侧侧翼也完整（P1-C）；features 平移进窗口坐标（窗口内的
-      段保留、目标 CDS 加 analysis_target 标记——蛋白报告与结论资格门
-      随窗口坐标生效），scope 同步平移，circular=False。窗口外溢出段由
+    - 超限才裁剪（goal W8）：侧翼 = max(1500, 最长 read + 200)；环状按覆盖
+      全部 CDS 段的最短连续弧段向两侧扩侧翼，线性按 [min_s - flank, max_e + flank]
+      钳制在 [1, L]；features 平移进窗口坐标（窗口内的段保留、目标 CDS 加
+      analysis_target 标记），scope 同步平移，circular=False。窗口外溢出段由
       pipeline 的 full_ref 重定位兜底（能连续定位到窗口外不算异常）。
     """
     cand, how = _resolve_candidate(features, ref_stem, read_names,
@@ -248,18 +287,28 @@ def prepare_scope_mode(ref_seq: str, features: List[Dict], ref_stem: str,
     name = cand["name"]
     parts = cand["parts"]
     L = len(ref_seq)
+    is_circ = bool(circular)
     ranges = [(int(p["start"]), int(p["end"])) for p in parts]
     junctions: List[Tuple[int, int]] = []
     for s, e in ranges:
         for x in (s, e):
-            a, b = x - JUNCTION_HALF_WIDTH, x + JUNCTION_HALF_WIDTH
-            # 窗口越原点用 start > end 折回形态（normalized 拆两段）——
-            # 接合区跟随真实拓扑（跨原点 CDS 的接缝判定不丢）
-            if a < 1:
-                a += L
-            if b > L:
-                b -= L
-            junctions.append((a, b))
+            if is_circ:
+                if 2 * JUNCTION_HALF_WIDTH + 1 >= L:
+                    junctions.append((1, L))
+                else:
+                    a, b = x - JUNCTION_HALF_WIDTH, x + JUNCTION_HALF_WIDTH
+                    # 窗口越原点用 start > end 折回形态（normalized 拆两段）——
+                    # 接合区跟随真实环状拓扑（跨原点 CDS 的接缝判定不丢）
+                    if a < 1:
+                        a += L
+                    if b > L:
+                        b -= L
+                    junctions.append((a, b))
+            else:
+                a = max(1, x - JUNCTION_HALF_WIDTH)
+                b = min(L, x + JUNCTION_HALF_WIDTH)
+                if a <= b:
+                    junctions.append((a, b))
     reason = (f"目的基因模式：目标 CDS「{name}」（{how}），"
               "范围 = CDS + 接合区（两端 ±30bp）")
 
@@ -267,31 +316,44 @@ def prepare_scope_mode(ref_seq: str, features: List[Dict], ref_stem: str,
         scope = Scope(ranges=ranges, junctions=junctions,
                       source=SOURCE_CDS_TARGET, elements=[name],
                       reason=reason)
-        return ref_seq, features, scope.normalized(L), bool(circular)
+        return ref_seq, features, scope.normalized(L), is_circ
 
-    # —— 裁剪路径（goal W8：只有质粒超 MAX_REF_BP 才裁）——
+    # —— 裁剪路径（goal W8：只有参考超 MAX_REF_BP 才裁）——
     flank = CROP_FLANK_FLOOR
     if read_lens:
         flank = max(flank, max(read_lens) + CROP_READ_MARGIN)
-    win_start = ranges[0][0] - flank
-    win_end = ranges[-1][1] + flank
-    if win_end - win_start + 1 >= L:      # CDS+侧翼覆盖整条质粒：整条即窗口
-        off, span = 1, L
-    else:
-        span = ((win_end - win_start) % L) + 1   # 跨原点 diff<0 → 环状切片
-        off = ((win_start - 1) % L) + 1          # 窗口起点折回 [1, L]
-    win = "".join(ref_seq[(off - 1 + i) % L] for i in range(span))
+    arc_start, arc_end = _shortest_covering_arc(ranges, L, circular=is_circ)
 
-    # 平移映射：原始坐标 p → 窗口局部 i = ((p - off) % L) + 1（p 在窗口弧
-    # 上时唯一）。特征段映射后跨窗口折回点的拆两段，完整落在窗口内的保留
-    def _to_window(s: int, e: int) -> List[Tuple[int, int]]:
-        ls = (s - off) % L
-        le = (e - off) % L
-        if ls <= le:
-            ivs = [(ls + 1, le + 1)]
-        else:                             # 段跨窗口折回点：拆两段
-            ivs = [(ls + 1, span), (1, le + 1)]
-        return [(a, b) for a, b in ivs if 1 <= a <= b <= span]
+    if not is_circ:
+        off = max(1, arc_start - flank)
+        end_pos = min(L, arc_end + flank)
+        span = end_pos - off + 1
+        win = ref_seq[off - 1:end_pos]
+
+        def _to_window(s: int, e: int) -> List[Tuple[int, int]]:
+            a = max(off, s) - off + 1
+            b = min(end_pos, e) - off + 1
+            return [(a, b)] if 1 <= a <= b <= span else []
+    else:
+        win_start = arc_start - flank
+        win_end = arc_end + flank
+        if win_end - win_start + 1 >= L:      # CDS+侧翼覆盖整条质粒：整条即窗口
+            off, span = 1, L
+        else:
+            span = ((win_end - win_start) % L) + 1   # 跨原点 → 环状切片
+            off = ((win_start - 1) % L) + 1          # 窗口起点折回 [1, L]
+        win = "".join(ref_seq[(off - 1 + i) % L] for i in range(span))
+
+        # 平移映射：原始坐标 p → 窗口局部 i = ((p - off) % L) + 1（p 在窗口弧
+        # 上时唯一）。特征段映射后跨窗口折回点的拆两段，完整落在窗口内的保留
+        def _to_window(s: int, e: int) -> List[Tuple[int, int]]:
+            ls = (s - off) % L
+            le = (e - off) % L
+            if ls <= le:
+                ivs = [(ls + 1, le + 1)]
+            else:                             # 段跨窗口折回点：拆两段
+                ivs = [(ls + 1, span), (1, le + 1)]
+            return [(a, b) for a, b in ivs if 1 <= a <= b <= span]
 
     feats_out: List[Dict] = []
     for feat in features:
@@ -319,13 +381,12 @@ def prepare_scope_mode(ref_seq: str, features: List[Dict], ref_stem: str,
         ranges=[r for s, e in ranges for r in _to_window(s, e)],
         junctions=[], source=SOURCE_CDS_TARGET, elements=[name],
         reason=reason + "；质粒超长度上限，已裁剪取窗（窗口坐标）")
-    # 窗口内接合区：从平移后的 CDS 段重新生成（窗口已含 CDS ± 侧翼，
-    # 接合区必完整落在窗口内）
+    # 窗口内接合区：从平移后的 CDS 段重新生成并钳制在 [1, span] 内
     for s, e in scope.ranges:
         scope.junctions.extend(
-            [(max(1, s - JUNCTION_HALF_WIDTH), s + JUNCTION_HALF_WIDTH),
-             (e - JUNCTION_HALF_WIDTH, e + JUNCTION_HALF_WIDTH)])
-    scope.normalized(span)
+            [(max(1, s - JUNCTION_HALF_WIDTH), min(span, s + JUNCTION_HALF_WIDTH)),
+             (max(1, e - JUNCTION_HALF_WIDTH), min(span, e + JUNCTION_HALF_WIDTH))])
+    scope = scope.normalized(span)
     return win, feats_out, scope, False
 
 

@@ -16,8 +16,9 @@
 | 合成 oligo 错位交替排列（无完全互补对、片数恒偶） | `core/primer_designer.py` | — |
 | DNAWorks 式 Tm 均一化分片（v2.8.0 起均一化的是相邻片**重叠双链**的 Tm，边界位置与重叠长度 18-25nt 共同作为自由变量；1.2 kb 基因实测极差中位数 1.8-2.6°C，代价是多 2-4 条 oligo） | `core/primer_designer.py`（_tm_homogenize_boundaries） | Hoover & Lubkowski 2002 (NAR, e43) |
 | 交叉杂交主动规避（预建 O(L) 正反互补 12-mer 位置索引，在保持重叠双链 Tm 极差 ≤5°C 前提下通过边界移位与偶数片递增主动避开非重叠片 3' 碰撞，串联重复兜底告警） | `core/primer_designer.py`（`_build_kmer_cross_index` / `_tm_homogenize_boundaries`） | Thachuk & Condon 2007 (BIBE) |
-| 四物种密码子频率表升级至 FDA CoCoPUTs（HIVE-CUTs `Refseq_species.tsv` 基因组基准，最大余数法归一化与 `cocoputs:refseq:<taxid>` 溯源，脚本 `scripts/fetch_cocoputs_tables.py`） | `data/codon_tables/*.yaml`、`app/cache.py`（`CODON_OPT_ALGO="v2.5"`） | Alexaki 2019 (J Mol Biol, CoCoPUTs / HIVE-CUTs) |
-| 综合评分 score (0-100)：CAI 45% + GC 25% + 5' 结构 20% + motif 10% | `core/codon_optimizer.py`（_optimization_score） | — |
+| 四物种密码子频率表升级至 FDA CoCoPUTs（HIVE-CUTs `Refseq_species.tsv` 基因组基准，最大余数法归一化与 `cocoputs:refseq:<taxid>` 溯源，脚本 `scripts/fetch_cocoputs_tables.py`） | `data/codon_tables/*.yaml`、`app/cache.py` | Alexaki 2019 (J Mol Biol, CoCoPUTs / HIVE-CUTs) |
+| 密码子对偏好 CPB / CPS（同源 FDA CoCoPUTs `Refseq_Bicod.tsv` 四物种 61×61 有义双密码子对数比评分，滑窗精修主动规避强负向抑制对并在结果中输出 `cpb`，脚本 `scripts/fetch_cocoputs_bicod.py`） | `core/codon_pairs.py`、`data/codon_pairs/*.yaml`、`app/cache.py`（`CODON_OPT_ALGO="v2.6"`） | Coleman 2008 (Science)；Alexaki 2019 |
+| 综合评分 score (0-100)：CAI + GC + 5' 结构 + motif + CPB | `core/codon_optimizer.py`（_optimization_score） | — |
 | 排除限制酶位点（密码子优化 avoid_motifs 避让，缓存键纳入） | `app/design_service.py` | — |
 | 引物 Tm 最近邻法（SantaLucia DNA_NN4 + 盐校正，v2.8.0 收敛为单一实现） | `core/primer_designer.py`（Bio.SeqUtils.MeltingTemp.Tm_NN） | SantaLucia 1998 (PNAS) |
 | 限制酶参数统一取自 Bio.Restriction（REBASE），v2.8.0 起为唯一来源 | `core/enzyme_sites.py` | REBASE |
@@ -60,13 +61,9 @@
   与本仓 MIT 不兼容。因此只能作为用户自行安装的可选依赖，
   不写进 `requirements.txt` 与镜像
 
-### 4. 密码子对偏好（CPB）/ 密码子上下文（CC）
+### 4. ~~密码子对偏好（CPB）/ 密码子上下文（CC）~~ ✅ 已实现（2026-12-07）
 
-- **价值**：2025 对比综述（J Microbiol Biotechnol, PMCID: PMC12010093）
-  强调的多准则框架成员；GenSmart 声称已整合 codon context
-- **门槛**：需要物种级 **codon pair 统计表**（现有数据不含）
-- **建议方案**：数据格式同 2；评分用负曼哈顿距离并入综合 score；
-  综述观察到 CC 与 CAI 中度正相关，可作为 CAI 之外的独立维度
+- **落地实现**：新增可复现脚本 `scripts/fetch_cocoputs_bicod.py`，基于同源 FDA HIVE-CUTs / CoCoPUTs `Refseq_Bicod.tsv`（`objId=537`，`plen=6`，`Organelle=genomic`）按 Coleman et al. 2008 (*Science*) 公式计算四物种 61×61=3,721 对有义双密码子对数比 `CPS` 表（`data/codon_pairs/{Human,CHO,Yeast,Ecoli_K12}.yaml`）；在 `core/codon_pairs.py` 进程内惰性缓存 `O(1)` 查表，并接入 `CodonOptimizer` 滑窗精修 `_window_score`、综合评分与 `DesignResult.cpb`（`CODON_OPT_ALGO="v2.6"`）。
 
 ### 5. ~~合成 oligo 交叉杂交完全规避~~ ✅ 已实现（2026-12-06）
 
@@ -167,5 +164,3 @@ L ≈ 1 周以上。
 3. **带设计参考的真实数据基准扩充**：现 3 个真实 AB1 无设计参考，位点级
    真值不可用（KNOWN_ISSUES #6 阈值标定口径）；取得后重跑
    scripts/fit_variant_score.py --benchmark 与 fit_mixed_params.py 复核。
-4. **tracy 基准实测**（KNOWN_ISSUES #5）：decompose 产物与 basecallPos
-   基准需生产镜像内核对。

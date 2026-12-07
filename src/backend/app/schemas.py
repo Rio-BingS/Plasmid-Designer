@@ -373,6 +373,7 @@ class DesignResult(BaseModel):
     # 优化指标
     cai: Optional[float] = None
     gc_content: Optional[float] = None
+    cpb: Optional[float] = None
 
     # 载体信息
     vector_id: str
