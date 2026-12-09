@@ -60,6 +60,17 @@ export function polyThresholdsFormValue(t: PolyThresholds = loadPolyThresholds()
   return JSON.stringify(t)
 }
 
+/**
+ * 展示用摘要（纯展示，不改任何提交值）：
+ * 「≥5 个 / ≥15%」；只启用一条则只显示那一条；两条都关显示「关」。
+ */
+export function formatPolyThresholds(t: PolyThresholds): string {
+  return [
+    t.count_enabled ? `≥${t.count} 个` : '',
+    t.pct_enabled ? `≥${t.pct}%` : '',
+  ].filter(Boolean).join(' / ') || '关'
+}
+
 /** 给 FormData 追加 poly_thresholds（非默认时） */
 export function appendPolyThresholds(form: FormData): void {
   const v = polyThresholdsFormValue()

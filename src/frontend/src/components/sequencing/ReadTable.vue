@@ -65,9 +65,15 @@ const emit = defineEmits<{
         <tr v-for="r in reads" :key="r.index">
           <td>{{ r.filename }}</td>
           <td>{{ r.direction === '+' ? '正向' : '反向' }}</td>
-          <td :title="r.wraps_origin ? '跨越环状参考原点' : undefined">{{ readSpanText(r, ' - ') }}</td>
+          <td :title="r.wraps_origin ? '跨越环状参考原点' : undefined">
+            {{ readSpanText(r, ' - ') }}
+            <span v-if="r.wraps_origin" class="cell-note">跨原点</span>
+          </td>
           <td>{{ r.trimmed_length }} bp</td>
-          <td :title="zoneTitle(r)" data-testid="read-zone">{{ zoneText(r) }}</td>
+          <td :title="zoneTitle(r)" data-testid="read-zone">
+            {{ zoneText(r) }}
+            <span v-if="zoneTitle(r)" class="cell-note">{{ zoneTitle(r) }}</span>
+          </td>
           <td>{{ r.mean_q }}</td>
           <td>
             <span v-if="r.grade" class="grade-chip" :class="'grade-' + r.grade"
@@ -75,6 +81,7 @@ const emit = defineEmits<{
               {{ r.grade }}
             </span>
             <span v-else>-</span>
+            <span v-if="r.q20_ratio != null" class="cell-note">Q20 {{ (r.q20_ratio * 100).toFixed(0) }}%</span>
           </td>
           <td>{{ (r.identity * 100).toFixed(1) }}%</td>
           <td v-if="relations">
@@ -84,6 +91,9 @@ const emit = defineEmits<{
               {{ relationText(relations.get(r.index)!) }}
             </span>
             <span v-else>-</span>
+            <span v-if="relations.get(r.index) && cdsFeature && relationTitle(relations.get(r.index)!, cdsFeature)" class="cell-note">
+              {{ relationTitle(relations.get(r.index)!, cdsFeature) }}
+            </span>
           </td>
           <td>
             <button class="mini-btn" @click="emit('view', r.index)">查看</button>
@@ -113,4 +123,6 @@ const emit = defineEmits<{
 .cds-covers { background: #E8F6EC; color: #2E9E44; }
 .cds-off { background: #F3F4F6; color: #6B7280; }
 .error-msg { color: var(--color-danger); font-size: var(--font-size-sm); margin-top: var(--space-2); }
+/* U-X28：原先只挂在 title 上的判定依据改为可见小字（title 保留，键盘/触屏同样可达） */
+.cell-note { display: block; white-space: normal; font-size: var(--font-size-xs); color: var(--color-text-muted); max-width: 22ch; }
 </style>

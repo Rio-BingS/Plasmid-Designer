@@ -871,7 +871,7 @@ function reasonBadges(v: SequencingVariant) {
             <th>功能影响与判读依据</th>
             <th>覆盖与支持 Reads</th>
             <th>位点 Q</th>
-            <th>可信度 / 状态</th>
+            <th>可信度 / 状态<small class="th-note">高/中/低三档；p_real 未完成真实数据校准，不作为概率使用</small></th>
             <th>建议行动</th>
           </tr>
         </thead>
@@ -1322,4 +1322,6 @@ function reasonBadges(v: SequencingVariant) {
   font-size: 0.8rem; color: #227A36; background: #F0FAF2;
   border: 1px solid #BFE5C8; border-radius: 6px; padding: 0.3rem 0.6rem; margin-bottom: 0.25rem;
 }
+/* U-X28：可信度口径从单元格 title 提升为表头可见说明 */
+.th-note { display: block; font-weight: var(--font-weight-regular); font-size: var(--font-size-xs); color: var(--color-text-muted); white-space: normal; max-width: 20ch; }
 </style>

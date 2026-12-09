@@ -456,7 +456,8 @@ onMounted(async () => {
 })
 
 function viewResult(designId: string) {
-  router.push('/result/' + designId)
+  // 仅标记「从批量进入」供结果页显示返回入口；不携带任务状态，结果页也不据此恢复轮询
+  router.push({ path: '/result/' + designId, query: batchId.value ? { from: 'batch' } : {} })
 }
 
 async function handleDownloadBatch() {
@@ -601,7 +602,8 @@ onUnmounted(() => {
       </div>
       </div>
 
-      <div v-if="!batchId && recentBatches.length" class="form-section">
+      <!-- 历史任务：提交后仍然保留在页面下方，便于回看/切换其他任务（U-X10） -->
+      <div v-if="recentBatches.length" class="form-section">
         <h2>最近任务</h2>
         <p class="hint">
           {{ isLoggedIn

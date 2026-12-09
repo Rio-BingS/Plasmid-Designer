@@ -3,9 +3,10 @@ import type { SequencingReferenceParse } from '@/api'
 import ReliableZoneInputs from '@/components/sequencing/ReliableZoneInputs.vue'
 import PolyThresholdInputs from '@/components/sequencing/PolyThresholdInputs.vue'
 import { designEnzymes, saveDesignEnzymes, normalizeEnzymes } from '@/utils/designEnzymes'
+import { formatPolyThresholds, loadPolyThresholds, type PolyThresholds } from '@/utils/polyThresholds'
 import type { ReliableZone } from '@/utils/reliableZone'
 
-defineProps<{
+const props = defineProps<{
   visible: boolean
   referenceFile: File | null
   reads: File[]
@@ -38,7 +39,43 @@ const minQ = defineModel<number>('minQ', { required: true })
 const allowDecompose = defineModel<boolean>('allowDecompose', { required: true })
 const reliableZone = defineModel<ReliableZone>('reliableZone', { required: true })
 
-import { ref } from 'vue'
+// U-X24：分析进行中的过程反馈——只复用已有前端状态（文件数 / 参数 / 范围），
+// 不新增后端阶段字段，也不伪造步骤名或进度百分比。
+const analyzeStatus = computed(() => {
+  const z = reliableZone.value
+  const parts = [
+    props.referenceFile ? `参考 ${props.referenceFile.name}` : '参考未选择',
+    `${props.reads.length} 条 read`,
+    `末端修剪 Q ≥ ${minQ.value}`,
+    scopeKind.value === 'custom'
+      ? `范围 ${customScope.value.trim() || '未填写'}`
+      : `范围 ${scopePreset.value}`,
+    `可信区 ${z.frontHard}/${z.frontGray}/${z.tailGray}/${z.tailHard}`,
+  ]
+  if (allowDecompose.value) parts.push('混合样品自动解卷积')
+  return parts.join(' · ')
+})
+
+// U-X28：当前预设的判定依据可见化（原来只挂在 title 上）
+const activePresetReason = computed(
+  () => props.scopePresets.find((p) => p.value === scopePreset.value)?.reason || '',
+)
+
+// U-X30：上传区只显示 poly 阈值摘要，可编辑入口在分析后的工作台顶栏（共用同一份本地设置）
+const polySummary = ref(formatPolyThresholds(loadPolyThresholds()))
+function onPolyChange(t: PolyThresholds) { polySummary.value = formatPolyThresholds(t) }
+
+// U-X25：失败信息置顶并播报；滚动到可见处（happy-dom 无 scrollIntoView，需 typeof 守卫）
+const errorEl = ref<HTMLElement | null>(null)
+watch(() => props.errorMsg, (msg) => {
+  if (!msg) return
+  nextTick(() => {
+    const el = errorEl.value
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
+  })
+})
+
+import { computed, nextTick, ref, watch } from 'vue'
 
 const dragOver = ref(false)
 
@@ -109,6 +146,8 @@ function onFolderPick(e: Event) {
       把<b>参考序列文件</b>（图谱 .gb / .fasta / .dna）与 <b>.ab1 测序文件</b>放在同一个文件夹，
       拖入文件夹或选择文件，系统自动识别并完成解析、修剪、比对、拼接与突变注释
     </p>
+    <!-- U-X25：分析失败信息置顶（原位置在整块表单最底部） -->
+    <p v-if="errorMsg" ref="errorEl" class="error-msg upload-error" role="alert" aria-live="assertive">{{ errorMsg }}</p>
     <div class="upload-btns">
       <label class="upload-btn">
         选择文件
@@ -182,16 +221,22 @@ function onFolderPick(e: Event) {
         type="text"
         placeholder="元件名 / 301-900 / 多段用 ; 分隔 / 「插入片段」「接合区」"
       />
+      <p v-if="referenceFile && scopeKind === 'preset' && activePresetReason" class="scope-reason">
+        {{ scopePreset }}：{{ activePresetReason }}
+      </p>
       <p v-if="!referenceFile" class="stage-note">选择参考序列后显示范围预设</p>
       <p v-else-if="scopeLoading" class="stage-note">正在解析参考特征…</p>
       <p v-else-if="scopeDefault && scopeKind === 'preset'" class="stage-note">
         默认 {{ scopeDefault.value }}——{{ scopeDefault.reason }}；可切换预设或自定义
       </p>
-      <p v-if="scopeError" class="error-msg">{{ scopeError }}</p>
+      <p v-if="scopeError" class="error-msg" role="alert">{{ scopeError }}</p>
     </div>
 
     <details class="advanced">
-      <summary>高级参数</summary>
+      <summary>
+        高级参数
+        <span class="adv-poly">poly 阈值 {{ polySummary }}</span>
+      </summary>
       <label>
         末端修剪 Q 阈值（0-60，默认 20）
         <input v-model.number="minQ" type="number" min="0" max="60" @change="emit('normalize-min-q')" />
@@ -207,18 +252,28 @@ function onFolderPick(e: Event) {
           @change="saveDesignEnzymes(normalizeEnzymes(($event.target as HTMLInputElement).value))"
         />
       </label>
+      <PolyThresholdInputs @change="onPolyChange" />
+      <p class="stage-note">
+        poly 阈值与分析后的工作台顶栏共用同一份本地设置；分析完成后可在顶栏调整并只重跑判定。
+      </p>
     </details>
-    <PolyThresholdInputs />
-    <p v-if="errorMsg" class="error-msg" role="alert">{{ errorMsg }}</p>
-    <button class="analyze-btn" :disabled="!canAnalyze || analyzing" @click="emit('analyze')">
-      {{ analyzing ? '分析中…' : '开始自动分析' }}
-    </button>
-    <p v-if="!referenceFile && reads.length" class="hint-missing">
-      还差参考序列文件（.gb / .fasta / .dna）
-    </p>
-    <p v-if="referenceFile && !reads.length" class="hint-missing">
-      还差 .ab1 测序文件
-    </p>
+
+    <!-- U-X23：主操作区固定在上传区底部可见处，不再被高级参数挤到最深处 -->
+    <div class="upload-cta">
+      <button class="analyze-btn" :disabled="!canAnalyze || analyzing" @click="emit('analyze')">
+        {{ analyzing ? '分析中…' : '开始自动分析' }}
+      </button>
+      <!-- U-X24：进行中说明本次分析实际用的输入与参数（只复用已有前端状态） -->
+      <p v-if="analyzing" class="analyze-status" role="status" aria-live="polite">
+        正在解析、修剪、比对与判读，完成后自动展示结论（{{ analyzeStatus }}）
+      </p>
+      <p v-if="!referenceFile && reads.length" class="hint-missing">
+        还差参考序列文件（.gb / .fasta / .dna）
+      </p>
+      <p v-if="referenceFile && !reads.length" class="hint-missing">
+        还差 .ab1 测序文件
+      </p>
+    </div>
   </div>
 </template>
 
@@ -278,4 +333,17 @@ function onFolderPick(e: Event) {
 }
 .analyze-btn:disabled { background: var(--color-text-muted); cursor: not-allowed; }
 .error-msg { color: var(--color-danger); font-size: var(--font-size-sm); margin-top: var(--space-2); }
+.upload-error {
+  margin: 0 auto var(--space-3); max-width: 640px; text-align: left;
+  padding: var(--space-2) var(--space-3); border: 1px solid var(--color-danger-border);
+  background: var(--color-danger-bg); border-radius: var(--radius-sm);
+}
+.scope-reason { font-size: var(--font-size-xs); color: var(--color-text-secondary); margin: 0; }
+.adv-poly { margin-left: var(--space-2); font-size: var(--font-size-xs); color: var(--color-text-muted); }
+.upload-cta {
+  position: sticky; bottom: 0; margin-top: var(--space-4); padding-top: var(--space-3);
+  background: var(--color-surface-card); text-align: center;
+}
+.upload-cta .analyze-btn { margin-top: 0; }
+.analyze-status { font-size: var(--font-size-sm); color: var(--color-text-secondary); margin: var(--space-2) auto 0; max-width: 640px; }
 </style>

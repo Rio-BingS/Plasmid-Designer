@@ -15,6 +15,19 @@ const emit = defineEmits<{
   'go-home': []
 }>()
 
+/** 失败项逐条列出（只展示后端已返回的状态，不引入任何重试语义） */
+const failedItems = computed(() =>
+  (props.progress.errors ?? []).map((err, i) => ({
+    key: `${i}`,
+    label: err.sequence_name
+      ? err.sequence_name
+      : err.index !== undefined
+        ? `第 ${err.index + 1} 条序列`
+        : `第 ${i + 1} 条序列`,
+    message: err.error || '未知错误',
+  })),
+)
+
 const progressColor = computed(() => {
   if (props.progress.status === 'completed') return 'var(--color-success)'
   if (props.progress.failed > 0) return 'var(--color-danger)'
@@ -76,12 +89,15 @@ const progressColor = computed(() => {
       </div>
     </div>
 
-    <!-- 错误列表 -->
-    <div v-if="progress.errors?.length" class="errors-list">
-      <h3>错误</h3>
-      <div v-for="(err, i) in progress.errors" :key="i" class="error-item">
-        <strong>{{ err.sequence_name }}:</strong> {{ err.error }}
-      </div>
+    <!-- 失败项：逐条列出序列名与原因 -->
+    <div v-if="failedItems.length" class="errors-list">
+      <h3>失败项（{{ failedItems.length }}）</h3>
+      <p class="hint-text">以下序列未产出设计结果；修正后请重新提交整批任务。</p>
+      <ol class="failed-items">
+        <li v-for="item in failedItems" :key="item.key" class="error-item">
+          <strong>{{ item.label }}：</strong>{{ item.message }}
+        </li>
+      </ol>
     </div>
 
     <!-- 汇总报告 -->
@@ -242,6 +258,11 @@ const progressColor = computed(() => {
 
 .errors-list {
   margin-top: var(--space-6);
+}
+
+.failed-items {
+  margin: 0;
+  padding-left: 1.4rem;
 }
 
 .error-item {

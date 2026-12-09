@@ -71,7 +71,10 @@ const adhocMode = computed<'upload' | 'online'>(() =>
       </p>
     </div>
 
-    <div class="params-grid">
+    <!-- 公共参数分组：先定「怎么克隆」，再定「用哪把酶 / 往哪个方向」，最后是优化与命名 -->
+    <fieldset class="param-group">
+      <legend>载体与克隆方法</legend>
+      <div class="params-grid">
       <div class="form-group">
         <label class="form-label">插入片段来源</label>
         <select v-model="insertSource" class="form-select">
@@ -132,6 +135,12 @@ const adhocMode = computed<'upload' | 'online'>(() =>
         </label>
       </div>
 
+      </div>
+    </fieldset>
+
+    <fieldset class="param-group">
+      <legend>酶与插入方向</legend>
+      <div class="params-grid">
       <div class="form-group" v-if="cloningMethod === 'restriction' || (cloningMethod === 'gibson' && gibsonLinearization === 'double_digest')">
         <label class="form-label">酶切位点一</label>
         <EnzymeAutocomplete v-model="enzyme5" :enzymes="enzymeMap" placeholder="如 NdeI" />
@@ -152,6 +161,12 @@ const adhocMode = computed<'upload' | 'online'>(() =>
         </select>
       </div>
 
+      </div>
+    </fieldset>
+
+    <fieldset class="param-group">
+      <legend>密码子优化与命名</legend>
+      <div class="params-grid">
       <div class="form-group" v-if="sequenceType === 'amino_acid'">
         <label class="form-label">目标物种</label>
         <select v-model="targetSpecies" class="form-select">
@@ -204,7 +219,8 @@ const adhocMode = computed<'upload' | 'online'>(() =>
           <button type="button" class="toggle-btn" :class="{ active: protocolLanguage === 'en' }" @click="protocolLanguage = 'en'">English</button>
         </div>
       </div>
-    </div>
+      </div>
+    </fieldset>
 
     <p v-if="cloningMethod === 'restriction'" class="hint-text">
       两把酶的先后顺序不影响结果：基因接哪一端由载体自己的启动子/RBS 判定。
@@ -244,6 +260,20 @@ const adhocMode = computed<'upload' | 'online'>(() =>
 
 .hint-text {
   margin-top: var(--space-1);
+}
+
+.param-group {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.param-group > legend {
+  padding: 0 var(--space-2);
+  color: var(--color-accent);
+  font-size: var(--font-size-base);
+  font-weight: 600;
 }
 
 .params-grid {

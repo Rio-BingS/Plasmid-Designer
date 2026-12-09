@@ -54,6 +54,7 @@ describe('SequencingView', () => {
   // 视图监听 route.query：不卸载的话旧实例的 watcher 会在后续用例里重复请求
   afterEach(() => {
     while (mounted.length) mounted.pop()?.unmount()
+    vi.unstubAllGlobals()
   })
 
   it('直接打开即显示分析面板，无参考选择区', () => {
@@ -206,5 +207,120 @@ describe('SequencingView', () => {
     await flushPromises()
     expect(deleteSequencingAnalysis).toHaveBeenCalledWith('seq_h3')
     vi.unstubAllGlobals()
+  })
+
+  it('U-X31：历史分析卡片位于上传分析区之前，且可折叠', async () => {
+    vi.mocked(listSequencingAnalyses).mockResolvedValue([
+      {
+        analysis_id: 'seq_h1', sample_name: 'SampleA', created_at: '2026-12-01T10:00:00',
+        engine: 'internal', conclusion: '通过', read_count: 2, variant_count: 0,
+        coverage_percent: 100, reference_length: 3000,
+      },
+    ])
+    const wrapper = mountView()
+    await flushPromises()
+    const html = wrapper.html()
+    expect(html.indexOf('history-card')).toBeGreaterThan(-1)
+    expect(html.indexOf('history-card')).toBeLessThan(html.indexOf('sequencing-panel-stub'))
+
+    // 默认展开；点「收起」后表格仍在 DOM 里但被隐藏
+    expect(wrapper.find('.history-table').exists()).toBe(true)
+    const toggle = wrapper.findAll('.history-actions button').at(-1)!
+    expect(toggle.text()).toContain('收起')
+    await toggle.trigger('click')
+    expect(toggle.text()).toContain('展开')
+    expect(wrapper.find('.history-table').exists()).toBe(true)
+  })
+
+  it('U-X27：历史支持前端检索与排序，默认保持后端顺序', async () => {
+    const rows = [
+      {
+        analysis_id: 'seq_h1', sample_name: 'SampleA', created_at: '2026-12-01T10:00:00',
+        engine: 'internal', conclusion: '通过', read_count: 2, variant_count: 0,
+        coverage_percent: 100, reference_length: 3000,
+      },
+      {
+        analysis_id: 'seq_h2', sample_name: 'SampleB', created_at: '2026-12-01T11:00:00',
+        engine: 'internal', conclusion: '待核对', read_count: 2, variant_count: 1,
+        coverage_percent: 98, reference_length: 3000,
+      },
+      {
+        analysis_id: 'seq_h3', sample_name: 'SampleC', created_at: '2026-12-01T12:00:00',
+        engine: 'internal', conclusion: '通过', read_count: 1, variant_count: 0,
+        coverage_percent: 80, reference_length: 3000,
+      },
+    ]
+    vi.mocked(listSequencingAnalyses).mockResolvedValue(rows)
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    // 默认顺序 = 后端返回顺序（不擅自重排）
+    const ids = () => wrapper.findAll('.history-table tbody tr').map((tr) => tr.text())
+    expect(ids()).toHaveLength(3)
+    expect(ids()[0]).toContain('SampleA')
+
+    // 检索：按结论匹配，不区分大小写
+    const search = wrapper.find('input.history-search')
+    await search.setValue('待核对')
+    expect(wrapper.findAll('.history-table tbody tr')).toHaveLength(1)
+    expect(wrapper.text()).toContain('匹配 1 条')
+    await search.setValue('sampleb')
+    expect(wrapper.findAll('.history-table tbody tr')).toHaveLength(1)
+    await search.setValue('没有这个样品')
+    expect(wrapper.find('.history-table').exists()).toBe(false)
+    expect(wrapper.text()).toContain('没有匹配')
+    await search.setValue('')
+    expect(wrapper.findAll('.history-table tbody tr')).toHaveLength(3)
+
+    // 排序：点「样品」升序，再点一次降序；「默认顺序」恢复后端顺序
+    const sortBtn = wrapper.findAll('.history-toolbar button').find((b) => b.text().includes('样品'))!
+    await sortBtn.trigger('click')
+    expect(ids()[0]).toContain('SampleA')
+    await sortBtn.trigger('click')
+    expect(ids()[0]).toContain('SampleC')
+    const resetBtn = wrapper.findAll('.history-toolbar button').find((b) => b.text().includes('默认顺序'))!
+    await resetBtn.trigger('click')
+    expect(ids()[0]).toContain('SampleA')
+  })
+
+  it('U-X27：检索后的全选与批量删除只作用于当前可见记录', async () => {
+    const rows = [
+      {
+        analysis_id: 'seq_h1', sample_name: 'SampleA', created_at: '2026-12-01T10:00:00',
+        engine: 'internal', conclusion: '通过', read_count: 2, variant_count: 0,
+        coverage_percent: 100, reference_length: 3000,
+      },
+      {
+        analysis_id: 'seq_h2', sample_name: 'SampleB', created_at: '2026-12-01T11:00:00',
+        engine: 'internal', conclusion: '待核对', read_count: 2, variant_count: 1,
+        coverage_percent: 98, reference_length: 3000,
+      },
+      {
+        analysis_id: 'seq_h3', sample_name: 'SampleC', created_at: '2026-12-01T12:00:00',
+        engine: 'internal', conclusion: '通过', read_count: 1, variant_count: 0,
+        coverage_percent: 80, reference_length: 3000,
+      },
+    ]
+    vi.mocked(listSequencingAnalyses).mockResolvedValueOnce(rows).mockResolvedValueOnce([rows[0], rows[2]])
+    vi.mocked(batchDeleteSequencingAnalyses).mockResolvedValueOnce({
+      deleted_ids: ['seq_h2'], deleted_count: 1, failed: [],
+    })
+    vi.stubGlobal('confirm', vi.fn(() => true))
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('input.history-search').setValue('sampleb')
+    expect(wrapper.findAll('.history-table tbody tr')).toHaveLength(1)
+    await wrapper.find('.history-table thead input[type="checkbox"]').trigger('change')
+
+    expect(wrapper.find('.sel-count').text()).toContain('已选 1 条')
+    expect(wrapper.find('.batch-del-btn').text()).toContain('批量删除 (1)')
+    await wrapper.find('.batch-del-btn').trigger('click')
+    await flushPromises()
+
+    expect(batchDeleteSequencingAnalyses).toHaveBeenCalledWith(['seq_h2'])
+    expect(deleteSequencingAnalysis).not.toHaveBeenCalled()
   })
 })

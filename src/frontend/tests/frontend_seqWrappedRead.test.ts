@@ -53,6 +53,9 @@ describe('跨原点 read 渲染', () => {
   it('read 表：跨原点 read 显示两段，线性 read 与旧格式一致', () => {
     const w = mount(ReadTable, { props: { reads: [wrapped, linear], errors: [] } })
     const cells = w.findAll('tbody tr').map((tr) => tr.findAll('td')[2].text())
-    expect(cells).toEqual(['851 - 1000、1 - 250', '300 - 600'])
+    // U-X28：原先只在 title 里的「跨原点」说明改为可见注记（单元格文本随之多出该词）
+    expect(cells[0]).toContain('851 - 1000、1 - 250')
+    expect(cells[0]).toContain('跨原点')
+    expect(cells[1]).toBe('300 - 600')
   })
 })

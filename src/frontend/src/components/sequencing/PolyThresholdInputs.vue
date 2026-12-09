@@ -10,7 +10,11 @@ import {
  * 传入 analysisId 时显示「按此阈值重新判定」按钮（只重跑判定，不重新比对）。
  */
 const props = defineProps<{ analysisId?: string; busy?: boolean; applied?: PolyThresholds | null }>()
-const emit = defineEmits<{ (e: 'rejudge', t: PolyThresholds): void }>()
+const emit = defineEmits<{
+  (e: 'rejudge', t: PolyThresholds): void
+  /** 阈值被改动后的回显（纯展示用途，不影响提交值） */
+  (e: 'change', t: PolyThresholds): void
+}>()
 
 const th = ref<PolyThresholds>(loadPolyThresholds())
 const error = computed(() => validatePolyThresholds(th.value))
@@ -25,6 +29,7 @@ const differsFromApplied = computed(() => {
 function update(patch: Partial<PolyThresholds>) {
   th.value = { ...th.value, ...patch }
   if (!error.value) savePolyThresholds(th.value)
+  emit('change', { ...th.value })
 }
 function setNum(key: 'count' | 'pct', ev: Event) {
   const v = Number((ev.target as HTMLInputElement).value)

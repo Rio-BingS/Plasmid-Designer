@@ -7,7 +7,9 @@ import {
 } from '@/api'
 import type { InsertDirection, RestrictionPreview } from '@/types'
 import DesignSequenceAndVectorSection from '@/components/design/DesignSequenceAndVectorSection.vue'
-import DesignCloningAndOptimizationSection from '@/components/design/DesignCloningAndOptimizationSection.vue'
+import DesignCloningStrategySection from '@/components/design/DesignCloningStrategySection.vue'
+import DesignOptimizationSection from '@/components/design/DesignOptimizationSection.vue'
+import DesignPreviewSection from '@/components/design/DesignPreviewSection.vue'
 import {
   AMINO_ACID_CHARS, cleanSequence, DEFINITE_DNA_CHARS, describeUnsupportedChars,
   findUnsupportedChars, normalizeSequenceInput, parseNamedSequence,
@@ -359,6 +361,8 @@ function clearForm() {
   excludeEnzymes.value = []
   oligoLengthMin.value = 40; oligoLengthMax.value = 80; overlapLength.value = 20
   error.value = ''
+  errorStep.value = 0
+  activeStep.value = 1
 }
 
 // ==================== 序列字符归一与前置校验 ====================
@@ -433,6 +437,115 @@ const isSubmitting = ref(false)
 const error = ref('')
 const clearConfirm = ref(false)
 
+// ==================== 步骤导航 / 就地报错 / 设计摘要 ====================
+// 阶段 3：长表单按「序列与载体 → 克隆策略 → 优化与高级参数 → 预览与提交」分四步，
+// 页内导航只做滚动定位（不拆成多页，不改提交请求）。校验错误落在对应步骤下面。
+const DESIGN_STEPS = [
+  { n: 1, label: '序列与载体' },
+  { n: 2, label: '克隆策略' },
+  { n: 3, label: '优化与高级参数' },
+  { n: 4, label: '预览与提交' },
+] as const
+const activeStep = ref<number>(1)
+/** 错误归属步骤：0 = 不属于任何步骤（接口/提交期错误，显示在提交按钮旁） */
+const errorStep = ref<number>(0)
+
+function stepError(n: number) {
+  return error.value && errorStep.value === n ? error.value : ''
+}
+
+function goToStep(n: number) {
+  activeStep.value = n
+  if (typeof document === 'undefined') return
+  const el = document.getElementById(`design-step-${n}`)
+  // happy-dom / 老浏览器没有 scrollIntoView，守卫一下
+  if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start' })
+}
+
+/** 预览为什么不出图：缺什么、怎么补，直接写出来（U-X05） */
+const previewUnavailableReason = computed(() => {
+  const hasVector = vectorMode.value !== 'library' ? !!adhocVector.value : !!vectorId.value
+  if (!hasVector) {
+    return vectorMode.value === 'upload'
+      ? '还没有上传载体文件——上传后即可出图。'
+      : vectorMode.value === 'online'
+        ? '还没有导入在线载体——导入后即可出图。'
+        : '还没有选择载体。'
+  }
+  if (cloningMethod.value === 'golden_gate') {
+    return 'Golden Gate 走 Type IIS 酶切加 overhang 连接，示意图模型暂不支持；提交后可在结果页看构建体图谱。'
+  }
+  if (cloningMethod.value === 'gibson' && gibsonLinearization.value === 'single_site') {
+    return 'Gibson 单位点线性化没有「双切点」几何，示意图模型暂不支持；改用「双酶切」或「自定义同源臂」即可出图。'
+  }
+  if (cloningMethod.value === 'gibson' && gibsonLinearization.value === 'custom_arms') {
+    return '自定义同源臂需要 5′ 与 3′ 两条臂都填满 15 bp 以上才出图。'
+  }
+  return '请选择两把不同的限制酶（5′ 端与 3′ 端不能是同一把酶）。'
+})
+
+const vectorLabel = computed(() => {
+  if (vectorMode.value !== 'library') {
+    return adhocVector.value
+      ? `${adhocVector.value.name}（${vectorMode.value === 'upload' ? '本地上传' : '在线导入'}）`
+      : '未选择载体'
+  }
+  const v = availableVectors.value.find(x => x.id === vectorId.value)
+  return v ? (v.name || v.id) : (vectorId.value || '未选择载体')
+})
+
+const cloningMethodLabel = computed(() => ({
+  gibson: 'Gibson Assembly',
+  golden_gate: 'Golden Gate',
+  restriction: '限制性酶切（双酶切）',
+}[cloningMethod.value]))
+
+const enzymeLabel = computed(() => {
+  if (cloningMethod.value === 'golden_gate') return enzyme.value || '未选择'
+  if (cloningMethod.value === 'restriction' || gibsonLinearization.value === 'double_digest') {
+    return `${enzyme5.value || '未选'} / ${enzyme3.value || '未选'}`
+  }
+  if (gibsonLinearization.value === 'single_site') {
+    return gibsonSite.value ? `单位点线性化（${gibsonSite.value}）` : '单位点线性化（自动定位 MCS 起点）'
+  }
+  return '自定义同源臂'
+})
+
+const directionLabel = computed(() => ({
+  auto: '自动（由载体表达盒判定）',
+  reverse: '反向（反义构建）',
+  plus: '正链（手动指定）',
+  minus: '负链（手动指定）',
+}[insertDirection.value]))
+
+const designSummary = computed(() => [
+  { label: '序列类型', value: sequenceType.value === 'amino_acid' ? '氨基酸' : 'DNA' },
+  { label: '预计长度', value: estimatedInsertLength.value ? `${estimatedInsertLength.value} bp（预估）` : '待输入（≥30 bp 才预估）' },
+  { label: '载体', value: vectorLabel.value },
+  { label: '克隆方法', value: cloningMethodLabel.value },
+  { label: '酶', value: enzymeLabel.value },
+  { label: '插入方向', value: directionLabel.value },
+])
+
+/** 提交前就能看到的关键警告（缺项/矛盾组合），不等后端 422 */
+const designWarnings = computed(() => {
+  const out: string[] = []
+  if (!sequence.value.trim()) out.push('还没有输入序列')
+  if (!estimatedInsertLength.value && sequence.value.trim()) out.push('序列过短（<30 bp），暂不预估长度')
+  if (vectorMode.value !== 'library' && !adhocVector.value) out.push('还没有上传/导入载体')
+  const needTwoEnzymes = cloningMethod.value === 'restriction'
+    || (cloningMethod.value === 'gibson' && gibsonLinearization.value === 'double_digest')
+  if (needTwoEnzymes && (!enzyme5.value.trim() || !enzyme3.value.trim())) out.push('双酶切需要两把限制酶')
+  if (needTwoEnzymes && enzyme5.value && enzyme5.value === enzyme3.value) out.push('双酶切的两把酶不能相同')
+  if (cloningMethod.value === 'golden_gate' && !enzyme.value.trim()) out.push('Golden Gate 需要选一把 Type IIS 酶')
+  if (cloningMethod.value === 'gibson' && gibsonLinearization.value === 'custom_arms'
+      && (customArm5.value.trim().length < 15 || customArm3.value.trim().length < 15)) {
+    out.push('自定义同源臂两条臂都需 ≥15 bp')
+  }
+  if (previewError.value) out.push(previewError.value)
+  return out
+})
+
 // 提交设计
 async function handleSubmit() {
   // 先做字符归一与前置校验：把「哪个字符、第几位」直接告诉用户，
@@ -440,12 +553,14 @@ async function handleSubmit() {
   normalizeSequence()
   if (!sequence.value.trim()) {
     error.value = '请输入序列'
+    errorStep.value = 1
     return
   }
   const isAa = sequenceType.value === 'amino_acid'
   const bad = findUnsupportedChars(sequence.value, isAa ? AMINO_ACID_CHARS : DEFINITE_DNA_CHARS)
   if (bad.length) {
     error.value = describeUnsupportedChars(bad, isAa ? 'amino_acid' : 'dna')
+    errorStep.value = 1
     return
   }
   // 接头会直接拼入合成引物/寡核苷酸：只接受确定碱基 A/T/G/C（含自动转 T 的 U），与后端一致
@@ -453,6 +568,7 @@ async function handleSubmit() {
     const flankBad = findUnsupportedChars(flank, DEFINITE_DNA_CHARS)
     if (flankBad.length) {
       error.value = `${label}序列含无法识别或简并的字符「${flankBad[0].char}」（第 ${flankBad[0].index} 位）；固定接头只接受确定碱基 A/T/G/C`
+      errorStep.value = 1
       return
     }
   }
@@ -461,26 +577,31 @@ async function handleSubmit() {
   if (needTwoEnzymes) {
     if (!enzyme5.value.trim() || !enzyme3.value.trim()) {
       error.value = '请选择两个限制酶切位点'
+      errorStep.value = 2
       return
     }
     if (enzyme5.value === enzyme3.value) {
       error.value = '双酶切请选择两种不同的限制酶'
+      errorStep.value = 2
       return
     }
   }
   if (cloningMethod.value === 'golden_gate' && !enzyme.value.trim()) {
     error.value = '请选择 Golden Gate 使用的 Type IIS 酶'
+    errorStep.value = 2
     return
   }
   if (vectorMode.value !== 'library' && !adhocVector.value) {
     error.value = vectorMode.value === 'upload'
       ? '请先上传载体文件，或切回「载体库」选择载体'
       : '请先在线导入载体，或切回「载体库」选择载体'
+    errorStep.value = 1
     return
   }
 
   isSubmitting.value = true
   error.value = ''
+  errorStep.value = 0
 
   try {
     const request: DesignRequest = {
@@ -606,89 +727,149 @@ function loadExample() {
     <p class="subtitle">输入序列，自动生成质粒构建方案</p>
 
     <div class="design-form">
-      <DesignSequenceAndVectorSection
-        v-model:sequence-type="sequenceType"
-        v-model:sequence="sequence"
-        v-model:sequence-name="sequenceName"
-        v-model:show-flanks="showFlanks"
-        v-model:upstream-flank="upstreamFlank"
-        v-model:downstream-flank="downstreamFlank"
-        v-model:vector-name-prefix="vectorNamePrefix"
-        v-model:vector-id="vectorId"
-        v-model:adhoc-vector="adhocVector"
-        v-model:insert-source="insertSource"
-        v-model:oligo-length-min="oligoLengthMin"
-        v-model:oligo-length-max="oligoLengthMax"
-        v-model:overlap-length="overlapLength"
-        :vector-mode="vectorMode"
-        :available-vectors="availableVectors"
-        @normalize-sequence="normalizeSequence"
-        @load-example="loadExample"
-        @set-vector-mode="setVectorMode"
-      />
-
-      <DesignCloningAndOptimizationSection
-        v-model:protocol-language="protocolLanguage"
-        v-model:cloning-method="cloningMethod"
-        v-model:gibson-linearization="gibsonLinearization"
-        v-model:enzyme="enzyme"
-        v-model:enzyme5="enzyme5"
-        v-model:enzyme3="enzyme3"
-        v-model:reverse-insert="reverseInsert"
-        v-model:manual-strand="manualStrand"
-        v-model:allow-backbone-cuts="allowBackboneCuts"
-        v-model:selected-cut-pair="selectedCutPair"
-        v-model:gibson-site="gibsonSite"
-        v-model:custom-arm5="customArm5"
-        v-model:custom-arm3="customArm3"
-        v-model:design-backbone-primers="designBackbonePrimers"
-        v-model:keep-restriction-sites="keepRestrictionSites"
-        v-model:auto-trim-start-codon="autoTrimStartCodon"
-        v-model:homology-arm="homologyArm"
-        v-model:optimize-codons="optimizeCodons"
-        v-model:target-species="targetSpecies"
-        v-model:gc-min="gcMin"
-        v-model:gc-max="gcMax"
-        v-model:exclude-enzymes="excludeEnzymes"
-        :sequence-type="sequenceType"
-        :enzyme-map="enzymeMap"
-        :gg-enzyme-map="ggEnzymeMap"
-        :gibson-mcs-map="gibsonMcsMap"
-        :enzyme-count-badges="enzymeCountBadges"
-        :preview="preview"
-        :preview-loading="previewLoading"
-        :preview-error="previewError"
-        :codon-tables="codonTables"
-        :exclude-enzymes-applicable="excludeEnzymesApplicable"
-      />
-
-      <!-- 错误提示 -->
-      <div v-if="error" class="error-message">
-        {{ error }}
-      </div>
-
-      <!-- 提交按钮 -->
-      <div class="submit-section">
+      <!-- 页内步骤导航：只滚动定位，四步仍在同一张表单里 -->
+      <nav class="design-steps" aria-label="设计步骤">
         <button
-          class="btn btn-primary submit-btn"
-          :disabled="isSubmitting"
-          @click="handleSubmit"
-        >
-          {{ isSubmitting ? '处理中...' : '开始设计' }}
-        </button>
-        <button
+          v-for="s in DESIGN_STEPS"
+          :key="s.n"
           type="button"
-          class="btn btn-secondary clear-btn"
-          :class="{ 'clear-btn--confirm': clearConfirm }"
-          :disabled="isSubmitting"
-          :aria-pressed="clearConfirm"
-          @click="requestClearForm"
-          @blur="clearConfirm = false"
+          class="design-step"
+          :class="{ 'design-step--active': activeStep === s.n, 'design-step--error': !!stepError(s.n) }"
+          :aria-current="activeStep === s.n ? 'step' : undefined"
+          @click="goToStep(s.n)"
         >
-          {{ clearConfirm ? '再次点击确认清空' : '清空表单' }}
+          <span class="design-step-index">{{ s.n }}</span>
+          <span class="design-step-label">{{ s.label }}</span>
         </button>
-        <p class="hint-text">表单会自动保存：切到其他页面或刷新后再回来，输入的内容仍在。</p>
-      </div>
+      </nav>
+
+      <!-- 步骤 1：序列与载体 -->
+      <section id="design-step-1" class="design-step-section">
+        <h2 class="design-step-heading"><span class="design-step-badge">1</span>序列与载体</h2>
+        <DesignSequenceAndVectorSection
+          v-model:sequence-type="sequenceType"
+          v-model:sequence="sequence"
+          v-model:sequence-name="sequenceName"
+          v-model:show-flanks="showFlanks"
+          v-model:upstream-flank="upstreamFlank"
+          v-model:downstream-flank="downstreamFlank"
+          v-model:vector-name-prefix="vectorNamePrefix"
+          v-model:vector-id="vectorId"
+          v-model:adhoc-vector="adhocVector"
+          v-model:insert-source="insertSource"
+          v-model:oligo-length-min="oligoLengthMin"
+          v-model:oligo-length-max="oligoLengthMax"
+          v-model:overlap-length="overlapLength"
+          :vector-mode="vectorMode"
+          :available-vectors="availableVectors"
+          @normalize-sequence="normalizeSequence"
+          @load-example="loadExample"
+          @set-vector-mode="setVectorMode"
+        />
+        <div v-if="stepError(1)" class="error-message step-error" role="alert">{{ error }}</div>
+      </section>
+
+      <!-- 步骤 2：克隆策略（参数按依赖顺序排：先选方法 → 再选线性化方式 → 再选酶） -->
+      <section id="design-step-2" class="design-step-section">
+        <h2 class="design-step-heading"><span class="design-step-badge">2</span>克隆策略</h2>
+        <DesignCloningStrategySection
+          v-model:protocol-language="protocolLanguage"
+          v-model:cloning-method="cloningMethod"
+          v-model:gibson-linearization="gibsonLinearization"
+          v-model:enzyme="enzyme"
+          v-model:enzyme5="enzyme5"
+          v-model:enzyme3="enzyme3"
+          v-model:reverse-insert="reverseInsert"
+          v-model:manual-strand="manualStrand"
+          v-model:gibson-site="gibsonSite"
+          v-model:custom-arm5="customArm5"
+          v-model:custom-arm3="customArm3"
+          v-model:design-backbone-primers="designBackbonePrimers"
+          v-model:keep-restriction-sites="keepRestrictionSites"
+          v-model:auto-trim-start-codon="autoTrimStartCodon"
+          v-model:homology-arm="homologyArm"
+          :enzyme-map="enzymeMap"
+          :gg-enzyme-map="ggEnzymeMap"
+          :gibson-mcs-map="gibsonMcsMap"
+          :enzyme-count-badges="enzymeCountBadges"
+          :preview="preview"
+        />
+        <div v-if="stepError(2)" class="error-message step-error" role="alert">{{ error }}</div>
+      </section>
+
+      <!-- 步骤 3：优化与高级参数（DNA 输入没有这一步） -->
+      <section v-if="sequenceType === 'amino_acid'" id="design-step-3" class="design-step-section">
+        <h2 class="design-step-heading"><span class="design-step-badge">3</span>优化与高级参数</h2>
+        <DesignOptimizationSection
+          v-model:optimize-codons="optimizeCodons"
+          v-model:target-species="targetSpecies"
+          v-model:gc-min="gcMin"
+          v-model:gc-max="gcMax"
+          v-model:exclude-enzymes="excludeEnzymes"
+          :sequence-type="sequenceType"
+          :enzyme-map="enzymeMap"
+          :codon-tables="codonTables"
+          :exclude-enzymes-applicable="excludeEnzymesApplicable"
+        />
+      </section>
+
+      <!-- 步骤 4：预览与提交 -->
+      <section id="design-step-4" class="design-step-section">
+        <h2 class="design-step-heading"><span class="design-step-badge">4</span>预览与提交</h2>
+
+        <DesignPreviewSection
+          v-model:allow-backbone-cuts="allowBackboneCuts"
+          v-model:selected-cut-pair="selectedCutPair"
+          :preview="preview"
+          :preview-loading="previewLoading"
+          :preview-error="previewError"
+          :applicable="previewApplicable"
+          :unavailable-reason="previewUnavailableReason"
+        />
+
+        <!-- 设计摘要：提交前把关键决策与警告摆在一起 -->
+        <div class="form-section design-summary">
+          <h2>设计摘要</h2>
+          <dl class="summary-grid">
+            <div v-for="item in designSummary" :key="item.label" class="summary-item">
+              <dt>{{ item.label }}</dt>
+              <dd>{{ item.value }}</dd>
+            </div>
+          </dl>
+          <ul v-if="designWarnings.length" class="summary-warnings">
+            <li v-for="(w, i) in designWarnings" :key="i">⚠️ {{ w }}</li>
+          </ul>
+          <p v-else class="hint-text">当前参数组合没有明显问题。</p>
+        </div>
+
+        <!-- 提交期错误（接口返回）显示在按钮旁 -->
+        <div v-if="error && errorStep === 0" class="error-message" role="alert">
+          {{ error }}
+        </div>
+
+        <!-- 提交按钮 -->
+        <div class="submit-section">
+          <button
+            class="btn btn-primary submit-btn"
+            :disabled="isSubmitting"
+            @click="handleSubmit"
+          >
+            {{ isSubmitting ? '处理中...' : '开始设计' }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary clear-btn"
+            :class="{ 'clear-btn--confirm': clearConfirm }"
+            :disabled="isSubmitting"
+            :aria-pressed="clearConfirm"
+            @click="requestClearForm"
+            @blur="clearConfirm = false"
+          >
+            {{ clearConfirm ? '再次点击确认清空' : '清空表单' }}
+          </button>
+          <p class="hint-text">表单会自动保存：切到其他页面或刷新后再回来，输入的内容仍在。</p>
+        </div>
+      </section>
     </div>
   </div>
 </template>
@@ -742,5 +923,114 @@ h1 {
 .hint-text {
   font-size: var(--font-size-xs);
   margin-top: 0.35rem;
+}
+
+/* ==================== 步骤导航与分步容器 ==================== */
+.design-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: var(--space-2) 0;
+  background: var(--color-bg, #fff);
+}
+
+.design-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.design-step:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.design-step--active {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.design-step--error {
+  border-color: var(--color-danger-border);
+  color: var(--color-danger);
+}
+
+.design-step-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  background: var(--color-bg-secondary, #f1f5f9);
+  font-size: var(--font-size-xs);
+}
+
+.design-step-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  scroll-margin-top: 4rem;
+}
+
+.design-step-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-xl);
+  margin: 0;
+}
+
+.design-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: var(--color-primary);
+  color: #fff;
+  font-size: var(--font-size-sm);
+}
+
+.step-error {
+  margin-top: var(--space-2);
+}
+
+/* ==================== 设计摘要 ==================== */
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.summary-item dt {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.summary-item dd {
+  margin: 0.15rem 0 0;
+  font-size: var(--font-size-base);
+  word-break: break-word;
+}
+
+.summary-warnings {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--color-danger);
+  font-size: var(--font-size-sm);
 }
 </style>

@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { SequencingAnalysis } from '@/api'
 import PolyThresholdInputs from '@/components/sequencing/PolyThresholdInputs.vue'
-import type { PolyThresholds } from '@/utils/polyThresholds'
+import { formatPolyThresholds, type PolyThresholds } from '@/utils/polyThresholds'
 
 const props = defineProps<{
   analysis: SequencingAnalysis
@@ -44,6 +45,20 @@ function scopeMatchesVerdict(value: string): boolean {
   const el = sc.elements ?? []
   return value === '全质粒' ? el.length === 0 : el.includes(value)
 }
+
+// U-X28：当前命中的预设，其判定依据从 title 提升为可见文字
+const activePresetReason = computed(
+  () => props.effectiveScopePresets.find((p) => scopeMatchesVerdict(p.value))?.reason || '',
+)
+
+// U-X29：已声明范围但没有 preset 按钮处于高亮时，如实说明是自定义范围（只读提示，
+// 不改动 scopeMatchesVerdict 与任何按钮高亮口径）
+const customScopeNote = computed(() => {
+  const sc = props.analysis.verdict?.scope
+  if (!sc?.declared || sc.source === 'measured') return ''
+  if (props.effectiveScopePresets.some((p) => scopeMatchesVerdict(p.value))) return ''
+  return [...(sc.elements ?? []), ...(sc.ranges ?? []).map(([a, b]) => `${a}-${b}`)].join('、')
+})
 </script>
 
 <template>
@@ -87,6 +102,13 @@ function scopeMatchesVerdict(value: string): boolean {
             @click="emit('apply-scope', p.value)"
           >{{ p.label }}</button>
         </div>
+        <span v-if="!analysis.verdict.scope?.declared" class="scope-bar-reason">
+          结论只对已测区段负责，范围外未评估
+        </span>
+        <span v-else-if="activePresetReason" class="scope-bar-reason">{{ activePresetReason }}</span>
+        <span v-if="customScopeNote" class="scope-bar-reason">
+          当前范围：自定义（{{ customScopeNote }}）
+        </span>
         <span v-if="analysis.verdict.scope?.declared && analysis.verdict.scope.remembered" class="scope-bar-note">
           已记忆
           <button
@@ -98,18 +120,13 @@ function scopeMatchesVerdict(value: string): boolean {
           >清除</button>
         </span>
         <span v-if="scopeBusy" class="stage-note">重算中…</span>
-        <span v-else-if="scopeBarError" class="error-msg">{{ scopeBarError }}</span>
+        <span v-else-if="scopeBarError" class="error-msg" role="alert">{{ scopeBarError }}</span>
       </div>
 
       <details v-if="analysis.verdict && analysis.analysis_id" class="poly-th-result">
         <summary>
           poly 阈值
-          <template v-if="analysis.verdict.poly_thresholds">（{{
-            [
-              analysis.verdict.poly_thresholds.count_enabled ? `≥${analysis.verdict.poly_thresholds.count}` : '',
-              analysis.verdict.poly_thresholds.pct_enabled ? `≥${analysis.verdict.poly_thresholds.pct}%` : '',
-            ].filter(Boolean).join('/') || '关'
-          }}）</template>
+          <template v-if="analysis.verdict.poly_thresholds">（{{ formatPolyThresholds(analysis.verdict.poly_thresholds) }}）</template>
         </summary>
         <div class="poly-th-pop">
           <PolyThresholdInputs
@@ -118,7 +135,7 @@ function scopeMatchesVerdict(value: string): boolean {
             :applied="analysis.verdict.poly_thresholds ?? null"
             @rejudge="(t) => emit('poly-rejudge', t)"
           />
-          <p v-if="polyError" class="error-msg">{{ polyError }}</p>
+          <p v-if="polyError" class="error-msg" role="alert">{{ polyError }}</p>
         </div>
       </details>
 
@@ -133,7 +150,7 @@ function scopeMatchesVerdict(value: string): boolean {
           title="下载单样品完整 Markdown 证据包（含异常位点峰图矢量图与逐 read 判定表）"
           @click="emit('export-evidence-md')"
         >{{ evidenceDownloading ? '生成中…' : '证据包 MD' }}</button>
-        <span v-if="consensusError" class="error-msg">{{ consensusError }}</span>
+        <span v-if="consensusError" class="error-msg" role="alert">{{ consensusError }}</span>
       </div>
     </div>
   </div>
@@ -229,6 +246,7 @@ function scopeMatchesVerdict(value: string): boolean {
 }
 .scope-seg-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .scope-bar-note { font-size: var(--font-size-xs); color: var(--color-text-muted); display: inline-flex; align-items: center; gap: var(--space-1); }
+.scope-bar-reason { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
 .scope-btn.sm { padding: var(--space-1) var(--space-2); border-radius: var(--radius-xs); font-size: var(--font-size-2xs); }
 .poly-th-result { position: relative; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
 .poly-th-result summary {

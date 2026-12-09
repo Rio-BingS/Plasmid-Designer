@@ -64,7 +64,7 @@ describe('UI 阶段 1 回归锁', () => {
 
   it('核心可点击卡片使用原生按钮或显式入口', () => {
     const insertSource = read('components/design/DesignSequenceAndVectorSection.vue')
-    const cloningSource = read('components/design/DesignCloningAndOptimizationSection.vue')
+    const cloningSource = read('components/design/DesignCloningStrategySection.vue')
     const batchProgress = read('components/batch/BatchProgressSection.vue')
     const vectors = read('views/VectorsView.vue')
     expect(insertSource.match(/<button\s+type="button"\s+class="method-card"/g)).toHaveLength(2)

@@ -21,6 +21,12 @@ const mapLoading = ref(false)
 const mapError = ref('')
 const loading = ref(true)
 const error = ref('')
+// 下载失败的就近提示（替代阻塞式 alert），与图谱错误同一呈现方式
+const downloadError = ref('')
+// U-X22：从批量结果进入时只做纯导航返回，不携带、不恢复任何任务状态。
+// 读 router.currentRoute 而非 useRoute()：现有单测会在「无 router 插件 / 只 mock useRouter」
+// 的条件下挂载本页，缺 useRoute 导出的模块 mock 会直接抛错；这里全程可选链，两种环境都安全。
+const fromBatch = computed(() => router?.currentRoute?.value?.query?.from === 'batch')
 
 /**
  * 插入片段落在哪条链：后端按酶切粘端算出来的物理结果，不是排布偏好。
@@ -96,18 +102,20 @@ async function fetchResult() {
 }
 
 async function handleDownloadGenbank() {
+  downloadError.value = ''
   try {
     await downloadGenbank(props.designId)
   } catch (e: any) {
-    alert('下载失败: ' + apiError(e))
+    downloadError.value = '下载失败: ' + apiError(e)
   }
 }
 
 async function handleDownloadPrimers() {
+  downloadError.value = ''
   try {
     await downloadPrimers(props.designId)
   } catch (e: any) {
-    alert('下载失败: ' + apiError(e))
+    downloadError.value = '下载失败: ' + apiError(e)
   }
 }
 
@@ -160,18 +168,16 @@ function formatSequence(seq: string): string {
   return lines.join('\n')
 }
 
-async function copySequence() {
-  if (!result.value?.optimized_sequence) return
-  try {
-    await navigator.clipboard.writeText(result.value.optimized_sequence)
-  } catch {
-    const textarea = document.createElement('textarea')
-    textarea.value = result.value.optimized_sequence
-    document.body.appendChild(textarea)
-    textarea.select()
-    document.execCommand('copy')
-    document.body.removeChild(textarea)
-  }
+// ===== 序列复制 =====
+// 复制内容仍是 optimized_sequence（口径不变），只是复用 copyText 的兜底并补上成功反馈
+const copiedSeq = ref(false)
+
+function copySequence() {
+  const seq = result.value?.optimized_sequence
+  if (!seq) return
+  copyText(seq)
+  copiedSeq.value = true
+  setTimeout(() => { if (copiedSeq.value) copiedSeq.value = false }, 1200)
 }
 
 async function fetchMapData() {
@@ -196,6 +202,23 @@ function goRedesign() {
   router.push('/design')
 }
 
+// U-X22：回到批量页只是导航，不在批量页自动恢复/轮询任务（属非 UI 事项）
+function goBackToBatch() {
+  router.push('/batch')
+}
+
+// U-X19：页内分区跳转。用 button + scrollIntoView，不写 URL hash（router 未配 scrollBehavior）
+function scrollToSection(id: string) {
+  const el = document.getElementById(id)
+  if (!el) return
+  const reduceMotion =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
+  // 让读屏/键盘焦点跟随到目标分区（目标带 tabindex="-1"）
+  if (typeof el.focus === 'function') el.focus({ preventScroll: true })
+}
+
 // 路由参数变化时组件会被复用（如批量结果页内跳转另一 design），必须重载
 watch(() => props.designId, () => {
   if (pollInterval) { clearInterval(pollInterval); pollInterval = null }
@@ -203,6 +226,8 @@ watch(() => props.designId, () => {
   showMap.value = false
   mapDoc.value = null
   mapError.value = ''
+  downloadError.value = ''
+  copiedSeq.value = false
   loading.value = true
   fetchResult()
 })
@@ -253,14 +278,28 @@ onUnmounted(() => {
 
       <!-- 完成态主操作置于首屏：下载、图谱与测序验证不再埋在长页面底部 -->
       <div v-if="result.status === 'completed'" class="result-actions" role="group" aria-label="设计结果主要操作">
+        <button v-if="fromBatch" class="btn btn-ghost" @click="goBackToBatch">← 返回批量任务</button>
         <button class="btn btn-primary" @click="handleDownloadGenbank">下载 GenBank 文件</button>
         <button class="btn btn-secondary" @click="handleDownloadPrimers">下载引物订单表</button>
         <button v-if="!showMap" class="btn btn-secondary" :disabled="mapLoading" @click="fetchMapData">
           {{ mapLoading ? '加载中…' : '查看质粒图谱' }}
         </button>
         <button class="btn btn-secondary" @click="goToSequencing">前往测序验证</button>
+        <button class="btn btn-secondary" @click="goAnalyze">分析插入序列</button>
+        <button class="btn btn-secondary" @click="goRedesign">新建设计</button>
         <p v-if="mapError" class="map-error" role="alert">{{ mapError }}</p>
+        <p v-if="downloadError" class="map-error" role="alert">{{ downloadError }}</p>
       </div>
+
+      <!-- 分区导航：长结果页的页内跳转（button + scrollIntoView，不改 URL hash） -->
+      <nav v-if="result.status === 'completed'" class="section-nav" aria-label="结果分区">
+        <button type="button" class="btn btn-ghost btn-small" @click="scrollToSection('result-overview')">概览</button>
+        <button v-if="result.optimized_sequence || result.input_sequence" type="button" class="btn btn-ghost btn-small" @click="scrollToSection('result-sequence')">序列</button>
+        <button type="button" class="btn btn-ghost btn-small" @click="scrollToSection('result-primers')">{{ isGeneSynthesis ? '寡核苷酸' : '引物' }}</button>
+        <button type="button" class="btn btn-ghost btn-small" @click="scrollToSection('result-validation')">验证</button>
+        <button v-if="result.clone_protocol" type="button" class="btn btn-ghost btn-small" @click="scrollToSection('result-protocol')">克隆方案</button>
+        <button v-if="showMap && mapDoc" type="button" class="btn btn-ghost btn-small" @click="scrollToSection('result-map')">图谱</button>
+      </nav>
       
       <!-- 加载中状态 -->
       <div v-if="result.status === 'pending' || result.status === 'running'" class="loading-state">
@@ -269,11 +308,16 @@ onUnmounted(() => {
       </div>
       
       <!-- 失败状态 -->
-      <div v-else-if="result.status === 'failed'" class="failed-state">
+      <div v-else-if="result.status === 'failed'" class="failed-state alert">
         <h3>错误信息</h3>
         <ul>
           <li v-for="err in result.errors" :key="err">{{ err }}</li>
         </ul>
+        <!-- 失败态必须给出路：单条设计回到表单（草稿仍在）；批量项只回批量页，不承诺参数已恢复 -->
+        <div class="failed-actions">
+          <button v-if="!fromBatch" class="btn btn-primary" @click="goRedesign">返回修改</button>
+          <button v-else class="btn btn-primary" @click="goBackToBatch">返回批量任务</button>
+        </div>
       </div>
       
       <!-- 完成状态 -->
@@ -285,7 +329,7 @@ onUnmounted(() => {
         </div>
 
         <!-- 优化结果 -->
-        <div class="result-section">
+        <div id="result-overview" tabindex="-1" class="result-section">
           <h2>优化结果</h2>
           <div class="metrics-grid">
             <div class="metric-card">
@@ -316,11 +360,13 @@ onUnmounted(() => {
         </div>
         
             <!-- 序列显示 -->
-        <div v-if="result.optimized_sequence || result.input_sequence" class="result-section">
+        <div v-if="result.optimized_sequence || result.input_sequence" id="result-sequence" tabindex="-1" class="result-section">
           <h2>优化后序列</h2>
       <div class="sequence-toolbar">
         <span class="seq-length">{{ (result.optimized_sequence || result.input_sequence).length }} bp</span>
-        <button class="btn btn-secondary btn-small" @click="copySequence">复制序列</button>
+        <button class="btn btn-secondary btn-small" aria-live="polite" @click="copySequence">
+          {{ copiedSeq ? '✓ 已复制' : '复制序列' }}
+        </button>
       </div>
       <p v-if="result.start_codon_removed" class="seq-trim-note">
         ℹ️ 此处是<b>完整 CDS</b> 的优化序列（与输入蛋白一一对应）。构建体的起始密码子由
@@ -332,12 +378,6 @@ onUnmounted(() => {
       </div>
         </div>
         
-        <!-- 质粒图谱 -->
-      <div v-if="showMap && mapDoc" class="result-section">
-        <h2>质粒图谱</h2>
-        <MapViewer :doc="mapDoc" />
-      </div>
-
       <!-- Sanger 测序验证（独立模块） -->
       <div v-if="result.status === 'completed'" class="result-section sequencing-entry">
         <div>
@@ -348,7 +388,7 @@ onUnmounted(() => {
       </div>
 
       <!-- 引物信息 -->
-      <div class="result-section">
+      <div id="result-primers" tabindex="-1" class="result-section">
         <h2 v-if="isGeneSynthesis">寡核苷酸设计</h2>
         <h2 v-else>引物设计</h2>
 
@@ -398,7 +438,7 @@ onUnmounted(() => {
         </div>
       </div>
         <!-- 验证结果 -->
-        <div class="result-section">
+        <div id="result-validation" tabindex="-1" class="result-section">
           <h2>验证结果</h2>
           <div class="validation-status" :class="{ passed: result.validation_passed }">
             <span v-if="result.validation_passed">✅ 验证通过</span>
@@ -422,25 +462,21 @@ onUnmounted(() => {
         </div>
         
         <!-- 克隆实验方案 -->
-      <div v-if="result.clone_protocol" class="result-section">
+      <div v-if="result.clone_protocol" id="result-protocol" tabindex="-1" class="result-section">
         <h2>克隆实验方案</h2>
         <div class="protocol-content">
           <pre>{{ result.clone_protocol }}</pre>
         </div>
       </div>
 
-      <!-- 下载按钮 -->
-        <div class="download-section">
-          <h2>更多操作</h2>
-          <div class="download-buttons">
-            <button @click="goAnalyze" class="btn btn-secondary">
-              🔍 分析插入序列
-            </button>
-            <button @click="goRedesign" class="btn btn-secondary">
-              🔄 新建设计
-            </button>
-          </div>
-        </div>
+      <!-- 质粒图谱：放在长页面末尾，加载中先占位，异步插入不再推挤上面的引物/验证区 -->
+      <div v-if="mapLoading" class="result-section map-section map-placeholder" role="status">
+        <p>图谱加载中…</p>
+      </div>
+      <div v-if="showMap && mapDoc" id="result-map" tabindex="-1" class="result-section map-section">
+        <h2>质粒图谱</h2>
+        <MapViewer :doc="mapDoc" />
+      </div>
       </div>
     </div>
   </div>
@@ -754,22 +790,39 @@ onUnmounted(() => {
   margin: 0;
 }
 
-.download-section {
-  padding: var(--space-6);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-card);
-  box-shadow: var(--shadow-sm);
-}
-
-.download-section h2 {
-  margin-bottom: var(--space-4);
-  font-size: var(--font-size-lg);
-}
-
-.download-buttons {
+/* 分区导航：次要权重的小按钮，不与顶部主操作争焦点 */
+.section-nav {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-4);
+  gap: var(--space-2);
+  margin-bottom: var(--space-6);
+}
+
+/* 页内跳转落点留出余量，标题不被上边缘贴住 */
+[id^="result-"] {
+  scroll-margin-top: var(--space-6);
+}
+
+/* 图谱区：加载中先占位，异步插入不推挤上方内容 */
+.map-section {
+  min-height: 12rem;
+}
+
+.map-placeholder {
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+.map-placeholder p {
+  margin: 0;
+}
+
+/* 失败态的出路：按钮与错误列表留出间距 */
+.failed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
 }
 
 .protocol-content {
@@ -790,11 +843,6 @@ onUnmounted(() => {
   max-width: 12.5rem;
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
-}
-
-.map-toggle-section {
-  padding: var(--space-4);
-  text-align: center;
 }
 
 .map-error {
