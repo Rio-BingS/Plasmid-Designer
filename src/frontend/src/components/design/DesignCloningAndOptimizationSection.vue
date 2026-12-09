@@ -64,32 +64,38 @@ const excludeEnzymes = defineModel<string[]>('excludeEnzymes', { required: true 
     </div>
 
     <div class="method-cards">
-      <div
+      <button
+        type="button"
         class="method-card"
         :class="{ active: cloningMethod === 'gibson' }"
+        :aria-pressed="cloningMethod === 'gibson'"
         @click="cloningMethod = 'gibson'"
       >
         <h3>Gibson Assembly</h3>
         <p>无疤痕连接，适合多片段组装</p>
-      </div>
+      </button>
 
-      <div
+      <button
+        type="button"
         class="method-card"
         :class="{ active: cloningMethod === 'golden_gate' }"
+        :aria-pressed="cloningMethod === 'golden_gate'"
         @click="cloningMethod = 'golden_gate'"
       >
         <h3>Golden Gate</h3>
         <p>标准化克隆，适合高通量</p>
-      </div>
+      </button>
 
-      <div
+      <button
+        type="button"
         class="method-card"
         :class="{ active: cloningMethod === 'restriction' }"
+        :aria-pressed="cloningMethod === 'restriction'"
         @click="cloningMethod = 'restriction'"
       >
         <h3>限制性酶切</h3>
         <p>传统双酶切，定向克隆</p>
-      </div>
+      </button>
     </div>
 
     <!-- Gibson 参数 -->
@@ -377,7 +383,12 @@ const excludeEnzymes = defineModel<string[]>('excludeEnzymes', { required: true 
 }
 
 .method-card {
+  width: 100%;
   padding: 1rem;
+  background: white;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   border: 2px solid var(--border-color);
   border-radius: 0.5rem;
   cursor: pointer;

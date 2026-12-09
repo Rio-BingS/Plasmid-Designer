@@ -547,7 +547,9 @@ defineExpose({ store, view, undo })
           <li v-if="!featureRows.length" class="mv-muted mv-empty">没有特征注释</li>
           <li v-for="r in featureRows" :key="r.f.id"
               :class="['mv-row', { selected: store.selectedFeatureId.value === r.f.id, hidden: r.hidden }]"
-              @click="store.selectFeature(r.f.id)" @mouseenter="store.hover.value = null">
+              role="button" tabindex="0" :aria-label="`选择特征 ${r.f.name}`"
+              @click="store.selectFeature(r.f.id)" @mouseenter="store.hover.value = null"
+              @keydown.enter.prevent="store.selectFeature(r.f.id)" @keydown.space.prevent="store.selectFeature(r.f.id)">
             <i class="mv-swatch" :style="{ background: r.color }"></i>
             <span class="mv-name" :title="r.f.notes || r.f.name">{{ r.f.name }}<small v-if="r.f.source === 'auto'" class="mv-auto">自动</small></span>
             <span class="mv-meta">{{ FEATURE_TYPE_LABELS[r.f.type] ?? r.f.type }} · {{ r.f.start }}..{{ r.f.end }} · {{ r.len }} bp {{ r.f.strand === -1 ? '←' : r.f.strand === 1 ? '→' : '' }}</span>
@@ -566,7 +568,9 @@ defineExpose({ store, view, undo })
           </div>
           <ul class="mv-list mv-enzyme-list">
             <li v-if="!enzymeRows.length" class="mv-muted mv-empty">没有符合条件的酶<template v-if="supplierEmptyHint">（所选厂商在当前酶组中没有切点；可换「全部商品酶」酶组）</template></li>
-            <li v-for="r in enzymeRows" :key="r.e.name" :class="['mv-row', { hidden: r.hidden }]" @click="selectEnzyme(r.e.name)">
+            <li v-for="r in enzymeRows" :key="r.e.name" :class="['mv-row', { hidden: r.hidden }]"
+                role="button" tabindex="0" :aria-label="`选择酶 ${r.e.name}`"
+                @click="selectEnzyme(r.e.name)" @keydown.enter.prevent="selectEnzyme(r.e.name)" @keydown.space.prevent="selectEnzyme(r.e.name)">
               <span class="mv-name" :style="{ color: r.style.color, fontWeight: r.style.weight }">{{ r.e.name }}</span>
               <span class="mv-meta">{{ r.e.recognition }} · {{ r.e.cut_count }} 切点 · {{ r.sites }}<b v-if="r.blocked" class="mv-blocked-badge" :title="`${r.blocked} 个位点被 dam/dcm 甲基化阻断`"> · {{ r.blocked }} 阻断</b><b v-if="r.truncated" class="mv-truncated-badge" :title="`切点过多，只返回了 ${r.e.sites.length} 个位点明细（图上只画这些），不能用于消化模拟`"> · 明细不全</b></span>
               <button type="button" class="mv-eye" :title="r.hidden ? '显示' : '隐藏'" :aria-label="r.hidden ? `显示 ${r.e.name}` : `隐藏 ${r.e.name}`"

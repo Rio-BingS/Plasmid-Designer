@@ -76,13 +76,15 @@ function posText(item: ReviewQueueItem): string {
 
 <template>
   <div class="rq-card" v-if="queue.length || reviewedCount">
-    <div class="rq-head" @click="expanded = !expanded">
+    <div class="rq-head">
       <h4 class="section-title">
         复核队列
         <span class="rq-count">{{ queue.length }} 项待复核</span>
         <span v-if="reviewedCount" class="rq-reviewed">已人工确认 {{ reviewedCount }} 处</span>
       </h4>
-      <button class="rq-fold" type="button">{{ expanded ? '收起' : '展开' }}</button>
+      <button class="rq-fold" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+        {{ expanded ? '收起' : '展开' }}
+      </button>
     </div>
     <p class="rq-note" v-if="queue.length">
       引物够不到的缺口（需加引物）不入队列，见覆盖缺口标注；确认前请核对峰图证据
@@ -122,7 +124,7 @@ function posText(item: ReviewQueueItem): string {
 <style scoped>
 .rq-card { flex: 0 0 auto; background: #fff; border: 1px solid #E2E8F0; border-radius: 10px; overflow: hidden; margin-top: 0; }
 .rq-head {
-  display: flex; align-items: center; justify-content: space-between; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between;
   padding: 0.5rem 0.85rem; background: #F8FAFC; border-bottom: 1px solid #E2E8F0;
 }
 .rq-head .section-title { font-size: 0.85rem; font-weight: 700; color: #0F172A; margin: 0; }

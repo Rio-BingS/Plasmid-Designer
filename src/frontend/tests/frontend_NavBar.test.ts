@@ -70,6 +70,41 @@ describe('NavBar', () => {
     expect(links[6].text()).toContain('序列工具')
   })
 
+  it('窄屏导航按钮可展开并在 Esc 后收起', async () => {
+    const wrapper = mount(NavBar, {
+      global: { plugins: [router], stubs: { AuthModal: true } }
+    })
+    await router.isReady()
+    await flushPromises()
+
+    const toggle = wrapper.find('.nav-toggle')
+    expect(toggle.attributes('aria-controls')).toBe('primary-navigation')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('#primary-navigation').classes()).not.toContain('nav-links--open')
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('#primary-navigation').classes()).toContain('nav-links--open')
+
+    await wrapper.find('.navbar').trigger('keydown.esc')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('#primary-navigation').classes()).not.toContain('nav-links--open')
+  })
+
+  it('点击导航入口后收起窄屏菜单', async () => {
+    const wrapper = mount(NavBar, {
+      global: { plugins: [router], stubs: { AuthModal: true } }
+    })
+    await router.isReady()
+    await flushPromises()
+
+    await wrapper.find('.nav-toggle').trigger('click')
+    expect(wrapper.find('#primary-navigation').classes()).toContain('nav-links--open')
+
+    await wrapper.findAll('.nav-link')[1].trigger('click')
+    expect(wrapper.find('#primary-navigation').classes()).not.toContain('nav-links--open')
+  })
+
   it('图谱入口按 map 功能开关显示', async () => {
     vi.mocked(api.getSiteConfig).mockResolvedValueOnce({
       registration_open: true, email_verification_required: false, tier: 'anonymous',

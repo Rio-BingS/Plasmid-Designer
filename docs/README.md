@@ -14,6 +14,8 @@
 | [ALGORITHM_ROADMAP.md](ALGORITHM_ROADMAP.md) | 密码子优化与合成 oligo 算法：已实现清单 + 暂缓项（短期不做） | 改动 `core/codon_optimizer.py` / `core/primer_designer.py` 前 |
 | [SANGER_ALGORITHM_REPORT.md](SANGER_ALGORITHM_REPORT.md) | Sanger 测序分析：分阶段流水线架构（S0–S7）、能力与不足、二期口径变化、环境变量开关表 | 改动 `core/sanger/` 前；想知道「哪个阶段管什么、某个开关做什么」时 |
 | [SANGER_CALIBRATION.md](SANGER_CALIBRATION.md) | Sanger 判读校准：基准集指标、p_real ROC 形态、T11/T15 拟合结论与复验方式 | 调整 Sanger 评分/双峰参数或复核判定阈值前 |
+| [UI_IMPROVEMENT_PLAN.md](UI_IMPROVEMENT_PLAN.md) | 前端 UI 改善计划：现有缺陷、视觉系统、响应式、交互层级、可访问性、科研可视化与验收标准 | 规划或实施前端视觉与交互改善前 |
+| [NON_UI_BACKLOG.md](NON_UI_BACKLOG.md) | 非 UI 工程 Backlog：功能正确性、状态恢复、接口契约、安全、性能、前端架构与测试基础设施 | 处理 UI 审计中剥离出的功能与工程问题时 |
 
 ## 其他位置的文档
 

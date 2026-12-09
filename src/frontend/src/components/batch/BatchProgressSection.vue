@@ -51,9 +51,10 @@ const progressColor = computed(() => {
     <div v-if="progress.results?.length" class="results-list">
       <h3>已完成</h3>
       <div class="result-cards">
-        <div
+        <button
           v-for="result in progress.results"
           :key="result.design_id"
+          type="button"
           class="result-card"
           @click="emit('view-result', result.design_id)"
         >
@@ -71,7 +72,7 @@ const progressColor = computed(() => {
             <span v-if="result.gc_content">GC: {{ result.gc_content.toFixed(1) }}%</span>
             <span v-if="result.primer_count">引物: {{ result.primer_count }}</span>
           </div>
-        </div>
+        </button>
       </div>
     </div>
 
@@ -171,7 +172,11 @@ const progressColor = computed(() => {
 }
 
 .result-card {
+  width: 100%;
   background: white;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   border: 1px solid #e5e7eb;
   border-radius: 0.5rem;
   padding: 0.75rem;

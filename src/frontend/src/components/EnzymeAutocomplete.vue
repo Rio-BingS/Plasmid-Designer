@@ -211,11 +211,12 @@ function highlightMatch(name: string): { pre: string; hit: string; post: string 
   flex: 1;
   min-width: 5rem;
   border: none;
-  outline: none;
   font-size: 0.875rem;
   padding: 0.25rem 0.15rem;
   background: transparent;
 }
+
+.es-input:focus:not(:focus-visible) { outline: none; }
 
 .es-chip {
   display: inline-flex;

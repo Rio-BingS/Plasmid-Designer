@@ -117,7 +117,9 @@ function selectFragment(f: DigestFragment) {
           </g>
         </svg>
         <ol class="dg-frags">
-          <li v-for="(f, i) in fragments" :key="`${f.start}-${f.end}-${i}`" class="dg-frag" @click="selectFragment(f)">
+          <li v-for="(f, i) in fragments" :key="`${f.start}-${f.end}-${i}`" class="dg-frag"
+              role="button" tabindex="0" :aria-label="`选择 ${f.length.toLocaleString()} bp 片段`"
+              @click="selectFragment(f)" @keydown.enter.prevent="selectFragment(f)" @keydown.space.prevent="selectFragment(f)">
             <b>{{ i + 1 }}. {{ f.length.toLocaleString() }} bp</b>
             <span class="dg-muted">{{ result.uncut ? '环状' : `${f.start.toLocaleString()}..${f.end.toLocaleString()}${f.wraps ? '（跨原点）' : ''}` }}</span>
             <span v-if="!result.uncut" class="dg-muted dg-ends">{{ ends(f) }}</span>

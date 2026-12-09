@@ -185,6 +185,8 @@ const error = ref('')
 const batchReport = ref<any>(null)
 const recentBatches = ref<MergedBatchHistoryEntry[]>([])
 const deletingBatchId = ref('')
+const confirmDeleteId = ref('')
+const showFormAfterSubmit = ref(false)
 const vectorPool = ref<DesignVectorPayload[]>([])
 
 const isArmsMode = computed(() =>
@@ -201,6 +203,7 @@ const MAX_POLL_FAILURES = 5
 async function startPolling(id: string) {
   stopPolling()
   batchId.value = id
+  showFormAfterSubmit.value = false
   pollFailures = 0
   const poll = async () => {
     try {
@@ -395,6 +398,16 @@ async function resumeBatch(entry: MergedBatchHistoryEntry) {
   await startPolling(entry.batchId)
 }
 
+async function requestDeleteHistory(entry: MergedBatchHistoryEntry) {
+  // 第一次点击只进入确认态；再次点击才真正删除。
+  if (confirmDeleteId.value !== entry.batchId) {
+    confirmDeleteId.value = entry.batchId
+    return
+  }
+  confirmDeleteId.value = ''
+  await handleDeleteHistory(entry)
+}
+
 async function handleDeleteHistory(entry: MergedBatchHistoryEntry) {
   deletingBatchId.value = entry.batchId
   error.value = ''
@@ -413,6 +426,7 @@ async function handleDeleteHistory(entry: MergedBatchHistoryEntry) {
     }
   } finally {
     deletingBatchId.value = ''
+    if (confirmDeleteId.value === entry.batchId) confirmDeleteId.value = ''
   }
 }
 
@@ -471,6 +485,7 @@ function resetBatch() {
   progress.value = null
   batchReport.value = null
   isSubmitting.value = false
+  showFormAfterSubmit.value = false
   error.value = ''
   void refreshRecentBatches()
 }
@@ -485,7 +500,7 @@ onUnmounted(() => {
     <h1>批量设计</h1>
     <p class="subtitle">一次提交多个序列，批量生成质粒构建方案与引物订购表</p>
 
-    <div class="mode-section">
+    <div v-show="!batchId || showFormAfterSubmit" class="mode-section">
       <div class="mode-toggle">
         <button type="button" class="mode-btn" :class="{ active: designMode === 'simple' }"
                 @click="setDesignMode('simple')">简单批量</button>
@@ -503,6 +518,25 @@ onUnmounted(() => {
     </div>
 
     <div class="batch-form">
+      <div v-if="batchId" class="active-batch-toolbar">
+        <span>批量任务 {{ batchId }} 正在处理或已完成</span>
+        <button type="button" class="btn btn-secondary btn-small" @click="showFormAfterSubmit = !showFormAfterSubmit">
+          {{ showFormAfterSubmit ? '收起表单' : '展开表单' }}
+        </button>
+      </div>
+
+      <BatchProgressSection
+        v-if="progress"
+        :progress="progress"
+        :batch-report="batchReport"
+        @view-result="viewResult"
+        @download-primers="handleDownloadPrimers"
+        @download-batch="handleDownloadBatch"
+        @reset="resetBatch"
+        @go-home="router.push('/')"
+      />
+
+      <div v-show="!batchId || showFormAfterSubmit" class="batch-form-fields">
       <BatchVectorPoolSection
         v-if="designMode === 'complex'"
         v-model="vectorPool"
@@ -565,17 +599,7 @@ onUnmounted(() => {
           {{ isSubmitting ? '提交中...' : `开始批量设计 (${sequenceCount} 个序列)` }}
         </button>
       </div>
-
-      <BatchProgressSection
-        v-if="progress"
-        :progress="progress"
-        :batch-report="batchReport"
-        @view-result="viewResult"
-        @download-primers="handleDownloadPrimers"
-        @download-batch="handleDownloadBatch"
-        @reset="resetBatch"
-        @go-home="router.push('/')"
-      />
+      </div>
 
       <div v-if="!batchId && recentBatches.length" class="form-section">
         <h2>最近任务</h2>
@@ -604,9 +628,13 @@ onUnmounted(() => {
               type="button"
               class="btn btn-small btn-danger-outline"
               :disabled="deletingBatchId === entry.batchId"
-              @click="handleDeleteHistory(entry)"
+              :aria-pressed="confirmDeleteId === entry.batchId"
+              @click="requestDeleteHistory(entry)"
+              @blur="confirmDeleteId = ''"
             >
-              {{ deletingBatchId === entry.batchId ? '删除中...' : '删除' }}
+              {{ deletingBatchId === entry.batchId
+                ? '删除中...'
+                : confirmDeleteId === entry.batchId ? '再次点击确认删除' : '删除' }}
             </button>
           </div>
         </div>
@@ -631,10 +659,25 @@ h1 {
   margin-bottom: 2rem;
 }
 
-.batch-form {
+.batch-form,
+.batch-form-fields {
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
+}
+
+.active-batch-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: 0.75rem;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 0.875rem;
 }
 
 .form-section {

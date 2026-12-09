@@ -260,7 +260,9 @@ function formatTime(iso: string): string {
       </div>
       <p v-if="historyLoading" class="hint">加载中…</p>
       <p v-else-if="!history.length" class="hint">暂无分析记录（分析结果会持久保存，可随时回看）</p>
-      <table v-else class="history-table">
+      <!-- U-L13/U-D06：历史宽表统一放进横向滚动容器（键盘可聚焦滚动）；选择器 .history-table 不变 -->
+      <div v-else class="history-table-scroll table-scroll" tabindex="0" role="region" aria-label="历史分析记录表">
+      <table class="history-table">
         <thead>
           <tr>
             <th class="col-check">
@@ -292,7 +294,14 @@ function formatTime(iso: string): string {
             <td>
               <span :class="h.variant_count ? 'var-badge bad' : 'var-badge ok'">{{ h.variant_count }}</span>
             </td>
-            <td class="conclusion-cell">{{ h.conclusion }}</td>
+            <!-- U-X26：结论不再只截断显示——可展开查看全文（键盘可达，触屏可用） -->
+            <td class="conclusion-cell">
+              <details v-if="h.conclusion" class="conclusion-fold">
+                <summary class="conclusion-summary" :title="h.conclusion">{{ h.conclusion }}</summary>
+                <p class="conclusion-full">{{ h.conclusion }}</p>
+              </details>
+              <span v-else class="conclusion-empty">—</span>
+            </td>
             <td>
               <button class="mini-btn" @click="viewHistory(h.analysis_id)">查看</button>
               <button class="mini-btn danger" @click="removeHistory(h.analysis_id)">删除</button>
@@ -300,6 +309,7 @@ function formatTime(iso: string): string {
           </tr>
         </tbody>
       </table>
+      </div>
     </div>
   </div>
 </template>
@@ -369,10 +379,41 @@ function formatTime(iso: string): string {
 .staging-hint { margin: 0 0 0.5rem; }
 .error-hint { color: #C0392B; margin: 0 0 0.5rem; }
 
-.history-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.history-table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.history-table-scroll:focus-visible {
+  outline: 2px solid var(--primary-color, #4E79C7);
+  outline-offset: 2px;
+}
+.history-table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 0.85rem; }
+.history-table th { white-space: nowrap; }
 .history-table th, .history-table td { padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--border-color, #EEE); text-align: left; }
 .history-table th { background: var(--bg-secondary, #F7F7F7); }
-.conclusion-cell { max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conclusion-cell { max-width: 320px; min-width: 180px; }
+.conclusion-fold { max-width: 320px; }
+.conclusion-summary {
+  max-width: 320px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  list-style-position: outside;
+}
+.conclusion-fold[open] .conclusion-summary { margin-bottom: 0.25rem; }
+.conclusion-full {
+  margin: 0;
+  padding-left: 0.6rem;
+  border-left: 2px solid var(--border-color, #E5E7EB);
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.5;
+  color: var(--text-secondary, #6b7280);
+}
+.conclusion-empty { color: #94A3B8; }
 .mono { font-family: Consolas, monospace; }
 
 .var-badge { display: inline-block; min-width: 1.6rem; text-align: center; padding: 1px 6px; border-radius: 999px; font-size: 0.75rem; }

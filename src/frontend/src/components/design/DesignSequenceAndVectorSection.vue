@@ -148,23 +148,27 @@ const adhocMode = computed<'upload' | 'online'>(() =>
     <h2>插入片段来源</h2>
 
     <div class="method-cards">
-      <div
+      <button
+        type="button"
         class="method-card"
         :class="{ active: insertSource === 'pcr' }"
+        :aria-pressed="insertSource === 'pcr'"
         @click="insertSource = 'pcr'"
       >
         <h3>PCR 引物设计</h3>
         <p>从模板扩增插入片段，引物带克隆末端</p>
-      </div>
+      </button>
 
-      <div
+      <button
+        type="button"
         class="method-card"
         :class="{ active: insertSource === 'gene_synthesis' }"
+        :aria-pressed="insertSource === 'gene_synthesis'"
         @click="insertSource = 'gene_synthesis'"
       >
         <h3>全基因合成</h3>
         <p>重叠寡核苷酸拼装目标基因</p>
-      </div>
+      </button>
     </div>
 
     <!-- 全基因合成参数 -->
@@ -249,7 +253,12 @@ const adhocMode = computed<'upload' | 'online'>(() =>
 }
 
 .method-card {
+  width: 100%;
   padding: 1rem;
+  background: white;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   border: 2px solid var(--border-color);
   border-radius: 0.5rem;
   cursor: pointer;

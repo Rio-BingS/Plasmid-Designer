@@ -303,7 +303,7 @@ async function handleExport() {
         <span v-for="u in restrictionResult.unique_sites" :key="u" class="unique-chip">{{ u }}</span>
       </div>
 
-      <div v-if="restrictionResult.sites?.length">
+      <div v-if="restrictionResult.sites?.length" class="table-scroll" tabindex="0" role="region" aria-label="限制性位点表">
         <table class="data-table">
           <thead>
             <tr><th>酶</th><th>识别序列</th><th>位置</th><th>末端</th></tr>
@@ -346,7 +346,7 @@ async function handleExport() {
           最多选择 {{ DIGEST_MAX_ENZYMES }} 个酶，请移除多余的酶
         </p>
 
-        <div v-if="digestResult?.fragments?.length" style="margin-top: 0.75rem; overflow-x: auto;">
+        <div v-if="digestResult?.fragments?.length" class="table-scroll table-scroll--spaced" tabindex="0" role="region" aria-label="酶切片段表">
           <table class="data-table">
             <thead>
               <tr><th>片段</th><th>起</th><th>止</th><th>大小 (bp)</th><th>切割酶</th></tr>
@@ -373,7 +373,7 @@ async function handleExport() {
       <p class="hint-text" style="margin-bottom: 0.75rem;">
         提示：ORF 数为 0 时可尝试调低最小长度（当前 {{ orfMinLength }} bp）
       </p>
-      <div v-if="orfResult.orfs?.length">
+      <div v-if="orfResult.orfs?.length" class="table-scroll" tabindex="0" role="region" aria-label="ORF 预测表">
         <table class="data-table">
           <thead>
             <tr><th>起始</th><th>终止</th><th>长度</th><th>起始密码子</th><th>终止密码子</th><th>方向</th><th>完整</th><th>蛋白序列</th></tr>
@@ -415,7 +415,7 @@ async function handleExport() {
           <span class="stat-label">GC 异常区域</span>
         </div>
       </div>
-      <div v-if="gcResult.distribution?.length" style="margin-top: 1rem; overflow-x: auto;">
+      <div v-if="gcResult.distribution?.length" class="table-scroll table-scroll--spaced" tabindex="0" role="region" aria-label="GC 分布表">
         <table class="data-table">
           <thead>
             <tr><th>窗口位置</th><th>GC 含量</th><th>状态</th></tr>
@@ -511,7 +511,20 @@ h2 { font-size: 1.25rem; margin-bottom: 1rem; }
 .stat-label { display: block; font-size: 0.75rem; color: var(--text-secondary); margin-top: 0.25rem; }
 .warnings { margin-top: 1rem; }
 .warning-item { padding: 0.5rem 0.75rem; background: #fef3c7; border-radius: 6px; font-size: 0.875rem; margin-bottom: 0.5rem; }
-.data-table { width: 100%; border-collapse: collapse; }
+/* U-L14/U-D06：所有宽表统一走 .table-scroll 容器（原来只有两张表带内联 overflow-x） */
+.table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.table-scroll--spaced { margin-top: 0.75rem; }
+.table-scroll:focus-visible {
+  outline: 2px solid var(--primary-color, #4E79C7);
+  outline-offset: 2px;
+}
+.data-table { width: 100%; min-width: 640px; border-collapse: collapse; }
+.table-scroll .data-table th { white-space: nowrap; }
 .data-table th, .data-table td { padding: 0.5rem 0.75rem; text-align: left; border-bottom: 1px solid var(--border-color); font-size: 0.875rem; }
 .data-table th { background: var(--bg-secondary); font-weight: 600; }
 .mono { font-family: monospace; }
@@ -530,6 +543,20 @@ h2 { font-size: 1.25rem; margin-bottom: 1rem; }
   color: #065f46;
   border-radius: 9999px;
   font-size: 0.75rem;
+}
+/* U-D03：.hint-text / .error-state 原本只有使用、没有有效定义 */
+.hint-text { color: var(--text-secondary, #6b7280); font-size: 0.85rem; line-height: 1.5; margin: 0.35rem 0 0; }
+.hint-text.warning-text { color: #b45309; }
+/* 表格单元格内的内联提示（跨原点）不占额外外边距 */
+.data-table .hint-text { margin: 0; display: inline; }
+.error-state {
+  padding: 0.75rem 1rem;
+  background: #fee2e2;
+  color: #991b1b;
+  border-radius: 8px;
+  margin-bottom: 1rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
 }
 .warning-text { color: #b45309; }
 .empty-text { color: var(--text-secondary); font-size: 0.875rem; }

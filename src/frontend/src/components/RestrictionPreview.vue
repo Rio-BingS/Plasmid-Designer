@@ -595,10 +595,13 @@ const markLayout = computed(() => {
   padding: 0.75rem 0.9rem 0.6rem;
   background: #fbfcfe;
   margin-top: 0.5rem;
+  /* 窄屏保持 SVG 最小可读宽度，溢出只在预览容器内滚动。 */
+  overflow-x: auto;
 }
 
 .rp-svg {
   width: 100%;
+  min-width: 720px;
   height: auto;
   display: block;
 }

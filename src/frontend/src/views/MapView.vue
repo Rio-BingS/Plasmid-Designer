@@ -473,7 +473,7 @@ h1 { font-size: 2rem; margin-bottom: 0.25rem; }
   border: 2px dashed var(--border-color); border-radius: 10px; padding: 2rem 1rem; text-align: center; cursor: pointer;
   background: var(--bg-secondary); transition: border-color 0.15s, background 0.15s;
 }
-.map-drop.dragging, .map-drop:hover, .map-drop:focus-visible { border-color: var(--primary-color); background: #eef2ff; outline: none; }
+.map-drop.dragging, .map-drop:hover, .map-drop:focus-visible { border-color: var(--primary-color); background: #eef2ff; }
 .map-file { display: none; }
 .map-drop-main { font-size: 1rem; }
 .map-drop-sub { margin-top: 0.35rem; color: var(--text-secondary); font-size: 0.85rem; }

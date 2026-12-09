@@ -10,6 +10,7 @@ const showAuthModal = ref(false)
 // user from store
 const user = ref<any>(null)  // will be set from authStore
 const showUserMenu = ref(false)
+const showMobileMenu = ref(false)
 
 onMounted(() => {
   authStore.initSession()
@@ -19,6 +20,11 @@ onMounted(() => {
 // Watch store changes
 watch(() => authStore.user, (newUser) => {
   user.value = newUser
+})
+
+// 路由变化后收起窄屏导航，避免菜单遮住新页面内容。
+watch(() => router.currentRoute.value.fullPath, () => {
+  showMobileMenu.value = false
 })
 
 // 会话中途失效：收起用户菜单；停留在仅管理员可见的页面时回首页
@@ -78,6 +84,11 @@ async function handleLogout() {
   router.push('/')
 }
 
+function closeMenus() {
+  showMobileMenu.value = false
+  showUserMenu.value = false
+}
+
 function goToBatch() {
   showUserMenu.value = false
   router.push('/batch')
@@ -85,14 +96,31 @@ function goToBatch() {
 </script>
 
 <template>
-  <nav class="navbar">
+  <nav class="navbar" @keydown.esc="closeMenus">
     <div class="nav-brand">
       <span class="logo">🧬</span>
       <RouterLink to="/" class="brand-text">Plasmid Designer</RouterLink>
     </div>
     
-    <div class="nav-links">
-      <RouterLink v-for="item in visibleNavItems" :key="item.to" :to="item.to" class="nav-link">
+    <button
+      class="nav-toggle"
+      type="button"
+      aria-label="打开或收起导航菜单"
+      aria-controls="primary-navigation"
+      :aria-expanded="showMobileMenu"
+      @click="showMobileMenu = !showMobileMenu"
+    >
+      <span aria-hidden="true">{{ showMobileMenu ? '✕' : '☰' }}</span>
+    </button>
+
+    <div id="primary-navigation" class="nav-links" :class="{ 'nav-links--open': showMobileMenu }">
+      <RouterLink
+        v-for="item in visibleNavItems"
+        :key="item.to"
+        :to="item.to"
+        class="nav-link"
+        @click="showMobileMenu = false"
+      >
         {{ item.label }}
       </RouterLink>
     </div>
@@ -106,7 +134,12 @@ function goToBatch() {
         aria-label="正在确认登录状态"
       ></span>
       <div v-else-if="user" class="user-section">
-        <button class="user-btn" @click="handleAuthClick">
+        <button
+          class="user-btn"
+          type="button"
+          :aria-expanded="showUserMenu"
+          @click="handleAuthClick"
+        >
           <span class="user-avatar">{{ user.username?.charAt(0).toUpperCase() || 'U' }}</span>
           <span class="user-name">{{ user.username }}</span>
         </button>
@@ -166,6 +199,25 @@ function goToBatch() {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  min-width: 0;
+}
+
+.nav-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 2.75rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: 0.5rem;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 1.25rem;
+}
+
+.nav-toggle:hover {
+  background: var(--bg-secondary);
 }
 
 .logo {
@@ -177,6 +229,7 @@ function goToBatch() {
   font-weight: 600;
   color: var(--primary-color);
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .nav-links {
@@ -188,6 +241,7 @@ function goToBatch() {
   color: var(--text-secondary);
   text-decoration: none;
   font-weight: 500;
+  white-space: nowrap;
   transition: color 0.2s;
 }
 
@@ -341,5 +395,87 @@ function goToBatch() {
 
 .logout-btn {
   color: #DC2626;
+}
+
+/* 窄屏：保留全部入口与门控结果，通过可访问按钮折叠。 */
+@media (max-width: 1180px) {
+  .navbar {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+  }
+
+  .nav-brand {
+    flex: 1 1 auto;
+  }
+
+  .brand-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .nav-toggle {
+    display: inline-flex;
+  }
+
+  .nav-user {
+    margin-left: 0;
+  }
+
+  .nav-links {
+    display: none;
+    order: 4;
+    flex: 0 0 100%;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-color);
+  }
+
+  .nav-links--open {
+    display: flex;
+  }
+
+  .nav-link {
+    display: block;
+    padding: 0.75rem;
+    border-radius: 0.5rem;
+  }
+
+  .nav-link:hover,
+  .nav-link.router-link-active {
+    background: var(--bg-secondary);
+  }
+
+  .session-expired {
+    top: calc(100% + 0.5rem);
+    right: 1rem;
+    left: 1rem;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 480px) {
+  .navbar {
+    gap: 0.5rem;
+    padding-inline: 0.75rem;
+  }
+
+  .brand-text {
+    font-size: 1rem;
+  }
+
+  .logo {
+    font-size: 1.25rem;
+  }
+
+  .user-name {
+    display: none;
+  }
+
+  .login-btn {
+    padding-inline: 0.75rem;
+    white-space: nowrap;
+  }
 }
 </style>

@@ -212,14 +212,18 @@ const {
       <button v-if="canImport" class="btn btn-primary" @click="showUploadModal = true">导入第一个载体</button>
     </div>
     <div v-else class="vectors-grid">
-      <div v-for="vector in vectors" :key="vector.id" class="vector-card" @click="viewVector(vector.id)">
+      <article v-for="vector in vectors" :key="vector.id" class="vector-card">
         <div class="card-header">
-          <h3>{{ vector.name }}</h3>
-          <div class="card-actions" @click.stop>
-            <button class="btn-icon" title="下载 FASTA" @click="downloadSequence(vector.id, 'fasta', $event)">🧬</button>
-            <button class="btn-icon" title="下载 GenBank" @click="downloadSequence(vector.id, 'genbank', $event)">📄</button>
-            <button v-if="canImport" class="btn-icon" title="编辑（需管理员）" @click="openEditModal(vector)">✏️</button>
-            <button v-if="canImport" class="btn-icon btn-icon-danger" title="删除（需管理员）" @click="handleDelete(vector.id, $event)">🗑️</button>
+          <h3>
+            <button type="button" class="vector-title-btn" @click="viewVector(vector.id)">
+              {{ vector.name }}
+            </button>
+          </h3>
+          <div class="card-actions">
+            <button class="btn-icon" title="下载 FASTA" :aria-label="`下载 ${vector.name} 的 FASTA 序列`" @click="downloadSequence(vector.id, 'fasta', $event)">🧬</button>
+            <button class="btn-icon" title="下载 GenBank" :aria-label="`下载 ${vector.name} 的 GenBank 序列`" @click="downloadSequence(vector.id, 'genbank', $event)">📄</button>
+            <button v-if="canImport" class="btn-icon" title="编辑（需管理员）" :aria-label="`编辑 ${vector.name}`" @click="openEditModal(vector)">✏️</button>
+            <button v-if="canImport" class="btn-icon btn-icon-danger" title="删除（需管理员）" :aria-label="`删除 ${vector.name}`" @click="handleDelete(vector.id, $event)">🗑️</button>
           </div>
         </div>
         <p class="vector-source">{{ vector.source }}</p>
@@ -246,7 +250,7 @@ const {
           </div>
         </div>
         <p class="vector-description">{{ vector.description }}</p>
-      </div>
+      </article>
     </div>
 
     <VectorUploadModal v-model="showUploadModal" @uploaded="loadVectors" />
@@ -550,7 +554,6 @@ h1 {
   padding: 1.5rem;
   border-radius: 0.75rem;
   box-shadow: var(--shadow);
-  cursor: pointer;
   transition: box-shadow 0.2s;
 }
 .vector-card:hover {
@@ -580,14 +583,34 @@ h1 {
   margin-bottom: 0.25rem;
   color: var(--primary-color);
 }
+.vector-title-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.vector-title-btn:hover {
+  color: var(--primary-color);
+  text-decoration: underline;
+}
+/* U-D04/U-A14：载体卡片操作原本只在鼠标 hover 时显示，键盘与触屏用户看不到。
+   保留 hover 行为，同时在键盘聚焦（按钮本身可聚焦 → focus-within）与
+   无 hover 能力的触屏设备上常显 */
 .card-actions {
   display: flex;
   gap: 0.25rem;
   opacity: 0;
   transition: opacity 0.2s;
 }
-.vector-card:hover .card-actions {
+.vector-card:hover .card-actions,
+.vector-card:focus-within .card-actions {
   opacity: 1;
+}
+@media (hover: none), (pointer: coarse) {
+  .card-actions { opacity: 1; }
 }
 .btn-icon {
   background: none;
@@ -599,6 +622,11 @@ h1 {
   transition: background 0.2s;
 }
 .btn-icon:hover {
+  background: var(--bg-secondary);
+}
+.btn-icon:focus-visible {
+  outline: 2px solid var(--primary-color, #4E79C7);
+  outline-offset: 2px;
   background: var(--bg-secondary);
 }
 .btn-icon-danger:hover {

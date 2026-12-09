@@ -1106,8 +1106,16 @@ async function downloadConsensus(format: string) {
   border: none; background: transparent; color: #94A3B8; cursor: pointer; font-size: 0.85rem;
   line-height: 1; padding: 0 2px; opacity: 0; transition: opacity 0.12s;
 }
-.gt-track:hover .gt-hide { opacity: 1; }
+/* U-D05/U-A14：隐藏单条峰图的按钮原本只在 hover 时出现，键盘与触屏不可见。
+   按钮本身可聚焦 → 自身 :focus-visible 与轨道 focus-within 都显示；触屏常显 */
+.gt-track:hover .gt-hide,
+.gt-track:focus-within .gt-hide,
+.gt-hide:focus-visible { opacity: 1; }
 .gt-hide:hover { color: #DC2626; }
+.gt-hide:focus-visible { outline: 2px solid #2563EB; outline-offset: 1px; border-radius: 3px; color: #DC2626; }
+@media (hover: none), (pointer: coarse) {
+  .gt-hide { opacity: 1; }
+}
 .gt-tr-meta { display: flex; align-items: center; gap: 5px; font-size: 0.7rem; color: #475569; }
 .gt-grade { display: inline-block; padding: 0 5px; border-radius: 4px; font-weight: 700; font-size: 0.66rem; }
 .gt-grade.g-A { background: #DCFCE7; color: #166534; }

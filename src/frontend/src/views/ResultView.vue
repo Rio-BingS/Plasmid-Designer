@@ -250,6 +250,17 @@ onUnmounted(() => {
           </p>
         </div>
       </div>
+
+      <!-- 完成态主操作置于首屏：下载、图谱与测序验证不再埋在长页面底部 -->
+      <div v-if="result.status === 'completed'" class="result-actions" role="group" aria-label="设计结果主要操作">
+        <button class="btn btn-primary" @click="handleDownloadGenbank">下载 GenBank 文件</button>
+        <button class="btn btn-secondary" @click="handleDownloadPrimers">下载引物订单表</button>
+        <button v-if="!showMap" class="btn btn-secondary" :disabled="mapLoading" @click="fetchMapData">
+          {{ mapLoading ? '加载中…' : '查看质粒图谱' }}
+        </button>
+        <button class="btn btn-secondary" @click="goToSequencing">前往测序验证</button>
+        <p v-if="mapError" class="map-error" role="alert">{{ mapError }}</p>
+      </div>
       
       <!-- 加载中状态 -->
       <div v-if="result.status === 'pending' || result.status === 'running'" class="loading-state">
@@ -304,14 +315,6 @@ onUnmounted(() => {
           </div>
         </div>
         
-        <!-- 查看图谱按钮 -->
-            <div v-if="!showMap" class="result-section map-toggle-section">
-              <button class="btn btn-secondary" :disabled="mapLoading" @click="fetchMapData">
-                {{ mapLoading ? '加载中…' : '🗺️ 查看质粒图谱' }}
-              </button>
-              <p v-if="mapError" class="map-error">{{ mapError }}</p>
-            </div>
-
             <!-- 序列显示 -->
         <div v-if="result.optimized_sequence || result.input_sequence" class="result-section">
           <h2>优化后序列</h2>
@@ -359,6 +362,8 @@ onUnmounted(() => {
           </button>
         </div>
 
+        <!-- 宽表统一放进横向滚动容器（键盘可聚焦滚动），兼容类名 primers-table 保留 -->
+        <div class="primers-table table-scroll" tabindex="0" role="region" aria-label="引物 / 寡核苷酸表">
         <table>
           <thead>
             <tr>
@@ -383,12 +388,14 @@ onUnmounted(() => {
                 <button
                   class="copy-row-btn"
                   :title="`复制 ${primer.name} 的名称和序列`"
+                  :aria-label="`复制 ${primer.name} 的名称和序列`"
                   @click="copyPrimer(primer)"
                 >{{ copiedName === primer.name ? '✓' : '📋' }}</button>
               </td>
             </tr>
           </tbody>
         </table>
+        </div>
       </div>
         <!-- 验证结果 -->
         <div class="result-section">
@@ -424,14 +431,8 @@ onUnmounted(() => {
 
       <!-- 下载按钮 -->
         <div class="download-section">
-          <h2>下载结果</h2>
+          <h2>更多操作</h2>
           <div class="download-buttons">
-            <button @click="handleDownloadGenbank" class="btn btn-primary">
-              📄 下载 GenBank 文件
-            </button>
-            <button @click="handleDownloadPrimers" class="btn btn-secondary">
-              📋 下载引物订单表
-            </button>
             <button @click="goAnalyze" class="btn btn-secondary">
               🔍 分析插入序列
             </button>
@@ -571,12 +572,23 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
+/* U-D01/U-L12：模板原本是裸 table，CSS 只匹配不存在的 .primers-table 包装 → 样式全失效。
+   现在模板补上包装层，横向溢出只在容器内滚动，页面本身不横向溢出 */
 .primers-table {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.primers-table:focus-visible {
+  outline: 2px solid var(--primary-color, #4E79C7);
+  outline-offset: 2px;
 }
 
 .primers-table table {
   width: 100%;
+  min-width: 760px;
   border-collapse: collapse;
 }
 
@@ -590,6 +602,29 @@ onUnmounted(() => {
 .primers-table th {
   font-weight: 600;
   background: var(--bg-secondary);
+  white-space: nowrap;
+}
+
+/* U-D03：.error-state / .hint-text 只有使用、没有定义（ResultView 内无有效样式） */
+.error-state {
+  text-align: center;
+  padding: 3rem 1.5rem;
+  background: white;
+  border-radius: 0.75rem;
+  box-shadow: var(--shadow);
+  color: var(--error-color, #c0392b);
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+
+.error-state p {
+  margin: 0;
+}
+
+.hint-text {
+  color: var(--text-secondary, #6b7280);
+  font-size: 0.85rem;
+  line-height: 1.5;
 }
 
 .sequence-cell {
@@ -597,6 +632,7 @@ onUnmounted(() => {
   font-size: 0.75rem;
   word-break: break-all;
   max-width: 320px;
+  min-width: 220px;
 }
 
 .primers-toolbar {
@@ -727,6 +763,24 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+  padding: 1rem;
+  background: white;
+  border: 1px solid var(--border-color);
+  border-radius: 0.75rem;
+  box-shadow: var(--shadow);
+}
+
+.result-actions .map-error {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
 .download-section {
   background: white;
   padding: 1.5rem;
@@ -741,6 +795,7 @@ onUnmounted(() => {
 
 .download-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
 }
 

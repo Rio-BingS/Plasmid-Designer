@@ -125,15 +125,15 @@ function onFolderPick(e: Event) {
         <span class="stage-label">参考序列</span>
         <span class="file-chip ref">
           🧬 {{ referenceFile.name }}
-          <button class="file-remove" title="移除参考" @click="emit('clear-reference')">×</button>
+          <button class="file-remove" title="移除参考" aria-label="移除参考序列" @click="emit('clear-reference')">×</button>
         </span>
       </div>
       <div v-if="reads.length" class="reads-staged">
         <span class="stage-label">测序文件 × {{ reads.length }}</span>
-        <button class="clear-btn" title="清空全部 .ab1 测序文件" @click="emit('clear-reads')">一键清除</button>
+        <button class="clear-btn" title="清空全部 .ab1 测序文件" aria-label="清空全部 AB1 测序文件" @click="emit('clear-reads')">一键清除</button>
         <span v-for="f in reads" :key="f.name + f.size" class="file-chip">
           {{ f.name }} ({{ (f.size / 1024).toFixed(0) }}KB)
-          <button class="file-remove" @click="emit('remove-read', f)">×</button>
+          <button class="file-remove" :title="`移除 ${f.name}`" :aria-label="`移除测序文件 ${f.name}`" @click="emit('remove-read', f)">×</button>
         </span>
       </div>
       <p v-if="conflictNames.length" class="stage-note">
@@ -209,6 +209,7 @@ function onFolderPick(e: Event) {
       </label>
     </details>
     <PolyThresholdInputs />
+    <p v-if="errorMsg" class="error-msg" role="alert">{{ errorMsg }}</p>
     <button class="analyze-btn" :disabled="!canAnalyze || analyzing" @click="emit('analyze')">
       {{ analyzing ? '分析中…' : '开始自动分析' }}
     </button>
@@ -218,7 +219,6 @@ function onFolderPick(e: Event) {
     <p v-if="referenceFile && !reads.length" class="hint-missing">
       还差 .ab1 测序文件
     </p>
-    <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
   </div>
 </template>
 

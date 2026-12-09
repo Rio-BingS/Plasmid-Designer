@@ -27,22 +27,24 @@ const disclaimerRef = ref<InstanceType<typeof DisclaimerModal> | null>(null)
 <style scoped>
 .app {
   min-height: 100vh;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
 
 .main-content {
   flex: 1;
-  padding: 2rem;
-  max-width: 1400px;
-  margin: 0 auto;
   width: 100%;
+  max-width: 1400px;
+  min-width: 0;
+  margin: 0 auto;
+  padding: clamp(1rem, 2.5vw, 2rem);
 }
 
 /* 宽屏科研工作台页面（测序分析 / 批量测序）：释放两侧空白，提升图谱、峰图与验收表空间利用率 */
 .main-content--wide {
   max-width: min(1760px, 98vw);
-  padding: 1rem 1.25rem 1.5rem;
+  padding: clamp(0.75rem, 1.5vw, 1.25rem) clamp(0.75rem, 2vw, 1.25rem) clamp(1rem, 2vw, 1.5rem);
 }
 
 .app-footer {
@@ -54,7 +56,8 @@ const disclaimerRef = ref<InstanceType<typeof DisclaimerModal> | null>(null)
   padding: 0.8rem 1rem;
   border-top: 1px solid #EEF1F5;
   font-size: 0.75rem;
-  color: #9CA3AF;
+  /* 浅灰字在近白底上对比度不足，改为现有次要文本色。 */
+  color: var(--text-secondary);
   background: #FCFDFE;
 }
 
@@ -72,11 +75,23 @@ const disclaimerRef = ref<InstanceType<typeof DisclaimerModal> | null>(null)
   background: none;
   padding: 0;
   font-size: 0.75rem;
-  color: #4E79C7;
+  color: #2563EB;
   cursor: pointer;
 }
 
 .footer-link:hover {
   text-decoration: underline;
+}
+
+@media (max-width: 640px) {
+  .main-content,
+  .main-content--wide {
+    padding-inline: 0.75rem;
+  }
+
+  .app-footer {
+    padding-inline: 0.75rem;
+    text-align: center;
+  }
 }
 </style>

@@ -313,6 +313,16 @@ onBeforeUnmount(() => {
   saveDesignDraft(currentDraft())
 })
 
+function requestClearForm() {
+  // 第一次点击只进入确认态，避免误触清空整张已保存草稿。
+  if (!clearConfirm.value) {
+    clearConfirm.value = true
+    return
+  }
+  clearConfirm.value = false
+  clearForm()
+}
+
 function clearForm() {
   clearDesignDraft()
   sequence.value = ''
@@ -421,6 +431,7 @@ const gibsonMcsMap = computed(() => {
 
 const isSubmitting = ref(false)
 const error = ref('')
+const clearConfirm = ref(false)
 
 // 提交设计
 async function handleSubmit() {
@@ -668,10 +679,13 @@ function loadExample() {
         <button
           type="button"
           class="btn btn-secondary clear-btn"
+          :class="{ 'clear-btn--confirm': clearConfirm }"
           :disabled="isSubmitting"
-          @click="clearForm"
+          :aria-pressed="clearConfirm"
+          @click="requestClearForm"
+          @blur="clearConfirm = false"
         >
-          清空表单
+          {{ clearConfirm ? '再次点击确认清空' : '清空表单' }}
         </button>
         <p class="hint-text">表单会自动保存：切到其他页面或刷新后再回来，输入的内容仍在。</p>
       </div>
@@ -722,6 +736,12 @@ h1 {
   margin-left: 0.75rem;
   font-size: 0.875rem;
   padding: 0.6rem 1.2rem;
+}
+
+.clear-btn--confirm {
+  border-color: var(--error-color);
+  color: var(--error-color);
+  background: #fff5f5;
 }
 
 .hint-text {

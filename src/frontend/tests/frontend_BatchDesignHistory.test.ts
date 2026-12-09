@@ -70,6 +70,15 @@ describe('BatchDesignView 历史同步与删除', () => {
     await delBtn!.trigger('click')
     await flushPromises()
 
+    // 第一次点击只进入确认态，不删除任何记录。
+    expect(deleteBatchDesign).not.toHaveBeenCalled()
+    expect(loadBatchHistory()).toHaveLength(1)
+    expect(wrapper.findAll('.recent-item')).toHaveLength(1)
+    expect(wrapper.findAll('.recent-item button').some((b) => b.text() === '再次点击确认删除')).toBe(true)
+
+    await wrapper.findAll('.recent-item button').find((b) => b.text() === '再次点击确认删除')!.trigger('click')
+    await flushPromises()
+
     expect(deleteBatchDesign).not.toHaveBeenCalled()
     expect(loadBatchHistory()).toEqual([])
     expect(wrapper.findAll('.recent-item')).toHaveLength(0)
@@ -117,6 +126,10 @@ describe('BatchDesignView 历史同步与删除', () => {
     // 删除服务端记录：调 DELETE /design/batch/batch_srv_1 并同步从 localStorage 移除
     const srvDelBtn = items[0].findAll('button').find((b) => b.text() === '删除')!
     await srvDelBtn.trigger('click')
+    await flushPromises()
+    expect(deleteBatchDesign).not.toHaveBeenCalled()
+
+    await items[0].findAll('button').find((b) => b.text() === '再次点击确认删除')!.trigger('click')
     await flushPromises()
 
     expect(deleteBatchDesign).toHaveBeenCalledWith('batch_srv_1')

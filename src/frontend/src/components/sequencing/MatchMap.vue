@@ -712,7 +712,9 @@ defineExpose({ tracks, doc })
     <div v-if="!hideProblemsList && (problems.length || hints.length)" class="map-problems">
       <p v-if="problems.length" class="mp-head">需处理 {{ problemCount }} 处<template v-if="annotationCount"> · 参考注释 {{ annotationCount }} 处</template></p>
       <ol class="mp-list">
-        <li v-for="p in problems" :key="p.no + p.mark.start" :class="['mp-row', { 'mp-ann': p.annotation }]" @click="jumpTo(p.mark)">
+        <li v-for="p in problems" :key="p.no + p.mark.start" :class="['mp-row', { 'mp-ann': p.annotation }]"
+            role="button" tabindex="0" :aria-label="`定位到 ${p.title}`"
+            @click="jumpTo(p.mark)" @keydown.enter.prevent="jumpTo(p.mark)" @keydown.space.prevent="jumpTo(p.mark)">
           <span class="mp-no" :style="{ background: p.color }">{{ p.no }}</span>
           <span class="mp-text"><b class="mp-title">{{ p.title }}</b><span class="mp-why"> · {{ p.reason }} → {{ p.action }}</span></span>
         </li>
@@ -722,7 +724,9 @@ defineExpose({ tracks, doc })
         <button type="button" class="mp-toggle" @click="showHints = !showHints">{{ showHints ? '收起' : '展开' }}</button>
       </p>
       <ul v-if="showHints" class="mp-hints">
-        <li v-for="m in hints" :key="m.start + '-' + m.end" class="mp-hint-row" @click="jumpTo(m)">{{ m.label }} · {{ m.lines[0] }}</li>
+        <li v-for="m in hints" :key="m.start + '-' + m.end" class="mp-hint-row"
+            role="button" tabindex="0" :aria-label="`定位到提示 ${m.label}`"
+            @click="jumpTo(m)" @keydown.enter.prevent="jumpTo(m)" @keydown.space.prevent="jumpTo(m)">{{ m.label }} · {{ m.lines[0] }}</li>
       </ul>
     </div>
     </div>

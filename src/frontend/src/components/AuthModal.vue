@@ -403,7 +403,7 @@ function switchMode() {
   font-size: 1rem;
 }
 
-.form-input:focus {
+.form-input:focus:not(:focus-visible) {
   outline: none;
   border-color: var(--primary-color);
   box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1);

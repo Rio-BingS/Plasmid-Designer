@@ -652,7 +652,7 @@ async function downloadReport() {
   border: 1px solid #CBD5E1; background: #FFF; border-radius: 6px;
   padding: 0.2rem 0.55rem; font-size: 0.78rem; width: 190px;
 }
-.batch-search:focus { outline: none; border-color: #3B82F6; }
+.batch-search:focus:not(:focus-visible) { outline: none; border-color: #3B82F6; }
 
 .batch-workspace {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; align-items: start;

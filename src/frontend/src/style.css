@@ -35,6 +35,12 @@ input, select, textarea {
   font-family: inherit;
 }
 
+/* 键盘焦点统一可见；鼠标点击不额外显示焦点环。 */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid #4f46e5;
+  outline-offset: 2px;
+}
+
 /* 按钮样式 */
 .btn {
   padding: 0.75rem 1.5rem;
@@ -68,6 +74,48 @@ input, select, textarea {
   color: white;
 }
 
+/* 兼容工具类：此前只在个别页面的 scoped CSS 中定义，子组件内实际不生效。 */
+.btn-small,
+.btn-sm {
+  padding: 0.4rem 0.85rem;
+  font-size: 0.875rem;
+}
+
+.mono {
+  font-family: Consolas, Menlo, 'Courier New', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.section-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.hint-text {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.seq-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.seq-table th,
+.seq-table td {
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--border-color);
+  text-align: left;
+}
+
+.seq-table th {
+  background: var(--bg-secondary);
+  font-weight: 600;
+}
+
 /* 表单样式 */
 .form-group {
   margin-bottom: 1rem;
@@ -87,7 +135,7 @@ input, select, textarea {
   font-size: 1rem;
 }
 
-.form-input:focus {
+.form-input:focus:not(:focus-visible) {
   outline: none;
   border-color: var(--primary-color);
   box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1);
@@ -159,3 +207,15 @@ input, select, textarea {
 .scope-btn.sm { padding: 0.15rem 0.5rem; font-size: 0.78rem; }
 .scope-btn.ghost { background: transparent; border-color: transparent; color: #666; }
 .scope-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* 用户要求减少动态效果时，停用非必要动画、过渡与平滑滚动。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
