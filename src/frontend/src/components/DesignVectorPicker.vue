@@ -320,54 +320,55 @@ watch(() => props.mode, (m) => { if (m === 'online') void ensureSourceMeta() })
 </template>
 
 <style scoped>
-.dvp-panel { display: flex; flex-direction: column; gap: 0.5rem; }
+.dvp-panel { display: flex; flex-direction: column; gap: var(--space-2); }
 .dvp-file {
-  display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer;
-  padding: 0.6rem 0.9rem; border: 2px dashed var(--border-color); border-radius: 0.5rem;
-  color: var(--primary-color); font-size: 0.9rem;
+  display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer;
+  padding: 0.6rem 0.9rem; border: 2px dashed var(--color-border-subtle); border-radius: var(--radius-md);
+  color: var(--color-accent); font-size: 0.9rem;
 }
-.dvp-file:hover { border-color: var(--primary-color); background: var(--bg-secondary); }
+.dvp-file:hover { border-color: var(--color-accent); background: var(--color-surface-sunken); }
 .dvp-file input { display: none; }
-.dvp-hint { font-size: 0.75rem; color: var(--text-secondary); }
-.dvp-tabs { display: inline-flex; border: 1px solid var(--border-color); border-radius: 0.5rem; overflow: hidden; width: fit-content; }
+.dvp-hint { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.dvp-tabs { display: inline-flex; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-md); overflow: hidden; width: fit-content; }
 .dvp-tab {
-  padding: 0.35rem 0.8rem; border: none; background: white; cursor: pointer;
+  padding: 0.35rem 0.8rem; border: none; background: var(--color-surface-card); cursor: pointer;
   font-size: 0.8rem;
 }
-.dvp-tab:not(:last-child) { border-right: 1px solid var(--border-color); }
-.dvp-tab.active { background: var(--primary-color); color: white; }
-.dvp-row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.dvp-tab:not(:last-child) { border-right: 1px solid var(--color-border-subtle); }
+.dvp-tab.active { background: var(--color-accent); color: var(--color-on-accent); }
+.dvp-row { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .dvp-input {
-  flex: 1 1 16rem; padding: 0.5rem 0.7rem; border: 1px solid var(--border-color);
-  border-radius: 0.4rem; font-size: 0.875rem;
+  flex: 1 1 16rem; padding: var(--space-2) 0.7rem; border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm); font-size: var(--font-size-base);
 }
-.dvp-select { padding: 0.5rem; border: 1px solid var(--border-color); border-radius: 0.4rem; }
+.dvp-select { padding: var(--space-2); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); }
 .dvp-btn {
-  padding: 0.5rem 1rem; border: none; border-radius: 0.4rem; cursor: pointer;
-  background: var(--primary-color); color: white; font-size: 0.875rem;
+  padding: var(--space-2) var(--space-4); border: none; border-radius: var(--radius-sm); cursor: pointer;
+  background: var(--color-accent); color: var(--color-on-accent); font-size: var(--font-size-base);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 .dvp-btn:disabled { opacity: 0.6; cursor: default; }
 .dvp-results { list-style: none; margin: 0; padding: 0; max-height: 14rem; overflow-y: auto; }
 .dvp-result {
-  display: flex; justify-content: space-between; gap: 1rem; width: 100%;
+  display: flex; justify-content: space-between; gap: var(--space-4); width: 100%;
   padding: 0.4rem 0.6rem; border: none; background: none; cursor: pointer;
   text-align: left; font-size: 0.85rem; border-radius: 0.3rem;
 }
-.dvp-result:hover { background: var(--bg-secondary); }
-.dvp-result-set { color: var(--text-secondary); font-size: 0.75rem; }
-.dvp-card { border: 1px solid var(--border-color); border-radius: 0.5rem; padding: 0.7rem 0.9rem; }
+.dvp-result:hover { background: var(--color-surface-sunken); }
+.dvp-result-set { color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+.dvp-card { border: 1px solid var(--color-border-subtle); border-radius: var(--radius-md); padding: 0.7rem 0.9rem; }
 .dvp-card-head { display: flex; align-items: center; gap: 0.6rem; }
 .dvp-name { font-size: 0.95rem; }
 .dvp-badge {
-  font-size: 0.7rem; padding: 0.1rem 0.45rem; border-radius: 999px;
-  background: var(--bg-secondary); color: var(--text-secondary);
+  font-size: var(--font-size-2xs); padding: 0.1rem 0.45rem; border-radius: var(--radius-pill);
+  background: var(--color-surface-sunken); color: var(--color-text-secondary);
 }
 .dvp-link {
   margin-left: auto; border: none; background: none; cursor: pointer;
-  color: var(--primary-color); font-size: 0.8rem;
+  color: var(--color-accent); font-size: 0.8rem;
 }
-.dvp-meta { font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.35rem; }
-.dvp-warn { margin: 0.4rem 0 0; padding-left: 1rem; font-size: 0.75rem; color: #b45309; }
-.dvp-license { margin-top: 0.4rem; font-size: 0.7rem; color: var(--text-secondary); }
-.dvp-error { margin-top: 0.4rem; font-size: 0.8rem; color: var(--error-color); }
+.dvp-meta { font-size: 0.8rem; color: var(--color-text-secondary); margin-top: 0.35rem; }
+.dvp-warn { margin: 0.4rem 0 0; padding-left: var(--space-4); font-size: var(--font-size-xs); color: var(--color-warning); }
+.dvp-license { margin-top: 0.4rem; font-size: var(--font-size-2xs); color: var(--color-text-secondary); }
+.dvp-error { margin-top: 0.4rem; font-size: 0.8rem; color: var(--color-danger); }
 </style>

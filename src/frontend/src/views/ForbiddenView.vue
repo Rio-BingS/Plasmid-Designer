@@ -42,50 +42,47 @@ const loggedIn = computed(() => auth.isAuthenticated)
 .forbidden-page {
   display: flex;
   justify-content: center;
-  padding-top: 4rem;
+  padding-top: var(--space-12);
 }
 
+/* 卡片底板由全局 .card 提供，这里只补居中与宽度 */
 .card {
   text-align: center;
   max-width: 420px;
-  padding: 2.5rem;
-  border: 1px solid var(--border-color, #e5e7eb);
-  border-radius: 12px;
-  background: #fff;
+  padding: var(--space-10);
 }
 
 .icon {
-  font-size: 2.5rem;
-  margin-bottom: 0.5rem;
+  font-size: var(--font-size-3xl);
+  margin-bottom: var(--space-2);
 }
 
 h2 {
-  margin: 0 0 0.75rem;
+  margin: 0 0 var(--space-3);
 }
 
 p {
-  color: #666;
-  font-size: 0.9rem;
-  line-height: 1.6;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-base);
 }
 
 .link {
-  color: var(--primary-color, #4f46e5);
+  color: var(--color-accent);
   cursor: pointer;
   text-decoration: underline;
 }
 
+/* 按钮基础外观来自全局 .btn；无变体 class 时按主操作着色 */
 .btn {
-  margin-top: 1rem;
-  padding: 0.55rem 1.4rem;
-  border: none;
-  border-radius: 6px;
-  background: var(--primary-color, #4f46e5);
-  color: #fff;
-  cursor: pointer;
+  margin-top: var(--space-4);
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
 }
 
-.btn:hover {
-  opacity: 0.9;
+.btn:hover:not(:disabled) {
+  border-color: var(--color-accent-hover);
+  background: var(--color-accent-hover);
 }
 </style>

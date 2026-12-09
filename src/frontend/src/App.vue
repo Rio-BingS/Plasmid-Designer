@@ -35,16 +35,17 @@ const disclaimerRef = ref<InstanceType<typeof DisclaimerModal> | null>(null)
 .main-content {
   flex: 1;
   width: 100%;
-  max-width: 1400px;
+  max-width: var(--container-workbench);
   min-width: 0;
   margin: 0 auto;
-  padding: clamp(1rem, 2.5vw, 2rem);
+  padding: clamp(var(--space-4), 2.5vw, var(--space-8));
 }
 
 /* 宽屏科研工作台页面（测序分析 / 批量测序）：释放两侧空白，提升图谱、峰图与验收表空间利用率 */
 .main-content--wide {
-  max-width: min(1760px, 98vw);
-  padding: clamp(0.75rem, 1.5vw, 1.25rem) clamp(0.75rem, 2vw, 1.25rem) clamp(1rem, 2vw, 1.5rem);
+  max-width: min(var(--container-ultrawide), 98vw);
+  padding: clamp(var(--space-3), 1.5vw, var(--space-5)) clamp(var(--space-3), 2vw, var(--space-5))
+    clamp(var(--space-4), 2vw, var(--space-6));
 }
 
 .app-footer {
@@ -52,30 +53,30 @@ const disclaimerRef = ref<InstanceType<typeof DisclaimerModal> | null>(null)
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 0.45rem;
-  padding: 0.8rem 1rem;
-  border-top: 1px solid #EEF1F5;
-  font-size: 0.75rem;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
+  font-size: var(--font-size-xs);
   /* 浅灰字在近白底上对比度不足，改为现有次要文本色。 */
-  color: var(--text-secondary);
-  background: #FCFDFE;
+  color: var(--color-text-secondary);
+  background: var(--color-surface-card);
 }
 
 .footer-badge {
-  padding: 1px 8px;
-  border: 1px solid #DDE3EC;
-  border-radius: 999px;
-  background: #F4F6FA;
-  color: #6B7280;
-  font-size: 0.7rem;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
 }
 
 .footer-link {
   border: none;
   background: none;
   padding: 0;
-  font-size: 0.75rem;
-  color: #2563EB;
+  font-size: var(--font-size-xs);
+  color: var(--color-accent);
   cursor: pointer;
 }
 
@@ -86,11 +87,11 @@ const disclaimerRef = ref<InstanceType<typeof DisclaimerModal> | null>(null)
 @media (max-width: 640px) {
   .main-content,
   .main-content--wide {
-    padding-inline: 0.75rem;
+    padding-inline: var(--space-3);
   }
 
   .app-footer {
-    padding-inline: 0.75rem;
+    padding-inline: var(--space-3);
     text-align: center;
   }
 }

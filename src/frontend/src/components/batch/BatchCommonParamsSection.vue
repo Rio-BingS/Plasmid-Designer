@@ -230,88 +230,81 @@ const adhocMode = computed<'upload' | 'online'>(() =>
 </template>
 
 <style scoped>
-.form-section {
-  background: white;
-  padding: 1.5rem;
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow);
-}
-
 .form-section h2 {
-  font-size: 1.125rem;
-  margin-bottom: 1rem;
-  color: var(--primary-color);
+  margin-bottom: var(--space-4);
+  color: var(--color-accent);
+  font-size: var(--font-size-lg);
 }
 
 .hint {
-  font-size: 0.875rem;
-  color: var(--text-secondary);
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-4);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
 }
 
 .hint-text {
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-  margin-top: 0.25rem;
+  margin-top: var(--space-1);
 }
 
 .params-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 1rem;
+  gap: var(--space-4);
 }
 
 .checkbox-label {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
   cursor: pointer;
 }
 
 .vector-mode-row {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--space-3);
 }
 
 .vector-mode-row .mode-select {
-  max-width: 180px;
+  max-width: 11.25rem;
 }
 
 .language-toggle {
   display: flex;
-  gap: 0;
-  border: 1px solid #d1d5db;
-  border-radius: 0.5rem;
-  overflow: hidden;
   width: fit-content;
+  overflow: hidden;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
 }
 
 .toggle-btn {
-  padding: 0.4rem 1rem;
-  border: none;
-  background: white;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  background: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
   cursor: pointer;
-  font-size: 0.85rem;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
 .toggle-btn.active {
-  background: var(--primary-color);
-  color: white;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
 }
 
 .range-inputs {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .range-inputs .form-input {
-  width: 90px;
+  width: 5.625rem;
 }
 
 .synth-params {
-  margin-top: 1rem;
-  padding-top: 1rem;
-  border-top: 1px dashed #e5e7eb;
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px dashed var(--color-border-subtle);
 }
 </style>

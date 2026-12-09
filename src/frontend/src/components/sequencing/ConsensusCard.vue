@@ -111,27 +111,27 @@ const hasFilled = computed(() => !!measured.value && measured.value.includes(0))
 <style scoped>
 /* 共识卡样式：随模板从 SequencingPanel.vue 迁入 */
 .consensus-box { background: transparent; border: none; border-radius: 0; padding: 0; }
-.trace-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.35rem; }
-.section-title { font-size: 0.95rem; margin: 0 0 0.5rem; }
-.hint { color: #999; font-size: 0.85rem; }
+.trace-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-1); }
+.section-title { margin-bottom: var(--space-2); }
+.hint { color: var(--color-text-muted); font-size: var(--font-size-sm); }
 .mini-btn {
-  border: 1px solid var(--border-color, #ddd); background: #fff; border-radius: 4px;
-  font-size: 0.78rem; padding: 0.2rem 0.6rem; cursor: pointer; margin-left: 0.25rem;
+  border: 1px solid var(--color-border-subtle); background: var(--color-surface-card); border-radius: var(--radius-xs);
+  font-size: var(--font-size-xs); padding: var(--space-1) var(--space-2); cursor: pointer; margin-left: var(--space-1);
 }
-.mini-btn:hover { background: var(--bg-secondary, #f5f5f5); }
+.mini-btn:hover { background: var(--color-surface-sunken); }
 .cov-only-toggle {
-  font-size: 0.78rem; margin-right: 0.5rem; cursor: pointer;
-  display: inline-flex; align-items: center; gap: 0.25rem;
-  vertical-align: middle; color: var(--text-secondary, #555);
+  font-size: var(--font-size-xs); margin-right: var(--space-2); cursor: pointer;
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  vertical-align: middle; color: var(--color-text-secondary);
 }
-.cons-block + .cons-block { margin-top: 0.5rem; }
-.cons-seg-title { font-size: 0.75rem; color: var(--text-secondary, #666); margin-bottom: 0.2rem; }
+.cons-block + .cons-block { margin-top: var(--space-2); }
+.cons-seg-title { font-size: var(--font-size-xs); color: var(--color-text-secondary); margin-bottom: var(--space-1); }
 .consensus-pre {
-  font-family: Consolas, monospace; font-size: 0.72rem; line-height: 1.5;
-  background: var(--bg-secondary, #f9f9f9); padding: 0.75rem; border-radius: 6px;
+  font-family: var(--font-mono); font-size: var(--font-size-xs); line-height: var(--line-height-base);
+  background: var(--color-surface-sunken); padding: var(--space-3); border-radius: var(--radius-sm);
   max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all;
 }
-.cons-diff { background: #FFF3B8; border-radius: 2px; padding: 0 1px; }
+.cons-diff { background: #FFF3B8; border-radius: var(--radius-xs); padding: 0 1px; }
 .cons-filled { color: #c0c4cc; }
-.cons-hint { margin-top: 0.4rem; }
+.cons-hint { margin-top: var(--space-2); }
 </style>

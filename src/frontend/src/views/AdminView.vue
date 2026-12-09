@@ -499,56 +499,56 @@ onMounted(load)
 
 <style scoped>
 .admin-page {
-  max-width: 900px;
+  max-width: var(--container-content);
   margin: 0 auto;
 }
 
 h1 {
-  font-size: 1.6rem;
-  margin-bottom: 0.25rem;
+  font-size: var(--font-size-2xl);
+  margin-bottom: var(--space-1);
 }
 
 .page-sub {
-  color: #666;
-  font-size: 0.875rem;
-  margin-bottom: 1.5rem;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
+  margin-bottom: var(--space-6);
 }
 
 .panel {
-  background: #fff;
-  border: 1px solid var(--border-color, #e5e7eb);
-  border-radius: 12px;
-  padding: 1.5rem;
-  margin-bottom: 1.5rem;
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+  margin-bottom: var(--space-6);
 }
 
 .panel h2 {
-  font-size: 1.15rem;
-  margin: 0 0 1rem;
+  font-size: var(--font-size-lg);
+  margin: 0 0 var(--space-4);
 }
 
 .panel h3 {
-  font-size: 1rem;
-  margin: 1.25rem 0 0.25rem;
+  font-size: var(--font-size-md);
+  margin: var(--space-5) 0 var(--space-1);
 }
 
 .switch-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 1rem;
-  padding: 0.85rem 0;
-  border-bottom: 1px dashed var(--border-color, #eee);
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px dashed var(--color-border-subtle);
 }
 
 .switch-title {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 
 .switch-desc {
-  color: #666;
-  font-size: 0.8125rem;
-  margin-top: 0.25rem;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  margin-top: var(--space-1);
 }
 
 .switch {
@@ -567,10 +567,10 @@ h1 {
 .slider {
   position: absolute;
   inset: 0;
-  background: #ccc;
+  background: var(--color-border-strong);
   border-radius: 24px;
   cursor: pointer;
-  transition: 0.2s;
+  transition: background-color var(--duration-base) var(--ease-standard);
 }
 
 .slider:before {
@@ -580,13 +580,13 @@ h1 {
   height: 18px;
   left: 3px;
   top: 3px;
-  background: #fff;
+  background: var(--color-surface-card);
   border-radius: 50%;
-  transition: 0.2s;
+  transition: transform var(--duration-base) var(--ease-standard);
 }
 
 .switch input:checked + .slider {
-  background: var(--primary-color, #4f46e5);
+  background: var(--color-accent);
 }
 
 .switch input:checked + .slider:before {
@@ -597,23 +597,23 @@ h1 {
 .user-table {
   width: 100%;
   border-collapse: collapse;
-  margin-top: 0.5rem;
-  font-size: 0.875rem;
+  margin-top: var(--space-2);
+  font-size: var(--font-size-base);
 }
 
 .feature-table th,
 .feature-table td,
 .user-table th,
 .user-table td {
-  padding: 0.55rem 0.6rem;
-  border-bottom: 1px solid var(--border-color, #f0f0f0);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border-subtle);
   text-align: left;
 }
 
 .feature-table .key {
-  color: #999;
-  font-size: 0.75rem;
-  margin-left: 0.35rem;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  margin-left: var(--space-1);
 }
 
 .feature-check {
@@ -623,125 +623,129 @@ h1 {
 }
 
 .user-name {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 
 .self-tag {
-  color: #4f46e5;
-  font-size: 0.75rem;
+  color: var(--color-accent);
+  font-size: var(--font-size-xs);
 }
 
 .user-email {
-  color: #666;
-  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
 }
 
-.btn {
-  padding: 0.55rem 1.3rem;
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 0.875rem;
-}
-
+/* 按钮基础外观来自全局 .btn；primary / danger / small 是本页变体 class */
 .btn.primary {
-  margin-top: 1.25rem;
-  background: var(--primary-color, #4f46e5);
-  color: #fff;
+  margin-top: var(--space-5);
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.btn.primary:hover:not(:disabled) {
+  border-color: var(--color-accent-hover);
+  background: var(--color-accent-hover);
 }
 
 .btn.danger {
-  background: #fee2e2;
-  color: #dc2626;
-  padding: 0.3rem 0.7rem;
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-bg);
+  color: var(--color-danger-ink);
+}
+
+.btn.danger:hover:not(:disabled) {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-hover);
 }
 
 .btn.danger:disabled {
   opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.btn:disabled {
-  opacity: 0.6;
-}
-
-.hint {
-  color: #999;
-  font-size: 0.8125rem;
-}
-
-.msg {
-  padding: 0.7rem 1rem;
-  border-radius: 8px;
-  font-size: 0.875rem;
-  margin-bottom: 1rem;
-}
-
-.msg.ok {
-  background: rgba(16, 185, 129, 0.12);
-  color: #059669;
-}
-
-.msg.error {
-  background: rgba(239, 68, 68, 0.1);
-  color: #dc2626;
-}
-
-.loading {
-  color: #999;
 }
 
 .btn.small {
-  padding: 0.25rem 0.6rem;
-  font-size: 0.8125rem;
+  min-height: var(--control-height-sm);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-sm);
+}
+
+.hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.msg {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-base);
+  margin-bottom: var(--space-4);
+}
+
+.msg.ok {
+  background: var(--color-success-bg);
+  color: var(--color-success-ink);
+}
+
+.msg.error {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-ink);
+}
+
+.loading {
+  color: var(--color-text-muted);
 }
 
 .perm-btn {
-  background: #eef2ff;
-  color: #4f46e5;
+  background: var(--color-accent-tint);
+  border-color: var(--color-accent-border);
+  color: var(--color-accent-ink);
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* 遮罩 / 面板基础外观与其他 modal 保持一致（结构与 class 不变） */
 .modal-mask {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.4);
+  background: rgb(15 23 42 / 0.5);
+  background: color-mix(in srgb, var(--color-surface-inverse) 50%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 50;
+  z-index: var(--z-modal);
 }
 
 .modal {
-  background: #fff;
-  border-radius: 12px;
-  padding: 1.5rem;
+  background: var(--color-surface-card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-6);
   width: min(480px, 92vw);
   max-height: 85vh;
   overflow-y: auto;
 }
 
 .modal h3 {
-  margin: 0 0 0.25rem;
-  font-size: 1.05rem;
+  margin: 0 0 var(--space-1);
+  font-size: var(--font-size-md);
 }
 
 .perm-list {
-  margin-top: 0.75rem;
+  margin-top: var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: var(--space-2);
 }
 
 .perm-item {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
   cursor: pointer;
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
 }
 
 .perm-item input {
@@ -751,14 +755,14 @@ h1 {
 }
 
 .hint.warn {
-  color: #dc2626;
+  color: var(--color-danger);
 }
 
 .modal-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 0.6rem;
-  margin-top: 1.25rem;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
 }
 
 .modal-actions .btn.primary {
@@ -767,18 +771,18 @@ h1 {
 
 .limit-input {
   width: 9rem;
-  padding: 0.3rem 0.5rem;
-  border: 1px solid var(--border-color, #ddd);
-  border-radius: 6px;
-  font-size: 0.875rem;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-base);
 }
 
 .limit-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 1rem;
-  margin-top: 0.75rem;
-  font-size: 0.875rem;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+  font-size: var(--font-size-base);
 }
 </style>

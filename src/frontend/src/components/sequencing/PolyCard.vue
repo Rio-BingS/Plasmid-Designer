@@ -205,28 +205,28 @@ function readVerdictLine(rc: NonNullable<Hp['read_counts']>[number]): string {
    （Vue scoped 样式不会穿透到子组件内部节点，父级规则管不到这里）。
    卡片底座 .conclusion-card/.cds-* 与 ConclusionCards.vue 保持同款 */
 .conclusion-card {
-  background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 0.7rem 0.85rem;
+  background: var(--color-surface-card); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-3);
 }
 .cds-card { margin-top: 0; }
-.cds-row { display: flex; gap: 0.6rem; padding: 0.5rem 0; border-top: 1px dashed #E8E8E8; }
-.cds-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; flex: none; }
+.cds-row { display: flex; gap: var(--space-2); padding: var(--space-2) 0; border-top: 1px dashed var(--color-border-subtle); }
+.cds-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: var(--space-1); flex: none; }
 .cds-dot.pass { background: #2E9E44; }
 .cds-dot.fail { background: #C0392B; }
 .cds-dot.na { background: #BBB; }
 .cds-dot.mid { background: #E6A700; }
-.cds-name { font-weight: 600; margin: 0; }
-.cds-coord { font-weight: 400; color: #888; font-size: 0.78rem; font-family: Consolas, monospace; }
-.cds-cov { font-size: 0.72rem; font-weight: 400; padding: 1px 8px; border-radius: 10px; margin-left: 8px; vertical-align: 1px; }
+.cds-name { font-weight: var(--font-weight-semibold); margin: 0; }
+.cds-coord { font-weight: var(--font-weight-regular); color: var(--color-text-muted); font-size: var(--font-size-xs); font-family: var(--font-mono); }
+.cds-cov { font-size: var(--font-size-xs); font-weight: var(--font-weight-regular); padding: var(--space-1) var(--space-2); border-radius: var(--radius-md); margin-left: var(--space-2); vertical-align: 1px; }
 .cds-cov.full { background: #E5F5E9; color: #227A36; }
 .cds-cov.partial { background: #FCF3DC; color: #9A6D00; }
-.cds-verdict { margin: 0.2rem 0 0; font-size: 0.86rem; }
-.cds-detail { margin: 0.3rem 0 0; font-size: 0.78rem; color: #A03A2E; display: flex; flex-wrap: wrap; gap: 0.35rem 0.9rem; }
+.cds-verdict { margin: var(--space-1) 0 0; font-size: var(--font-size-sm); }
+.cds-detail { margin: var(--space-1) 0 0; font-size: var(--font-size-xs); color: #A03A2E; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .poly-thresh {
-  width: auto; min-width: 0; padding: 0 2px; font-size: 0.75rem; font-weight: 400;
-  border: 1px solid #CBD5E1; border-radius: 4px; background: #fff; color: #334155;
+  width: auto; min-width: 0; padding: 0 var(--space-1); font-size: var(--font-size-xs); font-weight: var(--font-weight-regular);
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-xs); background: var(--color-surface-card); color: var(--color-text-secondary);
   vertical-align: middle;
 }
-.poly-read-detail { color: #777; }
-.section-title { font-size: 0.95rem; margin: 0 0 0.5rem; }
-.map-sub { font-size: 0.75rem; color: #999; font-weight: 400; }
+.poly-read-detail { color: var(--color-text-muted); }
+.section-title { margin-bottom: var(--space-2); }
+.map-sub { font-size: var(--font-size-xs); color: var(--color-text-muted); font-weight: var(--font-weight-regular); }
 </style>

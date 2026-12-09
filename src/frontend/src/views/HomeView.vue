@@ -94,83 +94,83 @@ import { RouterLink } from 'vue-router'
 
 .hero {
   text-align: center;
-  padding: 4rem 2rem;
-  background: white;
-  border-radius: 1rem;
-  margin-bottom: 3rem;
-  box-shadow: var(--shadow);
+  padding: 4rem var(--space-8);
+  background: var(--color-surface-card);
+  border-radius: var(--radius-lg);
+  margin-bottom: var(--space-12);
+  box-shadow: var(--shadow-sm);
 }
 
 .hero h1 {
   font-size: 2.5rem;
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
 }
 
 .hero-subtitle {
-  font-size: 1.25rem;
-  color: var(--primary-color);
-  margin-bottom: 1rem;
+  font-size: var(--font-size-xl);
+  color: var(--color-accent);
+  margin-bottom: var(--space-4);
 }
 
 .hero-description {
-  color: var(--text-secondary);
-  margin-bottom: 2rem;
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-8);
   max-width: 600px;
   margin-left: auto;
   margin-right: auto;
 }
 
 .hero-btn {
-  font-size: 1.125rem;
-  padding: 1rem 2rem;
+  font-size: var(--font-size-lg);
+  padding: var(--space-4) var(--space-8);
 }
 
 .features {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 1.5rem;
-  margin-bottom: 3rem;
+  gap: var(--space-6);
+  margin-bottom: var(--space-12);
 }
 
 .feature-card {
-  background: white;
-  padding: 2rem;
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow);
+  background: var(--color-surface-card);
+  padding: var(--space-8);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
 .feature-icon {
   font-size: 2.5rem;
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-4);
 }
 
 .feature-card h3 {
-  font-size: 1.125rem;
-  margin-bottom: 0.5rem;
+  font-size: var(--font-size-lg);
+  margin-bottom: var(--space-2);
 }
 
 .feature-card p {
-  color: var(--text-secondary);
-  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
 }
 
 .workflow {
-  background: white;
-  padding: 2rem;
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow);
+  background: var(--color-surface-card);
+  padding: var(--space-8);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
 .workflow h2 {
   text-align: center;
-  margin-bottom: 2rem;
+  margin-bottom: var(--space-8);
 }
 
 .workflow-steps {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 1rem;
+  gap: var(--space-4);
 }
 
 .step {
@@ -185,27 +185,27 @@ import { RouterLink } from 'vue-router'
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: var(--primary-color);
-  color: white;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 600;
-  margin-bottom: 0.75rem;
+  font-weight: var(--font-weight-semibold);
+  margin-bottom: var(--space-3);
 }
 
 .step-content h4 {
-  font-size: 0.875rem;
-  margin-bottom: 0.25rem;
+  font-size: var(--font-size-base);
+  margin-bottom: var(--space-1);
 }
 
 .step-content p {
-  font-size: 0.75rem;
-  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
 }
 
 .step-arrow {
-  font-size: 1.5rem;
-  color: var(--text-secondary);
+  font-size: var(--font-size-2xl);
+  color: var(--color-text-secondary);
 }
 </style>

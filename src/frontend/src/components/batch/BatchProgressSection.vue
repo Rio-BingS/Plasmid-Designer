@@ -16,9 +16,9 @@ const emit = defineEmits<{
 }>()
 
 const progressColor = computed(() => {
-  if (props.progress.status === 'completed') return '#10B981'
-  if (props.progress.failed > 0) return '#EF4444'
-  return '#4F46E5'
+  if (props.progress.status === 'completed') return 'var(--color-success)'
+  if (props.progress.failed > 0) return 'var(--color-danger)'
+  return 'var(--color-accent)'
 })
 </script>
 
@@ -114,164 +114,164 @@ const progressColor = computed(() => {
 
 <style scoped>
 .progress-section h2 {
-  font-size: 1.125rem;
-  margin-bottom: 1rem;
-  color: var(--primary-color);
+  margin-bottom: var(--space-4);
+  color: var(--color-accent);
+  font-size: var(--font-size-lg);
 }
 
 .progress-bar-container {
-  background: white;
-  padding: 1.25rem;
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow);
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-card);
+  box-shadow: var(--shadow-sm);
 }
 
 .progress-info {
   display: flex;
   justify-content: space-between;
-  margin-bottom: 0.5rem;
-  font-size: 0.875rem;
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-base);
 }
 
 .failed-count {
-  color: #ef4444;
+  color: var(--color-danger);
 }
 
 .progress-bar {
-  height: 0.625rem;
-  background: #e5e7eb;
-  border-radius: 999px;
+  height: var(--space-3);
   overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-sunken);
 }
 
 .progress-fill {
   height: 100%;
-  transition: width 0.4s ease;
+  transition: width var(--duration-base) var(--ease-standard);
 }
 
 .progress-percent {
-  margin-top: 0.5rem;
+  margin-top: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
   text-align: right;
-  font-size: 0.875rem;
-  color: var(--text-secondary);
 }
 
 .results-list {
-  margin-top: 1.5rem;
+  margin-top: var(--space-6);
 }
 
 .results-list h3 {
-  font-size: 1rem;
-  margin-bottom: 0.75rem;
+  margin-bottom: var(--space-3);
+  font-size: var(--font-size-md);
 }
 
 .result-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: var(--space-3);
 }
 
 .result-card {
   width: 100%;
-  background: white;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-card);
   color: inherit;
   font: inherit;
   text-align: left;
-  border: 1px solid #e5e7eb;
-  border-radius: 0.5rem;
-  padding: 0.75rem;
   cursor: pointer;
-  transition: border-color 0.2s;
+  transition: border-color var(--duration-base) var(--ease-standard);
 }
 
 .result-card:hover {
-  border-color: var(--primary-color);
+  border-color: var(--color-accent);
 }
 
 .result-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
 }
 
 .result-name {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 
 .result-status {
-  font-size: 0.75rem;
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
-  background: #d1fae5;
-  color: #059669;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-success-bg);
+  color: var(--color-success-ink);
+  font-size: var(--font-size-xs);
 }
 
 .result-status.failed {
-  background: #fee2e2;
-  color: #dc2626;
+  background: var(--color-danger-bg);
+  color: var(--color-danger-ink);
 }
 
 .result-meta {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.25rem;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
 }
 
 .result-id {
-  color: var(--text-secondary);
-  font-size: 0.75rem;
-  font-family: 'JetBrains Mono', monospace;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
 }
 
 .warn-badge {
-  color: #b45309;
-  background: #fef3c7;
-  border-radius: 999px;
-  padding: 0 0.5rem;
-  font-size: 0.75rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-ink);
+  font-size: var(--font-size-xs);
 }
 
 .result-metrics {
   display: flex;
-  gap: 0.75rem;
-  margin-top: 0.5rem;
-  font-size: 0.8rem;
-  color: var(--text-secondary);
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
 }
 
 .errors-list {
-  margin-top: 1.5rem;
+  margin-top: var(--space-6);
 }
 
 .error-item {
-  background: #fef2f2;
-  border-left: 3px solid #ef4444;
-  padding: 0.5rem 0.75rem;
-  margin-bottom: 0.5rem;
-  font-size: 0.875rem;
-  border-radius: 0 0.25rem 0.25rem 0;
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--color-danger);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: var(--color-danger-bg);
+  font-size: var(--font-size-base);
 }
 
 .report-section {
-  margin-top: 1.5rem;
-  background: white;
-  padding: 1.25rem;
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow);
+  margin-top: var(--space-6);
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-card);
+  box-shadow: var(--shadow-sm);
 }
 
 .report-stats {
   display: flex;
-  gap: 1.5rem;
-  font-size: 0.875rem;
+  gap: var(--space-6);
+  font-size: var(--font-size-base);
 }
 
 .completion-actions {
-  margin-top: 1.5rem;
   display: flex;
-  gap: 0.75rem;
-  justify-content: center;
   flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
 }
 </style>

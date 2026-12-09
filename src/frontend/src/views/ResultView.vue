@@ -448,132 +448,133 @@ onUnmounted(() => {
 
 <style scoped>
 .result-page {
-  max-width: 900px;
+  max-width: var(--container-content);
   margin: 0 auto;
 }
 
-.loading, .loading-state {
+.loading,
+.loading-state {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 300px;
-  gap: 1rem;
+  min-height: 18.75rem;
+  gap: var(--space-4);
 }
 
 .status-card {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  padding: 1.5rem;
-  background: white;
-  border-radius: 0.75rem;
-  margin-bottom: 2rem;
-  box-shadow: var(--shadow);
+  gap: var(--space-4);
+  margin-bottom: var(--space-8);
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-card);
+  box-shadow: var(--shadow-sm);
 }
 
 .status-card.completed {
-  border-left: 4px solid var(--success-color);
+  border-left: var(--space-1) solid var(--color-success);
 }
 
 .status-card.running {
-  border-left: 4px solid var(--secondary-color);
+  border-left: var(--space-1) solid var(--color-info);
 }
 
 .status-card.failed {
-  border-left: 4px solid var(--error-color);
+  border-left: var(--space-1) solid var(--color-danger);
 }
 
 .status-icon {
-  font-size: 2rem;
+  font-size: var(--font-size-3xl);
 }
 
 .status-text h2 {
-  font-size: 1.25rem;
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--space-1);
+  font-size: var(--font-size-xl);
 }
 
 .status-text p {
-  color: var(--text-secondary);
-  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
 }
 
 .orientation-alert {
-  background: #fff4e5;
-  border: 1px solid #ffb74d;
-  border-left: 4px solid #f57c00;
-  border-radius: 0.5rem;
-  padding: 0.9rem 1.1rem;
-  margin-bottom: 1.5rem;
-  color: #6b3d00;
+  margin-bottom: var(--space-6);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-warning-border);
+  border-left: var(--space-1) solid var(--color-warning);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-ink);
 }
 
 .orientation-alert strong {
   display: block;
-  margin-bottom: 0.35rem;
-  font-size: 1rem;
+  margin-bottom: var(--space-1);
+  font-size: var(--font-size-md);
 }
 
 .orientation-alert p {
   margin: 0;
-  font-size: 0.9rem;
-  line-height: 1.55;
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-base);
 }
 
 .result-section {
-  background: white;
-  padding: 1.5rem;
-  border-radius: 0.75rem;
-  margin-bottom: 1.5rem;
-  box-shadow: var(--shadow);
+  margin-bottom: var(--space-6);
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-card);
+  box-shadow: var(--shadow-sm);
 }
 
 .result-section h2 {
-  font-size: 1.125rem;
-  margin-bottom: 1rem;
-  color: var(--primary-color);
+  margin-bottom: var(--space-4);
+  color: var(--color-accent);
+  font-size: var(--font-size-lg);
 }
 
 .sequencing-entry {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: var(--space-4);
 }
 
 .seq-entry-hint {
-  color: var(--text-secondary, #888);
-  font-size: 0.85rem;
   margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
 }
 
 .metrics-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 1rem;
+  gap: var(--space-4);
 }
 
 .metric-card {
   display: flex;
   flex-direction: column;
-  padding: 1rem;
-  background: var(--bg-secondary);
-  border-radius: 0.5rem;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
 }
 
 .metric-label {
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--space-1);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
 }
 
 .metric-value {
-  font-size: 1.5rem;
-  font-weight: 600;
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-semibold);
 }
 
-/* U-D01/U-L12：模板原本是裸 table，CSS 只匹配不存在的 .primers-table 包装 → 样式全失效。
-   现在模板补上包装层，横向溢出只在容器内滚动，页面本身不横向溢出 */
+/* U-D01/U-L12：兼容类名保留；滚动能力由全局 .table-scroll 提供，
+   这里仅保留页面特有的最小宽度与表格外观。 */
 .primers-table {
   width: 100%;
   max-width: 100%;
@@ -581,170 +582,142 @@ onUnmounted(() => {
   -webkit-overflow-scrolling: touch;
 }
 
-.primers-table:focus-visible {
-  outline: 2px solid var(--primary-color, #4E79C7);
-  outline-offset: 2px;
-}
-
 .primers-table table {
   width: 100%;
-  min-width: 760px;
+  min-width: 47.5rem;
   border-collapse: collapse;
 }
 
 .primers-table th,
 .primers-table td {
-  padding: 0.75rem;
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--color-border-subtle);
   text-align: left;
-  border-bottom: 1px solid var(--border-color);
 }
 
 .primers-table th {
-  font-weight: 600;
-  background: var(--bg-secondary);
+  background: var(--color-surface-sunken);
+  font-weight: var(--font-weight-semibold);
   white-space: nowrap;
 }
 
-/* U-D03：.error-state / .hint-text 只有使用、没有定义（ResultView 内无有效样式） */
+/* U-D03：全局组件层已有错误卡与提示文字，这里只保留页面布局。 */
 .error-state {
+  padding: var(--space-12) var(--space-6);
+  box-shadow: var(--shadow-sm);
   text-align: center;
-  padding: 3rem 1.5rem;
-  background: white;
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow);
-  color: var(--error-color, #c0392b);
-  font-size: 0.95rem;
-  line-height: 1.6;
 }
 
 .error-state p {
   margin: 0;
 }
 
-.hint-text {
-  color: var(--text-secondary, #6b7280);
-  font-size: 0.85rem;
-  line-height: 1.5;
-}
-
 .sequence-cell {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.75rem;
+  max-width: 20rem;
+  min-width: 13.75rem;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
   word-break: break-all;
-  max-width: 320px;
-  min-width: 220px;
 }
 
 .primers-toolbar {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.75rem;
-  gap: 0.75rem;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
 }
 
 .oligo-summary {
-  font-size: 0.875rem;
-  color: var(--text-secondary);
-}
-
-.copy-all-btn {
-  padding: 0.35rem 0.75rem;
-  font-size: 0.8rem;
+  margin-bottom: var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
 }
 
 .copy-row-btn {
-  padding: 0.25rem 0.5rem;
-  border: 1px solid var(--border-color);
-  background: white;
-  border-radius: 6px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
   cursor: pointer;
-  font-size: 0.8rem;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
 }
 
 .copy-row-btn:hover {
-  background: var(--bg-secondary);
+  background: var(--color-surface-sunken);
 }
 
 .name-cell {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.8rem;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
   white-space: nowrap;
 }
 
 .sequence-toolbar {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin-bottom: 0.75rem;
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
 }
 
 .seq-length {
-  font-size: 0.875rem;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
 }
 
 .seq-trim-note {
-  margin: 0 0 0.75rem;
-  font-size: 0.8rem;
-  line-height: 1.5;
-  color: var(--text-secondary);
-  background: var(--bg-secondary, #f7fafc);
-  border-left: 3px solid #4299e1;
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.25rem;
-}
-
-.btn-small {
-  padding: 0.25rem 0.75rem;
-  font-size: 0.75rem;
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--color-info);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
 }
 
 .sequence-display {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.8rem;
-  line-height: 1.8;
-  white-space: pre-wrap;
-  word-break: break-all;
-  background: var(--bg-secondary);
-  padding: 1rem;
-  border-radius: 0.5rem;
-  max-height: 300px;
+  max-height: 18.75rem;
   overflow-y: auto;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
 }
 
 .validation-status {
-  padding: 0.75rem 1rem;
-  border-radius: 0.5rem;
-  background: rgba(239, 68, 68, 0.1);
-  color: var(--error-color);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 
 .validation-status.passed {
-  background: rgba(16, 185, 129, 0.1);
-  color: var(--success-color);
+  background: var(--color-success-bg);
+  color: var(--color-success);
 }
 
 .warnings {
-  margin-top: 1rem;
+  margin-top: var(--space-4);
 }
 
 .warnings h4 {
-  font-size: 0.875rem;
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-base);
 }
 
 .warnings ul {
+  padding-left: var(--space-6);
   list-style: disc;
-  padding-left: 1.5rem;
 }
 
 .warnings li {
-  font-size: 0.875rem;
-  color: var(--text-secondary);
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--space-1);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
 }
 
 .warning-item summary {
@@ -753,27 +726,27 @@ onUnmounted(() => {
 }
 
 .warning-item[open] summary {
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--space-1);
 }
 
 .warning-detail {
-  margin: 0.25rem 0 0.5rem;
-  padding-left: 0.75rem;
-  border-left: 2px solid var(--border-color, #e0e0e0);
-  color: var(--text-secondary);
+  margin: var(--space-1) 0 var(--space-2);
+  padding-left: var(--space-3);
+  border-left: var(--space-1) solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
 }
 
 .result-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 1.5rem;
-  padding: 1rem;
-  background: white;
-  border: 1px solid var(--border-color);
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow);
+  gap: var(--space-3);
+  margin-bottom: var(--space-6);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-card);
+  box-shadow: var(--shadow-sm);
 }
 
 .result-actions .map-error {
@@ -782,55 +755,51 @@ onUnmounted(() => {
 }
 
 .download-section {
-  background: white;
-  padding: 1.5rem;
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow);
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-card);
+  box-shadow: var(--shadow-sm);
 }
 
 .download-section h2 {
-  font-size: 1.125rem;
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-4);
+  font-size: var(--font-size-lg);
 }
 
 .download-buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
+  gap: var(--space-4);
 }
 
 .protocol-content {
-  max-height: 500px;
+  max-height: 31.25rem;
   overflow-y: auto;
 }
 
 .protocol-content pre {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-base);
   white-space: pre-wrap;
   word-wrap: break-word;
-  font-size: 0.875rem;
-  line-height: 1.6;
-  color: var(--text-secondary);
-  margin: 0;
 }
+
 .notes-cell {
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-  max-width: 200px;
+  max-width: 12.5rem;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
 }
 
 .map-toggle-section {
+  padding: var(--space-4);
   text-align: center;
-  padding: 1rem;
 }
 
-.oligo-summary {
-  margin-bottom: 0.75rem;
-  font-size: 0.875rem;
-  color: var(--text-secondary);
-}
 .map-error {
-  margin-top: 0.5rem;
-  color: var(--error-color);
-  font-size: 0.875rem;
+  margin-top: var(--space-2);
+  color: var(--color-danger);
+  font-size: var(--font-size-base);
 }
 </style>

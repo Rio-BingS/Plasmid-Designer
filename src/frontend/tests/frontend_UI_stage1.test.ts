@@ -6,14 +6,14 @@ const read = (path: string) => readFileSync(resolve(__dirname, '../src', path), 
 
 describe('UI 阶段 1 回归锁', () => {
   it('全局提供可见键盘焦点环与 reduced-motion', () => {
-    const css = read('style.css')
+    const css = read('styles/base.css')
     expect(css).toMatch(/:focus-visible\s*\{/)
-    expect(css).toContain('outline: 3px solid #4f46e5')
+    expect(css).toContain('outline: 3px solid var(--color-border-focus)')
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/)
   })
 
   it('键盘焦点不会被组件的鼠标聚焦样式覆盖', () => {
-    expect(read('style.css')).toContain('.form-input:focus:not(:focus-visible)')
+    expect(read('styles/components.css')).toContain('.form-input:focus:not(:focus-visible)')
     expect(read('components/AuthModal.vue')).toContain('.form-input:focus:not(:focus-visible)')
     expect(read('components/EnzymeAutocomplete.vue')).toContain('.es-input:focus:not(:focus-visible)')
     expect(read('views/BatchSequencingView.vue')).toContain('.batch-search:focus:not(:focus-visible)')
@@ -50,7 +50,7 @@ describe('UI 阶段 1 回归锁', () => {
   })
 
   it('缺失的兼容工具类提升为全局样式', () => {
-    const css = read('style.css')
+    const css = read('styles/components.css')
     for (const selector of ['.btn-small', '.btn-sm', '.mono', '.section-title', '.hint-text', '.seq-table']) {
       expect(css).toContain(selector)
     }

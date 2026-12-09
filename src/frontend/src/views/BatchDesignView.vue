@@ -645,25 +645,25 @@ onUnmounted(() => {
 
 <style scoped>
 .batch-design-page {
-  max-width: 900px;
+  max-width: var(--container-content);
   margin: 0 auto;
 }
 
 h1 {
-  font-size: 2rem;
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-3xl);
 }
 
 .subtitle {
-  color: var(--text-secondary);
-  margin-bottom: 2rem;
+  margin-bottom: var(--space-8);
+  color: var(--color-text-secondary);
 }
 
 .batch-form,
 .batch-form-fields {
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: var(--space-6);
 }
 
 .active-batch-toolbar {
@@ -671,146 +671,124 @@ h1 {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.75rem;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--border-color);
-  border-radius: 0.75rem;
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  font-size: 0.875rem;
-}
-
-.form-section {
-  background: white;
-  padding: 1.5rem;
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow);
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-card);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
 }
 
 .form-section h2 {
-  font-size: 1.125rem;
-  margin-bottom: 1rem;
-  color: var(--primary-color);
+  margin-bottom: var(--space-4);
+  color: var(--color-accent);
+  font-size: var(--font-size-lg);
 }
 
 .hint {
-  font-size: 0.875rem;
-  color: var(--text-secondary);
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-4);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
 }
 
 .hint-text {
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-  margin-top: 0.25rem;
+  margin-top: var(--space-1);
 }
 
 .submit-section {
+  padding: var(--space-4) 0;
   text-align: center;
-  padding: 1rem 0;
 }
 
 .submit-btn {
-  min-width: 280px;
+  min-width: 17.5rem;
 }
 
 .error-message {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #dc2626;
-  padding: 0.75rem 1rem;
-  border-radius: 0.5rem;
-  margin-bottom: 1rem;
-  font-size: 0.875rem;
+  margin-bottom: var(--space-4);
 }
 
 .mode-section {
-  background: white;
-  padding: 1rem 1.5rem;
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow);
+  padding: var(--space-4) var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-card);
+  box-shadow: var(--shadow-sm);
 }
 
 .mode-toggle {
   display: inline-flex;
-  border: 1px solid #d1d5db;
-  border-radius: 0.5rem;
   overflow: hidden;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
 }
 
 .mode-btn {
-  padding: 0.5rem 1.5rem;
-  border: none;
-  background: white;
+  padding: var(--space-2) var(--space-6);
+  border: 0;
+  background: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
   cursor: pointer;
-  font-size: 0.9rem;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
 .mode-btn.active {
-  background: var(--primary-color);
-  color: white;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
 }
 
 .mode-hint {
-  margin-top: 0.5rem;
+  margin-top: var(--space-2);
 }
 
 .ignored-hint {
-  color: #b45309;
+  color: var(--color-warning-ink);
 }
 
 .recent-list {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .recent-item {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border-color, #e5e7eb);
-  border-radius: 0.5rem;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
 }
 
 .recent-id {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.85rem;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-base);
 }
 
 .recent-meta {
-  color: var(--text-secondary);
-  font-size: 0.8rem;
   flex: 1;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
 }
 
 .recent-status {
-  font-size: 0.75rem;
-  padding: 0.125rem 0.5rem;
-  border-radius: 999px;
-  background: #f3f4f6;
-  color: #374151;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
 }
 
 .recent-status.status-completed {
-  background: #dcfce7;
-  color: #166534;
+  background: var(--color-success-bg);
+  color: var(--color-success-ink);
 }
 
 .recent-status.status-running,
 .recent-status.status-pending {
-  background: #dbeafe;
-  color: #1e40af;
-}
-
-.btn-danger-outline {
-  background: white;
-  color: #dc2626;
-  border: 1px solid #fecaca;
-}
-
-.btn-danger-outline:hover:not(:disabled) {
-  background: #fef2f2;
+  background: var(--color-info-bg);
+  color: var(--color-info-ink);
 }
 </style>

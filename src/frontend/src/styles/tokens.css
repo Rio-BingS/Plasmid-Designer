@@ -1,0 +1,173 @@
+/* UI 设计 token：页面外壳与通用组件使用。
+   图谱、峰图、碱基和变异证据等科研语义色不在本文件统一，见阶段 4。 */
+
+:root {
+  /* ---------- Primitive：中性色 ---------- */
+  --color-neutral-0: #ffffff;
+  --color-neutral-50: #f8fafc;
+  --color-neutral-100: #f1f5f9;
+  --color-neutral-200: #e2e8f0;
+  --color-neutral-300: #cbd5e1;
+  --color-neutral-400: #94a3b8;
+  --color-neutral-500: #64748b;
+  --color-neutral-600: #475569;
+  --color-neutral-700: #334155;
+  --color-neutral-800: #1f2937;
+  --color-neutral-900: #0f172a;
+
+  /* ---------- Primitive：品牌与状态 ---------- */
+  --color-indigo-50: #eef2ff;
+  --color-indigo-100: #e0e7ff;
+  --color-indigo-500: #6366f1;
+  --color-indigo-600: #4f46e5;
+  --color-indigo-700: #4338ca;
+  --color-indigo-900: #312e81;
+
+  --color-green-50: #ecfdf5;
+  --color-green-100: #dcfce7;
+  --color-green-600: #059669;
+  --color-green-700: #047857;
+  --color-green-900: #064e3b;
+
+  --color-amber-50: #fffbeb;
+  --color-amber-100: #fef3c7;
+  --color-amber-600: #d97706;
+  --color-amber-700: #b45309;
+  --color-amber-900: #78350f;
+
+  --color-red-50: #fef2f2;
+  --color-red-100: #fee2e2;
+  --color-red-600: #dc2626;
+  --color-red-700: #b91c1c;
+  --color-red-900: #7f1d1d;
+
+  --color-cyan-600: #0891b2;
+  --color-cyan-700: #0e7490;
+
+  /* ---------- Semantic：表面、文字、边框 ---------- */
+  --color-surface-page: var(--color-neutral-50);
+  --color-surface-card: var(--color-neutral-0);
+  --color-surface-sunken: var(--color-neutral-100);
+  --color-surface-inverse: var(--color-neutral-900);
+
+  --color-text-primary: var(--color-neutral-800);
+  --color-text-secondary: var(--color-neutral-600);
+  --color-text-muted: var(--color-neutral-500);
+  --color-text-inverse: var(--color-neutral-0);
+
+  --color-border-subtle: var(--color-neutral-200);
+  --color-border-strong: var(--color-neutral-300);
+  --color-border-focus: var(--color-indigo-600);
+
+  /* ---------- Semantic：主操作 ---------- */
+  --color-accent: var(--color-indigo-600);
+  --color-accent-hover: var(--color-indigo-700);
+  --color-accent-tint: var(--color-indigo-50);
+  --color-accent-border: var(--color-indigo-100);
+  --color-accent-ink: var(--color-indigo-900);
+  --color-on-accent: var(--color-neutral-0);
+
+  /* ---------- Semantic：状态 ---------- */
+  --color-success: var(--color-green-700);
+  --color-success-bg: var(--color-green-50);
+  --color-success-border: var(--color-green-600);
+  --color-success-ink: var(--color-green-900);
+
+  --color-warning: var(--color-amber-700);
+  --color-warning-bg: var(--color-amber-50);
+  --color-warning-border: var(--color-amber-600);
+  --color-warning-ink: var(--color-amber-900);
+
+  --color-danger: var(--color-red-600);
+  --color-danger-hover: var(--color-red-700);
+  --color-danger-bg: var(--color-red-50);
+  --color-danger-border: var(--color-red-600);
+  --color-danger-ink: var(--color-red-900);
+
+  --color-info: var(--color-indigo-600);
+  --color-info-bg: var(--color-indigo-50);
+  --color-info-border: var(--color-indigo-500);
+  --color-info-ink: var(--color-indigo-900);
+
+  /* ---------- 兼容旧变量：阶段迁移期间不破坏现有页面 ---------- */
+  --primary-color: var(--color-accent);
+  --primary-hover: var(--color-accent-hover);
+  --secondary-color: var(--color-cyan-600);
+  --success-color: var(--color-success);
+  --warning-color: var(--color-warning);
+  --error-color: var(--color-danger);
+  --text-primary: var(--color-text-primary);
+  --text-secondary: var(--color-text-secondary);
+  --bg-primary: var(--color-surface-card);
+  --bg-secondary: var(--color-surface-sunken);
+  --border-color: var(--color-border-subtle);
+  --shadow: var(--shadow-sm);
+
+  /* ---------- 字体 ---------- */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --font-mono: 'JetBrains Mono', Consolas, Menlo, 'Courier New', monospace;
+
+  --font-size-2xs: 0.6875rem;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.8125rem;
+  --font-size-base: 0.875rem;
+  --font-size-md: 1rem;
+  --font-size-lg: 1.125rem;
+  --font-size-xl: 1.25rem;
+  --font-size-2xl: 1.5rem;
+  --font-size-3xl: 2rem;
+
+  --line-height-tight: 1.35;
+  --line-height-base: 1.6;
+  --line-height-relaxed: 1.75;
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  /* ---------- 间距：4px 基准 ---------- */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  /* ---------- 尺寸与圆角 ---------- */
+  --control-height-sm: 2rem;
+  --control-height-md: 2.5rem;
+  --control-height-lg: 2.75rem;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 9999px;
+
+  --container-content: 900px;
+  --container-wide: 1200px;
+  --container-workbench: 1400px;
+  --container-ultrawide: 1760px;
+
+  /* ---------- 阴影与层级 ---------- */
+  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06), 0 1px 3px rgb(15 23 42 / 0.08);
+  --shadow-md: 0 6px 20px rgb(15 23 42 / 0.14);
+  --shadow-lg: 0 24px 60px rgb(15 23 42 / 0.25);
+
+  --z-sticky: 40;
+  --z-dropdown: 50;
+  --z-modal: 1000;
+  --z-toast: 1100;
+  --z-tooltip: 1200;
+
+  /* ---------- 动效 ---------- */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --focus-ring: 0 0 0 2px var(--color-surface-card), 0 0 0 5px var(--color-border-focus);
+}

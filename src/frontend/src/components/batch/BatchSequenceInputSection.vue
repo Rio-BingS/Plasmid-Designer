@@ -152,98 +152,89 @@ function pickFile() {
 </template>
 
 <style scoped>
-.form-section {
-  background: white;
-  padding: 1.5rem;
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow);
-}
-
 .form-section h2 {
-  font-size: 1.125rem;
-  margin-bottom: 1rem;
-  color: var(--primary-color);
+  margin-bottom: var(--space-4);
+  color: var(--color-accent);
+  font-size: var(--font-size-lg);
 }
 
 .sequence-input {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.875rem;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-base);
   resize: vertical;
 }
 
 .input-actions {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  margin-top: 0.5rem;
+  gap: var(--space-4);
+  margin-top: var(--space-2);
 }
 
 .sequence-count {
-  color: var(--text-secondary);
-  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
 }
 
 .hint-text {
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-  margin-top: 0.25rem;
+  margin-top: var(--space-1);
 }
 
 .preview-table-wrap {
-  margin-top: 1rem;
+  margin-top: var(--space-4);
   overflow-x: auto;
 }
 
 .preview-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
 }
 
 .preview-table th,
 .preview-table td {
-  border-bottom: 1px solid var(--border-color, #e5e7eb);
-  padding: 0.4rem 0.6rem;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border-subtle);
   text-align: left;
 }
 
 .preview-table .row-invalid td {
-  background: #fef2f2;
+  background: var(--color-danger-bg);
 }
 
 .preview-table .name-input {
-  padding: 0.25rem 0.5rem;
-  font-size: 0.85rem;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-size-base);
 }
 
 .preview-table .ok {
-  color: #10b981;
+  color: var(--color-success);
 }
 
 .preview-table .bad {
-  color: #ef4444;
-  font-size: 0.8rem;
+  color: var(--color-danger);
+  font-size: var(--font-size-sm);
 }
 
 .sheet-badge {
-  background: #dbeafe;
-  color: #1d4ed8;
-  border-radius: 999px;
-  padding: 0 0.5rem;
-  font-size: 0.75rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-info-bg);
+  color: var(--color-info-ink);
+  font-size: var(--font-size-xs);
 }
 
 .src-text {
-  color: var(--text-secondary);
-  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
 }
 
 .vec-src-badge {
-  margin-left: 0.35rem;
-  background: #e0e7ff;
-  color: #3730a3;
-  border-radius: 999px;
-  padding: 0 0.4rem;
-  font-size: 0.7rem;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-tint);
+  color: var(--color-accent-ink);
+  font-size: var(--font-size-2xs);
 }
 </style>

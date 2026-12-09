@@ -337,23 +337,18 @@ const excludeEnzymes = defineModel<string[]>('excludeEnzymes', { required: true 
 </template>
 
 <style scoped>
-.form-section {
-  background: white;
-  padding: 1.5rem;
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow);
-}
+/* .form-section 的底色/内边距/圆角/阴影由全局 components.css 提供，这里只留页面特有排版。 */
 
 .form-section h2 {
-  font-size: 1.125rem;
-  margin-bottom: 1rem;
-  color: var(--primary-color);
+  font-size: var(--font-size-lg);
+  margin-bottom: var(--space-4);
+  color: var(--color-accent);
 }
 
 .enzyme-with-count {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .enzyme-with-count > :first-child {
@@ -363,81 +358,82 @@ const excludeEnzymes = defineModel<string[]>('excludeEnzymes', { required: true 
 
 .cut-count-badge {
   flex-shrink: 0;
-  font-size: 0.75rem;
-  padding: 0.125rem 0.5rem;
-  border-radius: 999px;
+  font-size: var(--font-size-xs);
+  padding: 0.125rem var(--space-2);
+  border-radius: var(--radius-pill);
   white-space: nowrap;
 }
 
 .cut-count-badge.warn {
-  background: #fff7ed;
-  color: #c2410c;
-  border: 1px solid #fdba74;
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  border: 1px solid var(--color-warning-border);
 }
 
 .method-cards {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 1rem;
-  margin-bottom: 1rem;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
 }
 
 .method-card {
   width: 100%;
-  padding: 1rem;
-  background: white;
+  padding: var(--space-4);
+  background: var(--color-surface-card);
   color: inherit;
   font: inherit;
   text-align: left;
-  border: 2px solid var(--border-color);
-  border-radius: 0.5rem;
+  border: 2px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
   cursor: pointer;
-  transition: all 0.2s;
+  transition: border-color var(--duration-base) var(--ease-standard),
+    background-color var(--duration-base) var(--ease-standard);
 }
 
 .method-card:hover {
-  border-color: var(--primary-color);
+  border-color: var(--color-accent);
 }
 
 .method-card.active {
-  border-color: var(--primary-color);
-  background-color: rgba(79, 70, 229, 0.05);
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-tint);
 }
 
 .method-card h3 {
-  font-size: 1rem;
-  margin-bottom: 0.25rem;
+  font-size: var(--font-size-md);
+  margin-bottom: var(--space-1);
 }
 
 .method-card p {
-  font-size: 0.75rem;
-  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
 }
 
 .method-params {
-  margin-top: 1rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border-color);
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .checkbox-group {
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
 }
 
 .checkbox-label {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
   cursor: pointer;
 }
 
 .optimize-params {
-  margin-top: 1rem;
+  margin-top: var(--space-4);
 }
 
 .range-inputs {
   display: flex;
-  gap: 1rem;
+  gap: var(--space-4);
 }
 
 .range-inputs input {
@@ -446,14 +442,13 @@ const excludeEnzymes = defineModel<string[]>('excludeEnzymes', { required: true 
 
 .language-toggle {
   display: inline-flex;
-  border: 2px solid var(--border-color);
-  border-radius: 0.5rem;
+  border: 2px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 
 .hint-text {
-  font-size: 0.75rem;
-  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
   margin-top: 0.35rem;
 }
 
@@ -461,8 +456,8 @@ const excludeEnzymes = defineModel<string[]>('excludeEnzymes', { required: true 
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem 1.25rem;
-  margin-top: 0.5rem;
+  gap: var(--space-3) var(--space-5);
+  margin-top: var(--space-2);
 }
 
 .direction-manual {
@@ -470,40 +465,42 @@ const excludeEnzymes = defineModel<string[]>('excludeEnzymes', { required: true 
   align-items: center;
   gap: 0.4rem;
   font-size: 0.78rem;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
 }
 
 .direction-select {
   padding: 0.25rem 0.4rem;
-  border: 1px solid var(--border-color, #d7dbe0);
-  border-radius: 0.375rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
   font-size: 0.78rem;
-  background: white;
+  background: var(--color-surface-card);
 }
 
 .warning-text {
-  color: #b45309;
+  color: var(--color-warning);
 }
 
 .toggle-btn {
-  padding: 0.4rem 1rem;
+  padding: 0.4rem var(--space-4);
   border: none;
-  background: white;
+  background: var(--color-surface-card);
   cursor: pointer;
-  font-size: 0.875rem;
-  transition: all 0.2s;
+  font-size: var(--font-size-base);
+  transition: background-color var(--duration-base) var(--ease-standard),
+    color var(--duration-base) var(--ease-standard);
 }
 
 .toggle-btn:not(:last-child) {
-  border-right: 1px solid var(--border-color);
+  border-right: 1px solid var(--color-border-subtle);
 }
 
 .toggle-btn.active {
-  background: var(--primary-color);
-  color: white;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
 }
 
 .toggle-btn:hover:not(.active) {
-  background: var(--bg-secondary);
+  background: var(--color-surface-sunken);
 }
+
 </style>

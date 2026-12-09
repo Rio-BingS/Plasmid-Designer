@@ -132,30 +132,27 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.cache-page { max-width: 800px; margin: 0 auto; }
-h1 { font-size: 2rem; margin-bottom: 0.25rem; }
-.subtitle { color: var(--text-secondary); margin-bottom: 2rem; }
-.info-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
-.info-card { text-align: center; padding: 1.5rem; background: white; border-radius: 12px; box-shadow: var(--shadow); }
-.info-value { display: block; font-size: 1.125rem; font-weight: 600; color: var(--primary-color); }
-.info-label { display: block; font-size: 0.75rem; color: var(--text-secondary); margin-top: 0.5rem; }
-.mono { font-family: monospace; font-size: 0.875rem !important; word-break: break-all; }
-.actions { display: flex; gap: 0.75rem; }
-.btn-danger { background: #ef4444; color: white; border: none; }
-.btn-danger:hover { background: #dc2626; }
-.message { padding: 0.75rem 1rem; border-radius: 8px; margin-top: 1rem; font-size: 0.875rem; }
-.message.success { background: #dcfce7; color: #166534; }
-.message.error { background: #fee2e2; color: #991b1b; }
-.loading { display: flex; justify-content: center; padding: 3rem; }
-.invalidate-section { background: white; padding: 1.5rem; border-radius: 12px; box-shadow: var(--shadow); margin-bottom: 1rem; }
-.invalidate-section h3 { font-size: 1rem; margin-bottom: 0.75rem; }
-.invalidate-form { display: flex; gap: 0.75rem; align-items: center; }
+.cache-page { max-width: var(--container-content); margin: 0 auto; }
+h1 { font-size: var(--font-size-3xl); margin-bottom: var(--space-1); }
+.subtitle { color: var(--color-text-secondary); margin-bottom: var(--space-8); }
+.info-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-4); margin-bottom: var(--space-8); }
+.info-card { text-align: center; padding: var(--space-6); background: var(--color-surface-card); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
+.info-value { display: block; font-size: var(--font-size-lg); font-weight: var(--font-weight-semibold); color: var(--color-accent); }
+.info-label { display: block; font-size: var(--font-size-xs); color: var(--color-text-secondary); margin-top: var(--space-2); }
+.mono { font-size: var(--font-size-base); word-break: break-all; }
+.actions { display: flex; gap: var(--space-3); }
+.message { padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); margin-top: var(--space-4); font-size: var(--font-size-base); }
+.message.success { background: var(--color-success-bg); color: var(--color-success-ink); }
+.message.error { background: var(--color-danger-bg); color: var(--color-danger-ink); }
+.invalidate-section { background: var(--color-surface-card); border: 1px solid var(--color-border-subtle); padding: var(--space-6); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); margin-bottom: var(--space-4); }
+.invalidate-section h3 { font-size: var(--font-size-md); margin-bottom: var(--space-3); }
+.invalidate-form { display: flex; gap: var(--space-3); align-items: center; }
 .invalidate-form .form-input { flex: 1; }
 .invalidate-form .form-select.small { width: auto; min-width: 120px; }
-.health-section { background: white; padding: 1rem 1.5rem; border-radius: 12px; box-shadow: var(--shadow); margin-bottom: 1rem; display: flex; align-items: center; gap: 1rem; }
-.health-section h3 { font-size: 1rem; margin: 0; }
-.health-badge { padding: 0.25rem 0.75rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
-.health-badge.healthy { background: #dcfce7; color: #166534; }
-.health-badge.degraded { background: #fef3c7; color: #92400e; }
-.health-backend { font-size: 0.875rem; color: var(--text-secondary); }
+.health-section { background: var(--color-surface-card); border: 1px solid var(--color-border-subtle); padding: var(--space-4) var(--space-6); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); margin-bottom: var(--space-4); display: flex; align-items: center; gap: var(--space-4); }
+.health-section h3 { font-size: var(--font-size-md); margin: 0; }
+.health-badge { padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); }
+.health-badge.healthy { background: var(--color-success-bg); color: var(--color-success-ink); }
+.health-badge.degraded { background: var(--color-warning-bg); color: var(--color-warning-ink); }
+.health-backend { font-size: var(--font-size-base); color: var(--color-text-secondary); }
 </style>

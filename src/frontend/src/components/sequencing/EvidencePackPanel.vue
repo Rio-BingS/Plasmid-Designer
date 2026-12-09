@@ -150,23 +150,23 @@ async function retry(): Promise<void> {
 </template>
 
 <style scoped>
-.pack-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 60;
+.pack-overlay { position: fixed; inset: 0; background: color-mix(in srgb, var(--color-surface-inverse) 35%, transparent); z-index: var(--z-modal);
   display: flex; align-items: center; justify-content: center; }
-.pack-panel { background: var(--bg, #fff); border-radius: 8px; max-width: 860px;
-  width: min(92vw, 860px); max-height: 86vh; overflow: auto; padding: 14px 16px; }
-.pack-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.pack-actions { display: flex; gap: 8px; }
-.pack-sites { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
-.chip { border: 1px solid var(--border, #ccc); background: transparent; border-radius: 999px;
-  padding: 2px 10px; cursor: pointer; font-size: 12px; }
-.chip.active { background: var(--accent, #2563eb); color: #fff; border-color: transparent; }
-.pack-body { margin-top: 6px; }
-.pack-detail { color: var(--text-2, #555); margin: 4px 0 10px; }
-.pack-svg { margin: 10px 0; }
-.pack-read-name { font-size: 12px; color: var(--text-2, #555); margin-bottom: 2px; }
-.pack-svg-box :deep(svg) { width: 100%; height: auto; border: 1px solid var(--border, #e2e2e2);
-  border-radius: 4px; }
-.pack-nosvg, .pack-empty, .pack-loading { color: var(--text-3, #888); font-size: 13px; }
-.pack-error { color: #d0342c; font-size: 13px; display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.pack-panel { background: var(--color-surface-card); border-radius: var(--radius-sm); max-width: 860px;
+  width: min(92vw, 860px); max-height: 86vh; overflow: auto; padding: var(--space-4) var(--space-4); }
+.pack-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.pack-actions { display: flex; gap: var(--space-2); }
+.pack-sites { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-3) 0; }
+.chip { border: 1px solid var(--color-border-subtle); background: transparent; border-radius: var(--radius-pill);
+  padding: var(--space-1) var(--space-3); cursor: pointer; font-size: var(--font-size-xs); }
+.chip.active { background: var(--color-info); color: var(--color-on-accent); border-color: transparent; }
+.pack-body { margin-top: var(--space-2); }
+.pack-detail { color: var(--color-text-secondary); margin: var(--space-1) 0 var(--space-3); }
+.pack-svg { margin: var(--space-3) 0; }
+.pack-read-name { font-size: var(--font-size-xs); color: var(--color-text-secondary); margin-bottom: var(--space-1); }
+.pack-svg-box :deep(svg) { width: 100%; height: auto; border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-xs); }
+.pack-nosvg, .pack-empty, .pack-loading { color: var(--color-text-muted); font-size: var(--font-size-sm); }
+.pack-error { color: var(--color-danger); font-size: var(--font-size-sm); display: flex; align-items: center; gap: var(--space-3); margin: var(--space-2) 0; }
 .pack-retry-btn { flex-shrink: 0; }
 </style>

@@ -326,139 +326,129 @@ function switchMode() {
 </template>
 
 <style scoped>
+/* 遮罩 / 面板 / 关闭按钮基础外观与其他 modal 保持一致（结构与 class 不变） */
 .auth-modal {
   position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
+  inset: 0;
+  background: rgb(15 23 42 / 0.5);
+  background: color-mix(in srgb, var(--color-surface-inverse) 50%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1000;
+  z-index: var(--z-modal);
 }
 
 .auth-card {
-  background: white;
-  padding: 2rem;
-  border-radius: 12px;
+  background: var(--color-surface-card);
+  padding: var(--space-8);
+  border-radius: var(--radius-lg);
   width: 100%;
   max-width: 400px;
   position: relative;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-lg);
 }
 
 .close-btn {
   position: absolute;
-  top: 1rem;
-  right: 1rem;
+  top: var(--space-4);
+  right: var(--space-4);
   background: none;
   border: none;
-  font-size: 1.5rem;
+  font-size: var(--font-size-2xl);
   cursor: pointer;
-  color: #999;
+  color: var(--color-text-muted);
 }
 
 .close-btn:hover {
-  color: #333;
+  color: var(--color-text-primary);
 }
 
 .auth-header {
   text-align: center;
-  margin-bottom: 1.5rem;
+  margin-bottom: var(--space-6);
 }
 
 .auth-header h2 {
-  font-size: 1.5rem;
-  margin-bottom: 0.5rem;
+  font-size: var(--font-size-2xl);
+  margin-bottom: var(--space-2);
 }
 
 .auth-header p {
-  color: #666;
-  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
 }
 
 .auth-form {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: var(--space-4);
 }
 
 .form-group {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .form-group label {
-  font-size: 0.875rem;
-  font-weight: 500;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-medium);
 }
 
-.form-input {
-  padding: 0.75rem;
-  border: 1px solid #ddd;
-  border-radius: 6px;
-  font-size: 1rem;
-}
-
+/* 输入框外观来自全局 components.css；这里只保留鼠标聚焦时不显示焦点环的约定 */
 .form-input:focus:not(:focus-visible) {
   outline: none;
-  border-color: var(--primary-color);
-  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1);
+  border-color: var(--color-border-focus);
+  box-shadow: 0 0 0 3px var(--color-accent-border);
 }
 
+/* 错误框外观来自全局 .error-message，这里只补居中 */
 .error-message {
-  padding: 0.75rem;
-  background: rgba(239, 68, 68, 0.1);
-  border-radius: 6px;
-  color: #dc2626;
-  font-size: 0.875rem;
   text-align: center;
 }
 
 .notice-message {
-  padding: 0.75rem;
-  background: rgba(79, 70, 229, 0.08);
-  border-radius: 6px;
-  color: #4f46e5;
-  font-size: 0.875rem;
+  padding: var(--space-3);
+  background: var(--color-info-bg);
+  border: 1px solid var(--color-info-border);
+  border-radius: var(--radius-md);
+  color: var(--color-info-ink);
+  font-size: var(--font-size-base);
   text-align: center;
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-4);
 }
 
 .code-input {
   text-align: center;
-  font-size: 1.4rem;
+  font-size: var(--font-size-xl);
   letter-spacing: 0.5rem;
 }
 
 .cooldown {
-  color: #999;
+  color: var(--color-text-muted);
 }
 
 .closed-text {
-  color: #b45309;
+  color: var(--color-warning);
 }
 
 .submit-btn {
-  margin-top: 0.5rem;
+  margin-top: var(--space-2);
 }
 
 .switch-text {
   text-align: center;
-  font-size: 0.875rem;
-  color: #666;
+  font-size: var(--font-size-base);
+  color: var(--color-text-secondary);
 }
 
 .switch-text a {
-  color: var(--primary-color);
+  color: var(--color-accent);
   cursor: pointer;
   text-decoration: underline;
 }
 
 .switch-text a:hover {
-  color: #4338ca;
+  color: var(--color-accent-hover);
 }
 </style>

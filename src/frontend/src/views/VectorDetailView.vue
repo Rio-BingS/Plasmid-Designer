@@ -148,27 +148,27 @@ async function downloadSeq(format: string) {
 </template>
 
 <style scoped>
-.vector-detail-page { max-width: 1280px; margin: 0 auto; }
-.loading { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 400px; gap: 1rem; }
-.error-state { text-align: center; padding: 3rem; }
-.header { margin-bottom: 1.25rem; }
-.header-row { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.vector-detail-page { max-width: var(--container-wide); margin: 0 auto; }
+.loading { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 400px; gap: var(--space-4); }
+/* 错误框外观来自全局 .error-state，这里只补居中 */
+.error-state { text-align: center; }
+.header { margin-bottom: var(--space-5); }
+.header-row { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
 .seq-link-btn { white-space: nowrap; }
-.back-link { color: var(--text-secondary); text-decoration: none; font-size: 0.875rem; }
-.back-link:hover { color: var(--primary-color); }
-.header h1 { font-size: 2rem; margin: 0.5rem 0; }
-.subtitle { color: var(--text-secondary); }
-.seq-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap; }
-.btn-small { padding: 0.35rem 0.8rem; font-size: 0.85rem; background: var(--bg-primary); border: 1px solid var(--border-color); }
-.vector-meta { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; align-items: center; }
-.meta-tag { padding: 0.25rem 0.75rem; background: var(--bg-secondary); border-radius: 9999px; font-size: 0.75rem; color: var(--text-secondary); }
-.vector-description { width: 100%; font-size: 0.875rem; color: var(--text-secondary); margin-top: 0.5rem; line-height: 1.5; }
-.provenance { margin-top: 0.75rem; padding: 0.6rem 0.85rem; background: var(--bg-secondary); border-radius: 8px; }
-.provenance-title { font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 0.35rem; }
-.provenance-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.15rem; }
-.provenance-list li { display: flex; gap: 0.5rem; font-size: 0.8rem; line-height: 1.5; }
-.provenance-key { flex: 0 0 5rem; color: var(--text-secondary); }
-.provenance-value { color: var(--text-primary); word-break: break-all; }
-.provenance-tip { font-size: 0.75rem; color: var(--text-secondary); margin-top: 0.35rem; }
-@media (max-width: 640px) { .header h1 { font-size: 1.5rem; } }
+.back-link { color: var(--color-text-secondary); text-decoration: none; font-size: var(--font-size-base); }
+.back-link:hover { color: var(--color-accent); }
+.header h1 { font-size: var(--font-size-3xl); margin: var(--space-2) 0; }
+.subtitle { color: var(--color-text-secondary); }
+.seq-actions { display: flex; gap: var(--space-2); margin-top: var(--space-3); flex-wrap: wrap; }
+.vector-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); align-items: center; }
+.meta-tag { padding: var(--space-1) var(--space-3); background: var(--color-surface-sunken); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-pill); font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.vector-description { width: 100%; font-size: var(--font-size-base); color: var(--color-text-secondary); margin-top: var(--space-2); line-height: var(--line-height-base); }
+.provenance { margin-top: var(--space-3); padding: var(--space-3); background: var(--color-surface-sunken); border-radius: var(--radius-md); }
+.provenance-title { font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); margin-bottom: var(--space-1); }
+.provenance-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.provenance-list li { display: flex; gap: var(--space-2); font-size: var(--font-size-sm); line-height: var(--line-height-base); }
+.provenance-key { flex: 0 0 5rem; color: var(--color-text-secondary); }
+.provenance-value { color: var(--color-text-primary); word-break: break-all; }
+.provenance-tip { font-size: var(--font-size-xs); color: var(--color-text-secondary); margin-top: var(--space-1); }
+@media (max-width: 640px) { .header h1 { font-size: var(--font-size-2xl); } }
 </style>

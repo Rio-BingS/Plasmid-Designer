@@ -695,58 +695,52 @@ function loadExample() {
 
 <style scoped>
 .design-page {
-  max-width: 900px;
+  max-width: var(--container-content);
   margin: 0 auto;
 }
 
 h1 {
-  font-size: 2rem;
-  margin-bottom: 0.5rem;
+  font-size: var(--font-size-3xl);
+  margin-bottom: var(--space-2);
 }
 
 .subtitle {
-  color: var(--text-secondary);
-  margin-bottom: 2rem;
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-8);
 }
 
 .design-form {
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: var(--space-6);
 }
 
-.error-message {
-  color: var(--error-color);
-  padding: 0.75rem;
-  background-color: rgba(239, 68, 68, 0.1);
-  border-radius: 0.5rem;
-}
+/* .error-message 的底色/边框/内边距由全局 components.css 提供，这里不再重复定义。 */
 
 .submit-section {
   text-align: center;
-  padding-top: 1rem;
+  padding-top: var(--space-4);
 }
 
 .submit-btn {
   min-width: 200px;
-  font-size: 1.125rem;
+  font-size: var(--font-size-lg);
 }
 
 .clear-btn {
-  margin-left: 0.75rem;
-  font-size: 0.875rem;
-  padding: 0.6rem 1.2rem;
+  margin-left: var(--space-3);
+  font-size: var(--font-size-base);
+  padding: var(--space-2) var(--space-5);
 }
 
 .clear-btn--confirm {
-  border-color: var(--error-color);
-  color: var(--error-color);
-  background: #fff5f5;
+  border-color: var(--color-danger-border);
+  color: var(--color-danger);
+  background: var(--color-danger-bg);
 }
 
 .hint-text {
-  font-size: 0.75rem;
-  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
   margin-top: 0.35rem;
 }
 </style>

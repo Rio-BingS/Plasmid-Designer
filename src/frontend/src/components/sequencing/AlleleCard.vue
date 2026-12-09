@@ -35,12 +35,11 @@ function cdsText(a: { cds_reports?: { name: string; verdict: string; coverage_st
 
 <style scoped>
 /* 解卷积卡样式：随模板从 SequencingPanel.vue 迁入 */
-.allele-box { background: var(--bg-secondary, #f9f9f9); border-radius: 8px; padding: 0.75rem 1rem; }
-.allele-item { font-size: 0.85rem; margin: 0.35rem 0; }
-.allele-row { margin: 0.25rem 0 0.25rem 0.75rem; }
-.allele-seq { margin-right: 0.75rem; }
+.allele-box { background: var(--color-surface-sunken); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); }
+.allele-item { font-size: var(--font-size-sm); margin: var(--space-1) 0; }
+.allele-row { margin: var(--space-1) 0 var(--space-1) var(--space-3); }
+.allele-seq { margin-right: var(--space-3); }
 .allele-cds { color: #2a6f2a; }
 .allele-cds.bad { color: #a12622; }
-.section-title { font-size: 0.95rem; margin: 0 0 0.5rem; }
-.mono { font-family: Consolas, monospace; }
+.section-title { margin-bottom: var(--space-2); }
 </style>

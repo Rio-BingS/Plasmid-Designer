@@ -131,7 +131,7 @@ describe('验证范围按钮样式（P0-4）', () => {
   it('全局样式定义 .scope-btn 与选中态 .scope-btn.active', async () => {
     const fs = await import('node:fs')
     const path = await import('node:path')
-    const css = fs.readFileSync(path.resolve(__dirname, '../src/style.css'), 'utf-8')
+    const css = fs.readFileSync(path.resolve(__dirname, '../src/styles/components.css'), 'utf-8')
     expect(css).toMatch(/\.scope-btn\s*\{/)
     expect(css).toMatch(/\.scope-btn\.active\s*\{[^}]*background/)
   })

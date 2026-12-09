@@ -99,21 +99,18 @@ const emit = defineEmits<{
 
 <style scoped>
 /* read 摘要表样式：随模板从 SequencingPanel.vue 迁入 */
-.table-scroll { width: 100%; overflow-x: auto; }
-.seq-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
-.seq-table th, .seq-table td { padding: 0.42rem 0.52rem; border-bottom: 1px solid var(--border-color, #eee); text-align: left; white-space: nowrap; }
-.seq-table th { background: #F8FAFC; color: #475569; font-weight: 600; }
-.grade-chip { display: inline-block; min-width: 20px; text-align: center; font-weight: 700; border-radius: 6px; padding: 1px 7px; font-size: 0.8rem; }
+.seq-table th, .seq-table td { padding: var(--space-1) var(--space-2); white-space: nowrap; }
+.grade-chip { display: inline-block; min-width: 20px; text-align: center; font-weight: var(--font-weight-bold); border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); font-size: var(--font-size-sm); }
 .grade-A { background: #E5F5E9; color: #227A36; }
 .grade-B { background: #FCF3DC; color: #9A6D00; }
 .grade-C { background: #FBEAE8; color: #A03227; }
 .mini-btn {
-  border: 1px solid var(--border-color, #ddd); background: #fff; border-radius: 4px;
-  font-size: 0.78rem; padding: 0.2rem 0.6rem; cursor: pointer; margin-left: 0.25rem;
+  border: 1px solid var(--color-border-subtle); background: var(--color-surface-card); border-radius: var(--radius-xs);
+  font-size: var(--font-size-xs); padding: var(--space-1) var(--space-2); cursor: pointer; margin-left: var(--space-1);
 }
-.mini-btn:hover { background: var(--bg-secondary, #f5f5f5); }
-.cds-chip { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 0.75rem; }
+.mini-btn:hover { background: var(--color-surface-sunken); }
+.cds-chip { display: inline-block; padding: var(--space-1) var(--space-2); border-radius: var(--radius-pill); font-size: var(--font-size-xs); }
 .cds-covers { background: #E8F6EC; color: #2E9E44; }
 .cds-off { background: #F3F4F6; color: #6B7280; }
-.error-msg { color: #c0392b; font-size: 0.85rem; margin-top: 0.5rem; }
+.error-msg { color: var(--color-danger); font-size: var(--font-size-sm); margin-top: var(--space-2); }
 </style>

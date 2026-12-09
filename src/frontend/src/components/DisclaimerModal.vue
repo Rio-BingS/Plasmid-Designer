@@ -58,63 +58,65 @@ defineExpose({ open: () => { visible.value = true } })
 </template>
 
 <style scoped>
+/* 遮罩 / 面板 / 按钮基础外观与其他 modal 保持一致（结构与 class 不变） */
 .disclaimer-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.45);
+  background: rgb(15 23 42 / 0.5);
+  background: color-mix(in srgb, var(--color-surface-inverse) 50%, transparent);
   backdrop-filter: blur(2px);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1000;
-  padding: 1rem;
+  z-index: var(--z-modal);
+  padding: var(--space-4);
 }
 
 .disclaimer-card {
-  background: #fff;
-  border-radius: 16px;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+  background: var(--color-surface-card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
   max-width: 520px;
   width: 100%;
-  padding: 2rem 2.25rem 1.75rem;
+  padding: var(--space-8) var(--space-10) var(--space-6);
   text-align: center;
   max-height: 90vh;
   overflow-y: auto;
 }
 
 .disclaimer-icon {
-  font-size: 2rem;
-  margin-bottom: 0.5rem;
+  font-size: var(--font-size-3xl);
+  margin-bottom: var(--space-2);
 }
 
 .disclaimer-title {
-  font-size: 1.2rem;
-  margin: 0 0 1rem;
-  color: #1F2937;
+  font-size: var(--font-size-xl);
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-primary);
 }
 
 .disclaimer-body {
   text-align: left;
-  font-size: 0.875rem;
-  line-height: 1.7;
-  color: #4B5563;
-  background: #F8FAFC;
-  border: 1px solid #EEF1F5;
-  border-radius: 10px;
-  padding: 1rem 1.1rem;
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-relaxed);
+  color: var(--color-text-secondary);
+  background: var(--color-surface-page);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
 }
 
 .disclaimer-body p {
-  margin: 0 0 0.6rem;
+  margin: 0 0 var(--space-3);
 }
 
 .disclaimer-body ul {
   margin: 0;
-  padding-left: 1.1rem;
+  padding-left: var(--space-5);
 }
 
 .disclaimer-body li {
-  margin-bottom: 0.45rem;
+  margin-bottom: var(--space-2);
 }
 
 .disclaimer-body li:last-child {
@@ -122,7 +124,7 @@ defineExpose({ open: () => { visible.value = true } })
 }
 
 .disclaimer-body a {
-  color: #4E79C7;
+  color: var(--color-accent);
   text-decoration: none;
 }
 
@@ -131,23 +133,25 @@ defineExpose({ open: () => { visible.value = true } })
 }
 
 .disclaimer-btn {
-  margin-top: 1.25rem;
-  padding: 0.6rem 2.2rem;
-  border: none;
-  border-radius: 8px;
-  background: #4E79C7;
-  color: #fff;
-  font-size: 0.95rem;
+  margin-top: var(--space-5);
+  padding: var(--space-3) var(--space-10);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: var(--font-size-md);
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
 }
 
 .disclaimer-btn:hover {
-  background: #3E63A8;
+  border-color: var(--color-accent-hover);
+  background: var(--color-accent-hover);
 }
 
 .disclaimer-fade-enter-active {
-  transition: opacity 0.2s ease;
+  transition: opacity var(--duration-base) var(--ease-standard);
 }
 
 .disclaimer-fade-enter-from {
