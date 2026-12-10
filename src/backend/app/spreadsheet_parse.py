@@ -50,6 +50,8 @@ PARAM_HEADER_HINTS: List[Tuple[str, Tuple[str, ...]]] = [
     ("homology_arm_5", ("5'同源臂", "5′同源臂", "5'重组臂", "5′重组臂", "同源臂1", "同源臂①", "homology_arm_5", "arm_5")),
     ("homology_arm_3", ("3'同源臂", "3′同源臂", "3'重组臂", "3′重组臂", "同源臂2", "同源臂②", "homology_arm_3", "arm_3")),
     ("homology_arm", ("同源臂长度", "同源臂长", "homology_arm", "arm_length")),
+    ("codon_strategy", ("密码子策略", "优化策略", "codon_strategy")),
+    ("codon_profile", ("密码子表模式", "表达模式", "codon_profile")),
     ("optimize_codons", ("密码子优化", "启用优化", "optimize_codons", "codon_opt")),
 ]
 # 允许出现在多个列的参数键（值合并为列表）
@@ -94,6 +96,18 @@ VECTOR_SOURCE_ALIASES = {
     "inline": "inline", "自己上传载体": "inline", "自己上传": "inline",
     "上传载体": "inline", "上传": "inline",
 }
+CODON_STRATEGY_ALIASES = {
+    "max_cai": "max_cai", "maxcai": "max_cai", "最大cai": "max_cai",
+    "cai最大化": "max_cai", "全局最优": "max_cai", "标准": "max_cai",
+    "harmonize": "harmonize", "harmonization": "harmonize", "协调": "harmonize",
+    "速度协调": "harmonize", "局部速度协调": "harmonize", "trna协调": "harmonize",
+}
+CODON_PROFILE_ALIASES = {
+    "genomic": "genomic", "全基因组": "genomic", "基因组": "genomic", "默认": "genomic",
+    "high_expression": "high_expression", "highexpression": "high_expression",
+    "high_expr": "high_expression", "highexpr": "high_expression",
+    "高表达": "high_expression", "高表达子集": "high_expression", "核糖体基准": "high_expression",
+}
 BOOL_TRUE_ALIASES = {"true", "1", "yes", "y", "是", "开启", "启用", "保留"}
 BOOL_FALSE_ALIASES = {"false", "0", "no", "n", "否", "关闭", "禁用", "无缝", "不保留"}
 
@@ -106,9 +120,10 @@ TEMPLATE_ROWS = [
         "序列名", "序列", "载体来源", "载体", "克隆方法", "插入来源", "线性化",
         "酶1", "酶2", "方向", "目标物种", "排除酶切位点1", "排除酶切位点2",
         "5'接头", "3'接头", "同源臂长度", "5'同源臂", "3'同源臂", "密码子优化", "保留酶切位点",
+        "密码子策略", "密码子表模式",
     ],
-    ["A01-1", "MGEKTKTEKTKTEKTKTEKT", "载体库", "pET-28a", "限制性酶切", "pcr", "", "NdeI", "XhoI", "自动判定", "ecoli", "", "", "", "", "", "", "", "", ""],
-    ["A01-2", "MGDYKDDDDKGGGG", "自己上传载体", "pET-21a", "gibson", "", "双酶切", "", "", "", "", "EcoRI", "BamHI", "", "", "", "", "", "", ""],
+    ["A01-1", "MGEKTKTEKTKTEKTKTEKT", "载体库", "pET-28a", "限制性酶切", "pcr", "", "NdeI", "XhoI", "自动判定", "ecoli", "", "", "", "", "", "", "", "", "", "", ""],
+    ["A01-2", "MGDYKDDDDKGGGG", "自己上传载体", "pET-21a", "gibson", "", "双酶切", "", "", "", "", "EcoRI", "BamHI", "", "", "", "", "", "", "", "", ""],
 ]
 
 # 简单批量模板：只有名称+序列两列（统一参数，无参数列）
@@ -137,7 +152,8 @@ TEMPLATE_GUIDE = [
     ["   的限制酶（可填两列，仅氨基酸输入且启用密码子优化时生效）；"],
     ["   5'接头 / 3'接头：固定 DNA 接头（如 Kozak GCCACC，不参与密码子优化）；"],
     ["   同源臂长度：15-40（Gibson）；5'同源臂 / 3'同源臂：自定义重组臂序列（15-200bp）；"],
-    ["   密码子优化：是 / 否；保留酶切位点：是 / 否（Gibson 双酶切，否 = 无缝连接）。"],
+    ["   密码子优化：是 / 否；保留酶切位点：是 / 否（Gibson 双酶切，否 = 无缝连接）；"],
+    ["   密码子策略：max_cai（最大CAI，默认）/ harmonize（局部速度协调）；密码子表模式：全基因组 / 高表达子集。"],
     ["4. 行数上限 200（批量设计单次最多 100 条）；序列列不要混入编号、备注等文本。"],
     ["5. 也支持 CSV/TSV：另存为 CSV 时请用 UTF-8 或 GBK 编码（Excel 中文环境默认可直接上传）。"],
     ["6. 填好后回到批量设计页（复杂批量模式）上传本文件，在预览表里核对名称与参数后提交。"],
@@ -188,7 +204,7 @@ def generate_template_xlsx(variant: str = "complex") -> bytes:
     ws.column_dimensions["B"].width = 60
     if variant != "simple":
         for col in ("C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
-                    "N", "O", "P", "Q", "R", "S", "T"):
+                    "N", "O", "P", "Q", "R", "S", "T", "U", "V"):
             ws.column_dimensions[col].width = 14
     guide = wb.create_sheet("填写说明")
     for row in guide_rows:
@@ -344,6 +360,12 @@ def _normalize_param(key: str, value: str):
     elif key == "vector_source":
         table, label = VECTOR_SOURCE_ALIASES, "载体来源"
         legal = "载体库 / 自己上传载体"
+    elif key == "codon_strategy":
+        table, label = CODON_STRATEGY_ALIASES, "密码子策略"
+        legal = "max_cai（最大CAI）/ harmonize（局部速度协调）"
+    elif key == "codon_profile":
+        table, label = CODON_PROFILE_ALIASES, "密码子表模式"
+        legal = "全基因组（genomic）/ 高表达子集（high_expression）"
     elif key in ("optimize_codons", "keep_restriction_sites"):
         label = "密码子优化" if key == "optimize_codons" else "保留酶切位点"
         if v in BOOL_TRUE_ALIASES:

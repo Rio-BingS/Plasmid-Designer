@@ -56,6 +56,7 @@ COPY src/backend/ ./backend/
 COPY data/vectors/ ./data/vectors/
 COPY data/codon_tables/ ./data/codon_tables/
 COPY data/codon_pairs/ ./data/codon_pairs/
+COPY data/trna_tables/ ./data/trna_tables/
 COPY data/features/ ./data/features/
 
 # 批量测序分块上传暂存目录：compose 挂具名卷到这里。具名卷首次挂载时继承
@@ -74,6 +75,7 @@ ENV DATA_DIR=/app/data
 ENV VECTORS_DIR=/app/data/vectors
 ENV CODON_TABLES_DIR=/app/data/codon_tables
 ENV CODON_PAIRS_DIR=/app/data/codon_pairs
+ENV TRNA_TABLES_DIR=/app/data/trna_tables
 
 # Switch to non-root user
 USER plasmid

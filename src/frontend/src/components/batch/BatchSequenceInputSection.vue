@@ -24,6 +24,8 @@ function formatExtraParams(p: SpreadsheetRow['params']): string {
   if (p.homology_arm !== undefined) parts.push(`臂长:${p.homology_arm}bp`)
   if (p.homology_arm_5 || p.homology_arm_3) parts.push('自定义臂')
   if (p.optimize_codons !== undefined) parts.push(`优化:${p.optimize_codons ? '是' : '否'}`)
+  if (p.codon_strategy) parts.push(p.codon_strategy === 'harmonize' ? '策略:协调' : '策略:MaxCAI')
+  if (p.codon_profile) parts.push(p.codon_profile === 'high_expression' ? '高表达表' : '全基因组表')
   if (p.keep_restriction_sites !== undefined) parts.push(p.keep_restriction_sites ? '保留位点' : '无缝')
   return parts.join(' / ')
 }

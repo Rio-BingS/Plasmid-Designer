@@ -169,6 +169,8 @@ const ggEnzymeMap = computed(() => {
 const protocolLanguage = ref<'zh' | 'en'>('zh')
 const optimizeCodons = ref(true)
 const targetSpecies = ref('ecoli')
+const codonStrategy = ref<'max_cai' | 'harmonize'>('max_cai')
+const codonProfile = ref<'genomic' | 'high_expression'>('genomic')
 const gcMin = ref(40)
 const gcMax = ref(60)
 const homologyArm = ref(20)
@@ -282,6 +284,8 @@ async function handleSubmit() {
       insert_source: insertSource.value,
       optimize_codons: optimizeCodons.value,
       target_species: targetSpecies.value,
+      codon_strategy: codonStrategy.value,
+      codon_profile: codonProfile.value,
       gc_min: gcMin.value,
       gc_max: gcMax.value,
       homology_arm: homologyArm.value,
@@ -538,6 +542,8 @@ onUnmounted(() => {
         v-model:enzyme3="enzyme3"
         v-model:insert-direction="insertDirection"
         v-model:target-species="targetSpecies"
+        v-model:codon-strategy="codonStrategy"
+        v-model:codon-profile="codonProfile"
         v-model:gc-min="gcMin"
         v-model:gc-max="gcMax"
         v-model:optimize-codons="optimizeCodons"

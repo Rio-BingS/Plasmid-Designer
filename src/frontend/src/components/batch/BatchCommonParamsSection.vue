@@ -20,6 +20,8 @@ const enzyme5 = defineModel<string>('enzyme5', { required: true })
 const enzyme3 = defineModel<string>('enzyme3', { required: true })
 const insertDirection = defineModel<'auto' | 'reverse' | 'plus' | 'minus'>('insertDirection', { required: true })
 const targetSpecies = defineModel<string>('targetSpecies', { required: true })
+const codonStrategy = defineModel<'max_cai' | 'harmonize'>('codonStrategy', { default: 'max_cai' })
+const codonProfile = defineModel<'genomic' | 'high_expression'>('codonProfile', { default: 'genomic' })
 const gcMin = defineModel<number>('gcMin', { required: true })
 const gcMax = defineModel<number>('gcMax', { required: true })
 const optimizeCodons = defineModel<boolean>('optimizeCodons', { required: true })
@@ -176,6 +178,22 @@ const adhocMode = computed<'upload' | 'online'>(() =>
           <input type="checkbox" v-model="optimizeCodons" />
           <span>启用密码子优化</span>
         </label>
+      </div>
+
+      <div class="form-group" v-if="sequenceType === 'amino_acid' && optimizeCodons">
+        <label class="form-label">密码子表基准</label>
+        <select v-model="codonProfile" class="form-select">
+          <option value="genomic">全基因组基准（默认）</option>
+          <option value="high_expression">高表达参考基因集</option>
+        </select>
+      </div>
+
+      <div class="form-group" v-if="sequenceType === 'amino_acid' && optimizeCodons">
+        <label class="form-label">优化策略</label>
+        <select v-model="codonStrategy" class="form-select">
+          <option value="max_cai">全局最大适应度（Max CAI）</option>
+          <option value="harmonize">局部翻译速度协调（Harmonization）</option>
+        </select>
       </div>
 
       <div class="form-group" v-if="sequenceType === 'amino_acid'">

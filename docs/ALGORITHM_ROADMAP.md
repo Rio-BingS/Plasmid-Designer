@@ -16,8 +16,10 @@
 | 合成 oligo 错位交替排列（无完全互补对、片数恒偶） | `core/primer_designer.py` | — |
 | DNAWorks 式 Tm 均一化分片（v2.8.0 起均一化的是相邻片**重叠双链**的 Tm，边界位置与重叠长度 18-25nt 共同作为自由变量；1.2 kb 基因实测极差中位数 1.8-2.6°C，代价是多 2-4 条 oligo） | `core/primer_designer.py`（_tm_homogenize_boundaries） | Hoover & Lubkowski 2002 (NAR, e43) |
 | 交叉杂交主动规避（预建 O(L) 正反互补 12-mer 位置索引，在保持重叠双链 Tm 极差 ≤5°C 前提下通过边界移位与偶数片递增主动避开非重叠片 3' 碰撞，串联重复兜底告警） | `core/primer_designer.py`（`_build_kmer_cross_index` / `_tm_homogenize_boundaries`） | Thachuk & Condon 2007 (BIBE) |
-| 四物种密码子频率表升级至 FDA CoCoPUTs（HIVE-CUTs `Refseq_species.tsv` 基因组基准，最大余数法归一化与 `cocoputs:refseq:<taxid>` 溯源，脚本 `scripts/fetch_cocoputs_tables.py`） | `data/codon_tables/*.yaml`、`app/cache.py` | Alexaki 2019 (J Mol Biol, CoCoPUTs / HIVE-CUTs) |
-| 密码子对偏好 CPB / CPS（同源 FDA CoCoPUTs `Refseq_Bicod.tsv` 四物种 61×61 有义双密码子对数比评分，滑窗精修主动规避强负向抑制对并在结果中输出 `cpb`，脚本 `scripts/fetch_cocoputs_bicod.py`） | `core/codon_pairs.py`、`data/codon_pairs/*.yaml`、`app/cache.py`（`CODON_OPT_ALGO="v2.6"`） | Coleman 2008 (Science)；Alexaki 2019 |
+| 四物种密码子频率表升级至 FDA CoCoPUTs（HIVE-CUTs `Refseq_species.tsv` 基因组基准）与 NCBI RefSeq 高表达核糖体/核心翻译参考集双模式（`codon_profile: genomic / high_expression`，最大余数法归一化，脚本 `scripts/fetch_cocoputs_tables.py`、`scripts/fetch_refseq_high_expr_and_trna.py`） | `data/codon_tables/**/*.yaml`、`app/cache.py` | Alexaki 2019 (J Mol Biol)；Sharp & Li 1987 (NAR) |
+| 宿主 tRNA 适应度 tAI 与局部翻译速度协调 Codon Harmonization（NCBI RefSeq / GtRNAdb `tRNAscan-SE` 核/染色体反密码子拷贝数 + dos Reis 摆动矩阵 + D'Hondt 同工 tRNA 配额轮换与滑窗速度平滑，支持野生型源 CDS 跨宿主局部速度拟合，输出 `tai` 与 `harmony_index`） | `core/trna_adaptiveness.py`、`data/trna_tables/*.yaml`、`core/codon_optimizer.py`（`CODON_OPT_ALGO="v2.7"`） | dos Reis 2004 (NAR)；Angov 2008 (PLoS ONE)；Cannarozzi 2010 (Cell) |
+| mRNA 折叠最小自由能评估 MFE（终评单次调用：已装可选 `ViennaRNA` 时输出 5' TIR 与全序列 37°C Zuker MFE 并受 `MAX_MFE_NT` 保护；默认 MIT 环境采用纯 Python Turner 2004 最近邻动态规划计算 5' 60nt 起始区 `mfe_5prime`） | `core/rna_fold.py`、`core/codon_optimizer.py` | Mathews & Turner 2004 (PNAS)；Kudla 2009 (Science) |
+| 密码子对偏好 CPB / CPS（同源 FDA CoCoPUTs `Refseq_Bicod.tsv` 四物种 61×61 有义双密码子对数比评分，滑窗精修主动规避强负向抑制对并在结果中输出 `cpb`，脚本 `scripts/fetch_cocoputs_bicod.py`） | `core/codon_pairs.py`、`data/codon_pairs/*.yaml`、`app/cache.py` | Coleman 2008 (Science)；Alexaki 2019 |
 | 综合评分 score (0-100)：CAI + GC + 5' 结构 + motif + CPB | `core/codon_optimizer.py`（_optimization_score） | — |
 | 排除限制酶位点（密码子优化 avoid_motifs 避让，缓存键纳入） | `app/design_service.py` | — |
 | 引物 Tm 最近邻法（SantaLucia DNA_NN4 + 盐校正，v2.8.0 收敛为单一实现） | `core/primer_designer.py`（Bio.SeqUtils.MeltingTemp.Tm_NN） | SantaLucia 1998 (PNAS) |
@@ -39,27 +41,13 @@
   pytorch_lightning / scikit-learn。1 核 2G VPS 上与后端同机常驻不可行；
   上游 pyproject 已带 onnxruntime，真要落地应走 ONNX 导出 + 独立微服务
 
-### 2. Codon harmonization / harmony index（GenSmart 专利核心路线）
+### 2. ~~Codon harmonization / harmony index（局部翻译速度协调）~~ ✅ 已实现（2026-12-10）
 
-- **价值**：沿基因匹配宿主 tRNA 丰度曲线（局部翻译速度协调），
-  减少共翻译折叠冲突；GenSmart™ 专利 WO2020024917A1 的多目标之一
-- **门槛**：需要宿主 **tRNA 基因丰度**或分区密码子用法数据——现有
-  `data/codon_tables/*.yaml` 只有单一密码子频率表
-- **建议方案**：扩展 YAML 格式支持 tRNA 丰度列（或引入 tRNAscan-SE 扫描结果）；
-  优化目标从「全局最大 CAI」改为「局部 ramp 拟合 + harmony 打分」；
-  起步可用滑动窗口 CAI 平滑作为 harmonization 的零数据近似
+- **落地实现**：新增 `scripts/fetch_refseq_high_expr_and_trna.py`，从 NCBI RefSeq / GtRNAdb `tRNAscan-SE` 提取四物种核/染色体功能性 tRNA 反密码子基因拷贝数（区分原核 `tRNA-Ile(CAT)` lysidine 修饰与 `tRNA-Met(CAT)`），生成 `data/trna_tables/{Human,CHO,Yeast,Ecoli_K12}.yaml`；在 `core/trna_adaptiveness.py` 实现 dos Reis (2004) `tAI` 计算、确定性 D'Hondt 同工 tRNA 配额分配、局部翻译速度滑窗精修及可选野生型源 CDS 跨宿主局部速度拟合（`codon_strategy: "max_cai" | "harmonize"`，输出 `tai` 与 `harmony_index`）。
 
-### 3. 完整 mRNA 折叠评估（MFE）
+### 3. ~~完整 mRNA 折叠评估（MFE）~~ ✅ 已实现（2026-12-10）
 
-- **价值**：全序列最小自由能精确评估（当前仅 5' 窗口发夹计数近似）
-- **门槛**：ViennaRNA Python 绑定，或自实现 Nussinov/Zuker（工作量大）
-- **建议方案**：可选 ViennaRNA 绑定，仅用于最终评分与报告展示，
-  不进入迭代热路径；未安装时沿用现有近似
-- **核查（2026-10）**：PyPI `viennarna` 有预编译 wheel、无运行时依赖，
-  上游活跃（2.7.x，2025-12 仍有发布）；但许可为**自定义非标准条款**——
-  允许研究/教育/商业使用与修改，但禁止收费再分发、嵌入商业产品需联系作者，
-  与本仓 MIT 不兼容。因此只能作为用户自行安装的可选依赖，
-  不写进 `requirements.txt` 与镜像
+- **落地实现**：新增 `core/rna_fold.py`，仅在优化终评阶段调用一次（不进入迭代或滑窗热路径）。自托管环境自行安装可选依赖 `viennarna`（不写入 `requirements.txt` 与生产镜像，保持本仓纯 MIT 合规）时自动启用 `viennarna` 后端，输出 5' 翻译起始区（60 nt）与全序列（`≤ MAX_MFE_NT`，默认 3000 nt）37°C MFE；默认未安装环境下走纯 Python MIT `turner_5p` 后端，基于 Turner 2004 最近邻堆叠与环自由能动态规划评估 5' 起始区 `mfe_5prime` 并对强发夹（`≤ -15.0 kcal/mol`）给出核糖体装载风险告警。
 
 ### 4. ~~密码子对偏好（CPB）/ 密码子上下文（CC）~~ ✅ 已实现（2026-12-07）
 
@@ -69,10 +57,9 @@
 
 - **落地实现**：在 `core/primer_designer.py` 预建 O(L) 12-mer 正反互补位置索引（`_build_kmer_cross_index`），在 `_tm_homogenize_boundaries` 接缝评分与 `design_synthesis_oligos` 的 `+2` 片递增循环中优先选择「重叠双链 Tm 极差 ≤5°C 且零 3' 12-mer 交叉杂交」的分片；仅在整段串联重复无法消解时保留告警兜底。
 
-### 6. ~~密码子使用数据源更新~~ ✅ 已实现（2026-12-06）
+### 6. ~~密码子使用数据源更新及高表达子集双模式~~ ✅ 已实现（2026-12-06 / 2026-12-10）
 
-- **落地实现**：新增可复现校准脚本 `scripts/fetch_cocoputs_tables.py`，基于 FDA HIVE-CUTs / CoCoPUTs `Refseq_species.tsv`（`objId=537`，基因组级：Human 123,938 CDS、CHO 中国仓鼠 82,201 CDS、Yeast 5,983 CDS、E. coli K-12 W3110 8,348 CDS）更新 `data/codon_tables/{Human,CHO,Yeast,Ecoli_K12}.yaml`，按最大余数法保证同义家族占比精确归一至 `1.00`，并递增 `CODON_OPT_ALGO="v2.5"`。
-- **后续可选扩展**：补充「高表达基因子集 vs 全基因组」双模式或引入细胞系级 Cell Lines CoCoPUTs（J Mol Biol 2026, PMID 41707750）。
+- **落地实现**：`scripts/fetch_cocoputs_tables.py` 基于 FDA CoCoPUTs `Refseq_species.tsv`（`objId=537`）校准四物种全基因组基准表 `data/codon_tables/{Human,CHO,Yeast,Ecoli_K12}.yaml`；`scripts/fetch_refseq_high_expr_and_trna.py` 进一步从同基因组 NCBI RefSeq `cds_from_genomic` 提取 Sharp & Li (1987) 核糖体蛋白与核心翻译延伸/糖酵解高表达参考基因集（每基因座单条代表核 CDS），生成 `data/codon_tables/high_expression/{Human,CHO,Yeast,Ecoli_K12}.yaml`，通过 `codon_profile: "genomic" | "high_expression"` 提供全基因组与高表达双模式切换（`CODON_OPT_ALGO="v2.7"`）。
 
 ## 优先级评估（2026-10）
 

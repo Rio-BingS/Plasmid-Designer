@@ -42,6 +42,13 @@ class CodonOptimizationResult:
     codon_table_used: str = ""  # 实际使用的密码子表名（终审 A-05 透明度）
     score: float = 0.0  # 综合评分 (0-100)
     cpb: Optional[float] = None  # 密码子对偏倚 Codon Pair Bias（有义双密码子 CPS 均值）
+    tai: Optional[float] = None  # 宿主 tRNA 适应指数 tAI (dos Reis 2004, 0-1)
+    harmony_index: Optional[float] = None  # 局部翻译速度协调指数 (0-1)
+    mfe_5prime: Optional[float] = None  # 5' 翻译起始区 (60 nt) 最小自由能 (kcal/mol)
+    mfe: Optional[float] = None  # 全长 CDS 最小自由能 (kcal/mol，仅安装可选 ViennaRNA 时返回)
+    mfe_backend: Optional[str] = None  # "viennarna" | "turner_5p"
+    strategy: str = "max_cai"  # "max_cai" | "harmonize"
+    profile: str = "genomic"  # "genomic" | "high_expression"
 
 
 # 5' 翻译起始区参数（translational ramp，文献支持 15-30 密码子）
@@ -80,8 +87,8 @@ _SPECIES_ALIASES = {
 
 
 def _codon_tables_dir() -> Optional[Path]:
-    """密码子表目录：CODON_TABLES_DIR 配置（环境变量/.env，见 core.paths）优先，
-    其次项目内 data/codon_tables"""
+    """密码子表根目录：CODON_TABLES_DIR 配置（环境变量/.env，见 core.paths）优先，
+    其次项目内 data/codon_tables。保持零参签名以兼容单测 monkeypatch。"""
     from core.paths import codon_tables_dir as _configured_dir
 
     candidates = [_configured_dir()]
@@ -91,12 +98,16 @@ def _codon_tables_dir() -> Optional[Path]:
     return next((p for p in candidates if p and p.is_dir()), None)
 
 
-def resolve_codon_table_file(species: str) -> Optional[Path]:
-    """按物种名解析将要加载的 YAML 表文件；无可用表返回 None"""
+def resolve_codon_table_file(species: str, profile: str = "genomic") -> Optional[Path]:
+    """按物种名与模式（genomic / high_expression）解析将要加载的 YAML 表文件；无可用表返回 None"""
     species_key = (species or "ecoli").lower().strip()
     table_dir = _codon_tables_dir()
     if not table_dir:
         return None
+    if (profile or "genomic").strip().lower() == "high_expression":
+        sub = table_dir / "high_expression"
+        if sub.is_dir():
+            table_dir = sub
 
     files = list(table_dir.glob("*.yaml")) + list(table_dir.glob("*.yml"))
     if not files:
@@ -140,20 +151,25 @@ def resolve_codon_table_file(species: str) -> Optional[Path]:
 
 
 def codon_tables_digest() -> str:
-    """codon_tables 目录的内容指纹（文件名 + mtime + 大小）。
+    """codon_tables 目录（含 high_expression 子目录）的内容指纹（相对路径 + mtime + 大小）。
 
     表清单缓存按它分键：新增/删除/改动 YAML 后键随即变化，不会在 7 天 TTL
     内继续返回旧清单（此前是常量键且无失效入口，改表后前端选不到新表）。"""
     table_dir = _codon_tables_dir()
     if not table_dir:
         return "none"
+    scan_files = list(table_dir.glob("*.yaml")) + list(table_dir.glob("*.yml"))
+    he_dir = table_dir / "high_expression"
+    if he_dir.is_dir():
+        scan_files += list(he_dir.glob("*.yaml")) + list(he_dir.glob("*.yml"))
     parts = []
-    for path in sorted(list(table_dir.glob("*.yaml")) + list(table_dir.glob("*.yml"))):
+    for path in sorted(scan_files, key=lambda p: str(p.relative_to(table_dir))):
         try:
             st = path.stat()
         except OSError:
             continue
-        parts.append(f"{path.name}:{st.st_mtime_ns}:{st.st_size}")
+        rel = str(path.relative_to(table_dir)).replace("\\", "/")
+        parts.append(f"{rel}:{st.st_mtime_ns}:{st.st_size}")
     if not parts:
         return "none"
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:16]
@@ -165,13 +181,13 @@ _TABLE_DIGESTS: Dict[Tuple[str, int, int], str] = {}
 _TABLE_DIGESTS_LOCK = threading.Lock()
 
 
-def codon_table_fingerprint(species: str) -> str:
+def codon_table_fingerprint(species: str, profile: str = "genomic") -> str:
     """物种所用密码子表文件的内容摘要（结果缓存键的一部分）。
 
-    改动 data/codon_tables/*.yaml 后，旧表算出的缓存结果自动失效，
+    改动 data/codon_tables/**/*.yaml 后，旧表算出的缓存结果自动失效，
     不再依赖手动递增 CODON_OPT_ALGO。无可用表时返回 "none"。
     """
-    path = resolve_codon_table_file(species)
+    path = resolve_codon_table_file(species, profile=profile)
     if path is None:
         return "none"
     try:
@@ -201,38 +217,54 @@ class CodonOptimizer:
     def __init__(
         self,
         species: str = "ecoli",
-        custom_codon_table: Optional[Dict[str, float]] = None
+        custom_codon_table: Optional[Dict[str, float]] = None,
+        profile: str = "genomic",
     ):
         """
         初始化密码子优化器
         
         Args:
-            species: 目标物种 (ecoli, human, yeast, etc.)
+            species: 目标物种 (ecoli, human, yeast, cho)
             custom_codon_table: 自定义密码子频率表
+            profile: 密码子表模式 ("genomic" 全基因组基准 | "high_expression" 高表达参考集)
         """
         self.species = species
-        self.codon_freq = self._load_codon_frequency(species)
+        self.profile = "high_expression" if (profile or "").strip().lower() == "high_expression" else "genomic"
+        self.codon_freq = self._load_codon_frequency(species, profile=self.profile)
         self.codon_table_used = self._resolved_table_name
         if custom_codon_table:
             self.codon_freq.update(custom_codon_table)
             self.codon_table_used = "custom"
             self.codon_pair_scores: Dict[str, float] = {}
+            self.tai_weights: Dict[str, float] = {}
+            self.family_rel_tai: Dict[str, float] = {}
         else:
             from core.codon_pairs import load_codon_pair_scores
+            from core.trna_adaptiveness import load_trna_weights
 
             self.codon_pair_scores = load_codon_pair_scores(species)
+            self.tai_weights, self.family_rel_tai = load_trna_weights(species)
 
     def calculate_cpb(self, dna_seq: str) -> Optional[float]:
         """计算编码序列的密码子对偏倚 CPB（相邻有义双密码子 CPS 算术均值）。"""
         from core.codon_pairs import calculate_cpb as _calc_cpb
 
         return _calc_cpb(dna_seq, self.codon_pair_scores)
+
+    def calculate_tai(self, dna_seq: str) -> Optional[float]:
+        """计算编码序列的宿主 tRNA 适应指数 tAI（dos Reis 2004）。"""
+        from core.trna_adaptiveness import calculate_tai as _calc_tai
+
+        return _calc_tai(dna_seq, self.tai_weights)
     
-    def _load_codon_frequency(self, species: str) -> Dict[str, float]:
-        """从 data/codon_tables/*.yaml 加载物种特异性密码子使用频率表；未知物种显式报错。"""
-        yaml_freq, table_name = self._load_codon_frequency_from_yaml(species)
+    def _load_codon_frequency(self, species: str, profile: str = "genomic") -> Dict[str, float]:
+        """从 data/codon_tables 加载物种特异性密码子使用频率表；未知物种显式报错。"""
+        yaml_freq, table_name = self._load_codon_frequency_from_yaml(species, profile=profile)
         if yaml_freq:
-            self._resolved_table_name = table_name
+            if profile == "high_expression" and table_name:
+                self._resolved_table_name = f"{table_name}:high_expression"
+            else:
+                self._resolved_table_name = table_name
             return yaml_freq
         # 终审 A-05：未知物种曾静默回退大肠杆菌表（pichia/insect/bacillus/
         # martian 全部静默返回 COMPLETED 且无任何告警）——用户拿到「看起来
@@ -244,14 +276,16 @@ class CodonOptimizer:
             "（或通过 custom_codon_table 传入自定义频率表）"
         )
 
-    def _load_codon_frequency_from_yaml(self, species: str) -> Tuple[Optional[Dict[str, float]], Optional[str]]:
+    def _load_codon_frequency_from_yaml(
+        self, species: str, profile: str = "genomic"
+    ) -> Tuple[Optional[Dict[str, float]], Optional[str]]:
         """从 data/codon_tables 加载 YAML 频率表，返回 (freq, 表名)。"""
         try:
             import yaml
         except ImportError:
             return None, None
 
-        target = resolve_codon_table_file(species)
+        target = resolve_codon_table_file(species, profile=profile)
         if target is None:
             return None, None
 
@@ -297,7 +331,10 @@ class CodonOptimizer:
         amino_acid_sequence: str,
         avoid_motifs: Optional[List[str]] = None,
         gc_target: Tuple[float, float] = (0.40, 0.60),
-        optimize_level: str = "balanced"
+        optimize_level: str = "balanced",
+        strategy: str = "max_cai",
+        source_dna: Optional[str] = None,
+        source_species: Optional[str] = None,
     ) -> CodonOptimizationResult:
         """
         执行密码子优化
@@ -307,16 +344,30 @@ class CodonOptimizer:
             avoid_motifs: 需要避免的序列motif（如限制性酶切位点）
             gc_target: 目标GC含量范围 (min, max)
             optimize_level: 优化级别 (aggressive, balanced, conservative)
+            strategy: 优化策略 ("max_cai" 全局最大适应度 | "harmonize" 局部翻译速度协调)
+            source_dna: 可选野生型源编码 DNA（仅 strategy="harmonize" 且翻译产物一致时用于跨宿主速度拟合）
+            source_species: 可选源物种名（与 source_dna 配合计算源宿主局部速度曲线）
         
         Returns:
             CodonOptimizationResult 优化结果
         """
         if avoid_motifs is None:
             avoid_motifs = []
+        eff_strategy = "harmonize" if (strategy or "").strip().lower() == "harmonize" else "max_cai"
 
         # 验证输入（字符归一同 core.seq_input：全角＊/异体星号/各类空白）
         amino_acid_sequence = _normalize_aa(amino_acid_sequence)
         self._check_aa(amino_acid_sequence)
+
+        from core.trna_adaptiveness import (
+            build_host_adaptiveness_map,
+            calculate_harmony_index,
+            harmonize_initial_codons,
+            local_speed_profile,
+        )
+        host_adapt = build_host_adaptiveness_map(self.codon_freq, self.family_rel_tai)
+        ref_speed_profile: Optional[List[float]] = None
+        target_pos_speeds: Optional[List[float]] = None
 
         # 隐蔽调控 motif 审查：与用户自定义 motif 合并去重。
         # 终审 A-03：motif 匹配此前只扫正链——非回文 Type IIS 位点
@@ -330,9 +381,30 @@ class CodonOptimizer:
             expanded.extend((m, _seq_revcomp(m)))
         all_avoid = list(dict.fromkeys(expanded + censor))
 
-        # 初始优化：5' 翻译起始区用中等频率密码子（translational ramp），
-        # 其余位置选最高频密码子
-        dna_sequence = self._initial_optimization(amino_acid_sequence, use_ramp=True)
+        if eff_strategy == "harmonize":
+            src_codons: Optional[List[str]] = None
+            src_adapt: Optional[Dict[str, float]] = None
+            if source_dna:
+                clean_src = re.sub(r"\s+", "", source_dna.upper()).replace("U", "T")
+                if len(clean_src) == len(amino_acid_sequence) * 3 and translate(clean_src, stop_at_stop=False) == amino_acid_sequence:
+                    src_codons = [clean_src[i:i + 3] for i in range(0, len(clean_src), 3)]
+                    try:
+                        src_opt = CodonOptimizer(species=source_species or self.species, profile=self.profile)
+                        src_adapt = build_host_adaptiveness_map(src_opt.codon_freq, src_opt.family_rel_tai)
+                    except ValueError:
+                        src_adapt = host_adapt
+                    ref_speed_profile = local_speed_profile(clean_src, src_adapt, window=10)
+            dna_sequence, target_pos_speeds = harmonize_initial_codons(
+                amino_acid_sequence,
+                self.codon_freq,
+                host_adapt,
+                ramp_codons=RAMP_CODONS,
+                source_codons=src_codons,
+                source_adapt=src_adapt,
+            )
+        else:
+            # 初始优化：5' 翻译起始区用中等频率密码子（translational ramp），其余位置选最高频密码子
+            dna_sequence = self._initial_optimization(amino_acid_sequence, use_ramp=True)
 
         # 告警收集：统一在精修与收尾平滑之后按最终序列评估一次，避免精修前后重复/矛盾告警
         warnings: List[str] = []
@@ -348,7 +420,13 @@ class CodonOptimizer:
 
         # GeneOptimizer 式变窗多参数精修（跳过 5' 起始区，保持 ramp 设计）
         dna_sequence = self._sliding_window_refinement(
-            dna_sequence, amino_acid_sequence, all_avoid, gc_target
+            dna_sequence,
+            amino_acid_sequence,
+            all_avoid,
+            gc_target,
+            strategy=eff_strategy,
+            host_adapt=host_adapt if eff_strategy == "harmonize" else None,
+            target_speeds=target_pos_speeds,
         )
 
         # 精修可能轻微移动 GC，做一次收尾平滑
@@ -358,7 +436,7 @@ class CodonOptimizer:
                 list(dna_sequence), amino_acid_sequence, gc_target, all_avoid
             ))
 
-        # 计算指标
+        # 计算指标（MFE 仅在终评阶段调用一次，绝不进入热循环）
         cai = self._calculate_cai(dna_sequence, amino_acid_sequence)
         gc_content = self._calculate_gc_content(dna_sequence)
         gc_distribution = self._calculate_gc_distribution(dna_sequence)
@@ -374,7 +452,26 @@ class CodonOptimizer:
         if self._has_poly_x(dna_sequence, 4):
             warnings.append("警告：序列中仍存在 ≥4 连续同聚碱基（poly-X）")
 
+        from core.rna_fold import STRONG_5P_HAIRPIN_KCAL, evaluate_mrna_folding
+
+        fold_report = evaluate_mrna_folding(dna_sequence)
+        if (
+            fold_report is not None
+            and fold_report.mfe_5prime is not None
+            and fold_report.mfe_5prime <= STRONG_5P_HAIRPIN_KCAL
+        ):
+            warnings.append(
+                f"警告：5' 翻译起始区二级结构较稳定（ΔG = {fold_report.mfe_5prime:.1f} kcal/mol），可能影响核糖体装载"
+            )
+
         cpb_val = self.calculate_cpb(dna_sequence)
+        tai_val = self.calculate_tai(dna_sequence)
+        hi_val = calculate_harmony_index(
+            dna_sequence,
+            host_adapt,
+            reference_profile=ref_speed_profile,
+            ramp_codons=RAMP_CODONS,
+        )
         score = self._optimization_score(
             dna_sequence, cai, gc_content, gc_target, final_motifs, cpb=cpb_val
         )
@@ -390,6 +487,13 @@ class CodonOptimizer:
             score=score,
             codon_table_used=self.codon_table_used or "",
             cpb=round(cpb_val, 4) if cpb_val is not None else None,
+            tai=round(tai_val, 4) if tai_val is not None else None,
+            harmony_index=hi_val,
+            mfe_5prime=fold_report.mfe_5prime if fold_report is not None else None,
+            mfe=fold_report.mfe_full if fold_report is not None else None,
+            mfe_backend=fold_report.backend if fold_report is not None else None,
+            strategy=eff_strategy,
+            profile=self.profile,
         )
 
     def _sliding_window_refinement(
@@ -398,22 +502,21 @@ class CodonOptimizer:
         aa_seq: str,
         avoid_motifs: List[str],
         gc_target: Tuple[float, float],
-        window: int = 4
+        window: int = 4,
+        strategy: str = "max_cai",
+        host_adapt: Optional[Dict[str, float]] = None,
+        target_speeds: Optional[List[float]] = None,
     ) -> str:
         """GeneOptimizer (Raab 2010) 式变窗多参数精修。
 
         长度为 window 的密码子窗口沿编码区滑动，每个窗口枚举同义变体
-        组合（当前位置 + 每位置频率前 2 的备选），按「窗口 CAI + GC 窗口
-        贴近度」取最优。不触碰 5' 翻译起始区（保持 translational ramp）。
-
-        motif 与同聚物只在「被改动的窗口 ± margin」内检查：窗口内的同义
-        替换只能改变这一段里的 motif / poly-X，别处的与候选无关。此前按
-        整条序列判定，收敛后仍残留一个 motif（_iterative_optimization 已
-        就此告警的合法情形）就会让每个候选都被否掉，整段精修变成空操作。
-        margin 取最长 avoid motif（optimize 已把反向互补一并加入）+3，
-        覆盖跨边界的 motif 与 poly-X(4) 判定。
+        组合（当前位置 + 每位置频率前 2 的备选），按策略取最优：
+        - max_cai：窗口 CAI + GC 窗口贴近度 + 双密码子 CPS；
+        - harmonize：局部速度包络拟合度 + 同工密码子轮换 + GC 贴近度 + 双密码子 CPS。
+        不触碰 5' 翻译起始区（保持 translational ramp）。
         """
         from itertools import product as iproduct
+        from core.trna_adaptiveness import harmonize_window_score
 
         dna = dna_seq
         n = len(aa_seq)
@@ -421,6 +524,15 @@ class CodonOptimizer:
             return dna
         ramp_end = RAMP_CODONS
         margin = max((len(m) for m in avoid_motifs), default=0) + 3
+        is_harm = (strategy == "harmonize" and host_adapt is not None and target_speeds is not None)
+
+        def _eval_win(seq_str: str, st: int) -> float:
+            if is_harm:
+                assert host_adapt is not None and target_speeds is not None
+                return harmonize_window_score(
+                    seq_str, st, window, gc_target, host_adapt, target_speeds, self.codon_pair_scores
+                )
+            return self._window_score(seq_str, st, window, gc_target)
 
         for start in range(ramp_end, n - window + 1):
             pool = []
@@ -431,11 +543,16 @@ class CodonOptimizer:
                     pool.append([cur])
                     continue
                 ranked = sorted(CODON_TABLE[aa], key=lambda c: -self.codon_freq.get(c, 0))
-                alts = [c for c in ranked if c != cur][:2]
+                max_f = self.codon_freq.get(ranked[0], 0.0) if ranked else 0.0
+                if is_harm and max_f > 0:
+                    viable = [c for c in ranked if c != cur and self.codon_freq.get(c, 0.0) >= 0.15 * max_f]
+                    alts = viable[:2] if viable else [c for c in ranked if c != cur][:1]
+                else:
+                    alts = [c for c in ranked if c != cur][:2]
                 pool.append([cur] + alts)
 
             best_dna = dna
-            best_score = self._window_score(dna, start, window, gc_target)
+            best_score = _eval_win(dna, start)
             for combo in iproduct(*pool):
                 candidate = dna[:start * 3] + ''.join(combo) + dna[(start + window) * 3:]
                 if candidate == dna:
@@ -447,7 +564,7 @@ class CodonOptimizer:
                     continue
                 if self._has_poly_x(local, 4):
                     continue
-                s = self._window_score(candidate, start, window, gc_target)
+                s = _eval_win(candidate, start)
                 if s > best_score + 1e-9:
                     best_dna, best_score = candidate, s
             dna = best_dna

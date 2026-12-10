@@ -3,10 +3,12 @@
 > **当前状态（已接线）**：以下业务流程已接入缓存读写——
 > - 设计结果（完成态）：后台任务完成后写入；`GET /api/design/{id}` 读缓存，未命中读存储并回填（TTL 24h）
 > - 密码子优化：`app/design_service.py` 按 (算法版本 `algo`=`CODON_OPT_ALGO`, 密码子表摘要,
->   密码子对表摘要, 序列, 物种, GC 区间, 排除酶) 键缓存（TTL 24h）。
->   - 密码子表/密码子对表摘要：该物种实际加载的 `CODON_TABLES_DIR` 与 `CODON_PAIRS_DIR` 下
->     YAML 文件内容的 sha256 前 16 位（`core.codon_optimizer.codon_table_fingerprint` /
->     `core.codon_pairs.codon_pair_fingerprint`），进程内按 (路径, mtime, 大小) 缓存，
+>   密码子对表摘要, tRNA 权重表摘要, 优化策略 `codon_strategy`, 密码子表模式 `codon_profile`,
+>   序列, 物种, GC 区间, 排除酶) 键缓存（TTL 24h）。
+>   - 密码子表/密码子对表/tRNA 表摘要：该物种实际加载的 `CODON_TABLES_DIR`（含 `high_expression/`）、
+>     `CODON_PAIRS_DIR` 与 `TRNA_TABLES_DIR` 下 YAML 文件内容的 sha256 前 16 位
+>     （`core.codon_optimizer.codon_table_fingerprint` / `core.codon_pairs.codon_pair_fingerprint` /
+>     `core.trna_adaptiveness.trna_table_fingerprint`），进程内按 (路径, mtime, 大小) 缓存，
 >     表文件不变时不重复读盘。改表（含换目录环境变量）后摘要随之变化，旧结果
 >     自动不再命中，**无需**递增 `CODON_OPT_ALGO`；旧条目在 Redis 里按 TTL 自然过期。
 >     多 worker / 多实例各自读本机文件，各实例的表须一致，否则同一请求会算出不同结果。

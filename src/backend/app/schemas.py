@@ -63,6 +63,14 @@ class DesignOptions(BaseModel):
     insert_source: Literal["pcr", "gene_synthesis"] = Field(default="pcr", description="插入片段来源")
     optimize_codons: bool = Field(default=True, description="是否进行密码子优化")
     target_species: str = Field(default="ecoli", description="目标物种")
+    codon_strategy: Literal["max_cai", "harmonize"] = Field(
+        default="max_cai",
+        description="密码子优化策略：max_cai=全局最大适应度；harmonize=局部翻译速度协调（同工 tRNA 均衡）",
+    )
+    codon_profile: Literal["genomic", "high_expression"] = Field(
+        default="genomic",
+        description="密码子表模式：genomic=全基因组基准；high_expression=高表达核糖体/核心翻译参考集",
+    )
     gc_min: float = Field(default=40.0, ge=20, le=50)
     gc_max: float = Field(default=60.0, ge=50, le=80)
     homology_arm: int = Field(default=20, ge=15, le=40, description="Gibson同源臂长度")
@@ -374,6 +382,13 @@ class DesignResult(BaseModel):
     cai: Optional[float] = None
     gc_content: Optional[float] = None
     cpb: Optional[float] = None
+    tai: Optional[float] = None
+    harmony_index: Optional[float] = None
+    mfe_5prime: Optional[float] = None
+    mfe: Optional[float] = None
+    mfe_backend: Optional[str] = None
+    codon_strategy: Optional[Literal["max_cai", "harmonize"]] = None
+    codon_profile: Optional[Literal["genomic", "high_expression"]] = None
 
     # 载体信息
     vector_id: str
@@ -498,6 +513,10 @@ class RowParams(BaseModel):
         description="该行自定义 3′ 重组臂序列（custom_arms 模式）")
     optimize_codons: Optional[bool] = Field(
         default=None, description="该行是否启用密码子优化")
+    codon_strategy: Optional[Literal["max_cai", "harmonize"]] = Field(
+        default=None, description="该行密码子优化策略（max_cai / harmonize）")
+    codon_profile: Optional[Literal["genomic", "high_expression"]] = Field(
+        default=None, description="该行密码子表模式（genomic / high_expression）")
     keep_restriction_sites: Optional[bool] = Field(
         default=None, description="该行 Gibson 双酶切是否保留连接处酶切位点")
     design_backbone_primers: Optional[bool] = Field(

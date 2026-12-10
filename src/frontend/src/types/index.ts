@@ -4,6 +4,8 @@ export type SequenceType = 'amino_acid' | 'dna'
 export type CloningMethod = 'gibson' | 'golden_gate' | 'restriction' | 'gene_synthesis'
 // 插入片段来源（与克隆方法正交）：pcr=设计 PCR 扩增引物；gene_synthesis=设计重叠合成 oligo
 export type InsertSource = 'pcr' | 'gene_synthesis'
+export type CodonStrategy = 'max_cai' | 'harmonize'
+export type CodonProfile = 'genomic' | 'high_expression'
 export type DesignStatus = 'pending' | 'running' | 'completed' | 'failed'
 
 /** 一次性载体的元件（与载体 YAML / 图谱契约同形，strand 允许 1/-1/0） */
@@ -64,6 +66,8 @@ export interface DesignRequest {
   insert_source?: InsertSource
   optimize_codons: boolean
   target_species: string
+  codon_strategy?: CodonStrategy
+  codon_profile?: CodonProfile
   gc_min: number
   gc_max: number
   homology_arm: number
@@ -222,6 +226,13 @@ export interface DesignResult {
   cai?: number
   gc_content?: number
   cpb?: number | null
+  tai?: number | null
+  harmony_index?: number | null
+  mfe_5prime?: number | null
+  mfe?: number | null
+  mfe_backend?: string | null
+  codon_strategy?: CodonStrategy | null
+  codon_profile?: CodonProfile | null
   vector_id: string
   vector_name: string
   final_length?: number

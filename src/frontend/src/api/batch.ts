@@ -94,6 +94,8 @@ export interface SpreadsheetRow {
     homology_arm_5?: string
     homology_arm_3?: string
     optimize_codons?: boolean
+    codon_strategy?: 'max_cai' | 'harmonize'
+    codon_profile?: 'genomic' | 'high_expression'
     keep_restriction_sites?: boolean
     design_backbone_primers?: boolean
   }

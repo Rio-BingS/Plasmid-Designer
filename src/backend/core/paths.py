@@ -67,3 +67,7 @@ def codon_tables_dir() -> Path:
 
 def codon_pairs_dir() -> Path:
     return resolve_dir("CODON_PAIRS_DIR", PROJECT_ROOT / "data" / "codon_pairs")
+
+
+def trna_tables_dir() -> Path:
+    return resolve_dir("TRNA_TABLES_DIR", PROJECT_ROOT / "data" / "trna_tables")

@@ -1,0 +1,116 @@
+# Cricetulus griseus（中国仓鼠，CHO 细胞亲本）高表达参考基因子集密码子使用频率表（NCBI RefSeq CriGri-PICRH-1.0）
+# 数据源: NCBI RefSeq (GCF_003668045.3_CriGri-PICRH-1.0_cds_from_genomic.fna.gz)
+# 抓取日期: 2026-12-10；筛选准则: Sharp & Li (1987) 核糖体蛋白 + 核心翻译延伸/糖酵解高表达参考基因（每基因座单条代表核 CDS）
+# 高表达参考集规模: 97 代表基因 / 26525 密码子 (GC=51.820%)
+
+species: Cricetulus griseus (CHO 细胞亲本，中国仓鼠)
+taxonomy_id: 10029
+profile: high_expression
+data_provenance: ncbi:refseq_high_expr:10029 (NCBI RefSeq GCF_003668045.3_CriGri-PICRH-1.0, 97 canonical high-expression genes / 26525 codons, fetched 2026-12-10)
+
+# 苯丙氨酸 Phe (F)
+TTT: 0.45  # per_thousand=16.173
+TTC: 0.55  # per_thousand=19.981
+
+# 亮氨酸 Leu (L)
+TTA: 0.04  # per_thousand=3.582
+TTG: 0.14  # per_thousand=11.612
+CTT: 0.14  # per_thousand=11.499
+CTC: 0.19  # per_thousand=15.608
+CTA: 0.07  # per_thousand=5.467
+CTG: 0.42  # per_thousand=34.458
+
+# 异亮氨酸 Ile (I)
+ATT: 0.38  # per_thousand=20.547
+ATC: 0.54  # per_thousand=28.992
+ATA: 0.08  # per_thousand=4.147
+
+# 甲硫氨酸 Met (M)
+ATG: 1.00  # per_thousand=24.769
+
+# 缬氨酸 Val (V)
+GTT: 0.21  # per_thousand=14.929
+GTC: 0.25  # per_thousand=17.191
+GTA: 0.10  # per_thousand=6.899
+GTG: 0.44  # per_thousand=30.839
+
+# 丝氨酸 Ser (S)
+TCT: 0.23  # per_thousand=13.157
+TCC: 0.26  # per_thousand=14.515
+TCA: 0.10  # per_thousand=5.957
+TCG: 0.05  # per_thousand=2.752
+AGT: 0.13  # per_thousand=7.427
+AGC: 0.23  # per_thousand=12.856
+
+# 脯氨酸 Pro (P)
+CCT: 0.33  # per_thousand=16.098
+CCC: 0.32  # per_thousand=15.796
+CCA: 0.26  # per_thousand=12.667
+CCG: 0.09  # per_thousand=4.185
+
+# 苏氨酸 Thr (T)
+ACT: 0.28  # per_thousand=14.854
+ACC: 0.38  # per_thousand=19.830
+ACA: 0.26  # per_thousand=13.723
+ACG: 0.08  # per_thousand=4.298
+
+# 丙氨酸 Ala (A)
+GCT: 0.35  # per_thousand=26.730
+GCC: 0.39  # per_thousand=30.575
+GCA: 0.19  # per_thousand=14.552
+GCG: 0.07  # per_thousand=5.730
+
+# 酪氨酸 Tyr (Y)
+TAT: 0.40  # per_thousand=10.858
+TAC: 0.60  # per_thousand=16.475
+
+# 终止密码子 (Stop)
+TAA: 0.46  # per_thousand=1.697
+TAG: 0.19  # per_thousand=0.679
+TGA: 0.35  # per_thousand=1.282
+
+# 色氨酸 Trp (W)
+TGG: 1.00  # per_thousand=8.671
+
+# 组氨酸 His (H)
+CAT: 0.41  # per_thousand=9.576
+CAC: 0.59  # per_thousand=13.949
+
+# 谷氨酰胺 Gln (Q)
+CAA: 0.19  # per_thousand=6.598
+CAG: 0.81  # per_thousand=28.087
+
+# 天冬酰胺 Asn (N)
+AAT: 0.42  # per_thousand=14.892
+AAC: 0.58  # per_thousand=20.170
+
+# 赖氨酸 Lys (K)
+AAA: 0.33  # per_thousand=30.575
+AAG: 0.67  # per_thousand=63.299
+
+# 天冬氨酸 Asp (D)
+GAT: 0.46  # per_thousand=21.979
+GAC: 0.54  # per_thousand=25.749
+
+# 谷氨酸 Glu (E)
+GAA: 0.39  # per_thousand=25.184
+GAG: 0.61  # per_thousand=39.133
+
+# 半胱氨酸 Cys (C)
+TGT: 0.48  # per_thousand=6.861
+TGC: 0.52  # per_thousand=7.427
+
+# 精氨酸 Arg (R)
+CGT: 0.14  # per_thousand=9.953
+CGC: 0.21  # per_thousand=14.364
+CGA: 0.15  # per_thousand=10.707
+CGG: 0.16  # per_thousand=11.310
+AGA: 0.16  # per_thousand=11.461
+AGG: 0.18  # per_thousand=12.554
+
+# 甘氨酸 Gly (G)
+GGT: 0.23  # per_thousand=17.493
+GGC: 0.37  # per_thousand=27.144
+GGA: 0.22  # per_thousand=16.098
+GGG: 0.18  # per_thousand=13.384
+

@@ -27,6 +27,8 @@ export interface DesignDraft {
   protocolLanguage?: string
   optimizeCodons?: boolean
   targetSpecies?: string
+  codonStrategy?: 'max_cai' | 'harmonize'
+  codonProfile?: 'genomic' | 'high_expression'
   gcMin?: number
   gcMax?: number
   homologyArm?: number

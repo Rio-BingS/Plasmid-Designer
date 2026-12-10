@@ -55,7 +55,8 @@ VECTOR_CACHE_TTL = 604800  # 7 天
 #       motif 避让覆盖反向链、滑窗精修（v2.5.0–v2.8.0）
 # v2.4：终止符不入 ramp/CAI、物种词边界匹配、收尾告警去重
 # v2.5：四物种密码子表升级至 FDA CoCoPUTs（HIVE-CUTs RefSeq/GenBank）基准（ALGORITHM_ROADMAP #6）
-CODON_OPT_ALGO = "v2.6"  # v2.6：接入同源 FDA CoCoPUTs Refseq_Bicod 61×61 密码子对偏好评分 CPS/CPB（ALGORITHM_ROADMAP #4）
+# v2.6：接入同源 FDA CoCoPUTs Refseq_Bicod 61×61 密码子对偏好评分 CPS/CPB（ALGORITHM_ROADMAP #4）
+CODON_OPT_ALGO = "v2.7"  # v2.7：新增全基因组/高表达双模式、tRNA 局部速度协调 Harmonization 与 MFE 终评（ALGORITHM_ROADMAP #2/#3/#6）
 # v2：酶表统一到 Bio.Restriction（REBASE），由 26 种扩为 47 种（v2.8.0）
 # v3：增加 golden_gate_enzymes（REBASE 数据驱动的 Golden Gate 候选酶）
 # v4：克隆与排除酶全面对齐 REBASE 商业酶
@@ -304,21 +305,37 @@ class CacheManager:
     
     # ==================== 密码子优化缓存 ====================
 
-    def _codon_opt_key(self, sequence, species, gc_min, gc_max, exclude_enzymes) -> str:
+    def _codon_opt_key(
+        self,
+        sequence,
+        species,
+        gc_min,
+        gc_max,
+        exclude_enzymes,
+        codon_strategy: str = "max_cai",
+        codon_profile: str = "genomic",
+    ) -> str:
         """密码子优化结果的缓存键。
 
-        除算法版本与输入外，还带上该物种所用密码子表文件的内容摘要
-        （按 mtime/大小在进程内缓存）：改 data/codon_tables/*.yaml 后旧结果
-        自动失效，不必手动递增 CODON_OPT_ALGO（审查 10 M6）。
+        除算法版本与输入外，还带上该物种所用密码子表、密码子对表与 tRNA 权重表
+        的内容摘要（按 mtime/大小在进程内缓存），以及优化策略与表达模式：
+        改 YAML 表文件后旧结果自动失效，不必手动递增 CODON_OPT_ALGO（审查 10 M6）。
         """
         from core.codon_optimizer import codon_table_fingerprint
         from core.codon_pairs import codon_pair_fingerprint
+        from core.trna_adaptiveness import trna_table_fingerprint
+
+        eff_strategy = "harmonize" if (codon_strategy or "").strip().lower() == "harmonize" else "max_cai"
+        eff_profile = "high_expression" if (codon_profile or "").strip().lower() == "high_expression" else "genomic"
 
         return self._generate_key(
             "codon_opt",
             algo=CODON_OPT_ALGO,
-            table=codon_table_fingerprint(species),
+            table=codon_table_fingerprint(species, profile=eff_profile),
             pair_table=codon_pair_fingerprint(species),
+            trna_table=trna_table_fingerprint(species),
+            strategy=eff_strategy,
+            profile=eff_profile,
             sequence=sequence,
             species=species,
             gc_min=gc_min,
@@ -333,10 +350,15 @@ class CacheManager:
         gc_min: float,
         gc_max: float,
         result: Dict,
-        exclude_enzymes: Optional[List[str]] = None
+        exclude_enzymes: Optional[List[str]] = None,
+        codon_strategy: str = "max_cai",
+        codon_profile: str = "genomic",
     ) -> bool:
-        """缓存密码子优化结果（exclude_enzymes 参与缓存键）"""
-        key = self._codon_opt_key(sequence, species, gc_min, gc_max, exclude_enzymes)
+        """缓存密码子优化结果（exclude_enzymes / codon_strategy / codon_profile 参与缓存键）"""
+        key = self._codon_opt_key(
+            sequence, species, gc_min, gc_max, exclude_enzymes,
+            codon_strategy=codon_strategy, codon_profile=codon_profile,
+        )
         return self.backend.set(key, result, DESIGN_CACHE_TTL)
 
     def get_codon_optimization(
@@ -345,10 +367,15 @@ class CacheManager:
         species: str,
         gc_min: float,
         gc_max: float,
-        exclude_enzymes: Optional[List[str]] = None
+        exclude_enzymes: Optional[List[str]] = None,
+        codon_strategy: str = "max_cai",
+        codon_profile: str = "genomic",
     ) -> Optional[Dict]:
         """获取缓存的密码子优化结果"""
-        key = self._codon_opt_key(sequence, species, gc_min, gc_max, exclude_enzymes)
+        key = self._codon_opt_key(
+            sequence, species, gc_min, gc_max, exclude_enzymes,
+            codon_strategy=codon_strategy, codon_profile=codon_profile,
+        )
         return self.backend.get(key)
     
     # ==================== 载体信息缓存 ====================

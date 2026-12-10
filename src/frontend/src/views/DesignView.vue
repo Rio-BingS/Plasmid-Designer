@@ -38,6 +38,8 @@ const protocolLanguage = ref<'zh' | 'en'>('zh')
 // 密码子优化
 const optimizeCodons = ref(true)
 const targetSpecies = ref('ecoli')
+const codonStrategy = ref<'max_cai' | 'harmonize'>('max_cai')
+const codonProfile = ref<'genomic' | 'high_expression'>('genomic')
 const gcMin = ref(40)
 const gcMax = ref(60)
 
@@ -207,6 +209,8 @@ function currentDraft() {
     protocolLanguage: protocolLanguage.value,
     optimizeCodons: optimizeCodons.value,
     targetSpecies: targetSpecies.value,
+    codonStrategy: codonStrategy.value,
+    codonProfile: codonProfile.value,
     gcMin: gcMin.value,
     gcMax: gcMax.value,
     homologyArm: homologyArm.value,
@@ -260,6 +264,8 @@ function applyDraft(d: Record<string, any>) {
   protocolLanguage.value = oneOf(d.protocolLanguage, ['zh', 'en'] as const, 'zh')
   if (typeof d.optimizeCodons === 'boolean') optimizeCodons.value = d.optimizeCodons
   if (typeof d.targetSpecies === 'string' && d.targetSpecies) targetSpecies.value = d.targetSpecies
+  codonStrategy.value = oneOf(d.codonStrategy, ['max_cai', 'harmonize'] as const, 'max_cai')
+  codonProfile.value = oneOf(d.codonProfile, ['genomic', 'high_expression'] as const, 'genomic')
   gcMin.value = num(d.gcMin, gcMin.value)
   gcMax.value = num(d.gcMax, gcMax.value)
   homologyArm.value = num(d.homologyArm, homologyArm.value)
@@ -328,6 +334,8 @@ function clearForm() {
   insertSource.value = 'pcr'
   optimizeCodons.value = true
   targetSpecies.value = 'ecoli'
+  codonStrategy.value = 'max_cai'
+  codonProfile.value = 'genomic'
   gcMin.value = 40
   gcMax.value = 60
   homologyArm.value = 20
@@ -481,6 +489,8 @@ async function handleSubmit() {
       insert_source: insertSource.value,
       optimize_codons: optimizeCodons.value,
       target_species: targetSpecies.value,
+      codon_strategy: codonStrategy.value,
+      codon_profile: codonProfile.value,
       gc_min: gcMin.value,
       gc_max: gcMax.value,
       homology_arm: homologyArm.value,
@@ -636,6 +646,8 @@ function loadExample() {
         v-model:homology-arm="homologyArm"
         v-model:optimize-codons="optimizeCodons"
         v-model:target-species="targetSpecies"
+        v-model:codon-strategy="codonStrategy"
+        v-model:codon-profile="codonProfile"
         v-model:gc-min="gcMin"
         v-model:gc-max="gcMax"
         v-model:exclude-enzymes="excludeEnzymes"

@@ -289,6 +289,22 @@ onUnmounted(() => {
               <span class="metric-label">密码子对偏好 (CPB)</span>
               <span class="metric-value">{{ (result.cpb >= 0 ? '+' : '') + result.cpb.toFixed(3) }}</span>
             </div>
+            <div v-if="result.tai != null" class="metric-card" title="宿主 tRNA 适应指数（tRNA Adaptation Index，dos Reis 2004，基于宿主核/染色体 tRNA 反密码子基因拷贝数与摆动配对计算）">
+              <span class="metric-label">tRNA 适应度 (tAI)</span>
+              <span class="metric-value">{{ result.tai.toFixed(3) }}</span>
+            </div>
+            <div v-if="result.harmony_index != null" class="metric-card" title="局部翻译速度协调指数（0~1，越高代表滑动窗口延伸速度越平稳且同工 tRNA 负载更均衡）">
+              <span class="metric-label">速度协调度 (Harmony)</span>
+              <span class="metric-value">{{ result.harmony_index.toFixed(3) }}</span>
+            </div>
+            <div v-if="result.mfe_5prime != null" class="metric-card" :title="`5' 翻译起始区（前 60 nt）mRNA 二级结构最小自由能（引擎: ${result.mfe_backend || 'turner_5p'}；接近 0 表示无强二级结构阻碍核糖体装载）`">
+              <span class="metric-label">5′ 起始区 MFE</span>
+              <span class="metric-value">{{ result.mfe_5prime.toFixed(1) }} kcal/mol</span>
+            </div>
+            <div v-if="result.mfe != null" class="metric-card" title="全长 CDS mRNA 折叠最小自由能（ViennaRNA 37°C）">
+              <span class="metric-label">全序列 MFE</span>
+              <span class="metric-value">{{ result.mfe.toFixed(1) }} kcal/mol</span>
+            </div>
             <div class="metric-card">
               <span class="metric-label">构建体长度</span>
               <span class="metric-value">{{ result.final_length?.toLocaleString() || 'N/A' }} bp</span>

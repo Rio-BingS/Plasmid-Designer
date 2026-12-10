@@ -76,7 +76,7 @@ def test_calculate_cpb_and_optimizer_active_pair_preference():
 
 def test_design_result_exposes_cpb_and_cache_tracks_pair_fingerprint(monkeypatch, tmp_path):
     """端到端设计响应包含 cpb 指标，且密码子对表内容变化自动切换缓存指纹。"""
-    assert CODON_OPT_ALGO == "v2.6"
+    assert CODON_OPT_ALGO == "v2.7"
     req = DesignRequest(
         sequence="MKVLWAALLTFLGCAATSGSQAPDRRNRLALASLLRLQGVSS",
         sequence_type=SequenceType.AMINO_ACID,

@@ -8,6 +8,17 @@
 
 ## [Unreleased]
 
+### 升级注意
+
+- **`CODON_OPT_ALGO` `v2.6→v2.7`**：密码子优化缓存键现同时纳入优化策略 `codon_strategy`（默认 `"max_cai"`）、密码子表基准 `codon_profile`（默认 `"genomic"`）与宿主 tRNA 权重表内容指纹（`data/trna_tables/*.yaml`）；既有默认调用（`max_cai` + `genomic`）向下完全兼容。
+- **可选 `ViennaRNA` 许可隔离**：`core/rna_fold.py` 运行时动态探测 `RNA` 模块（`viennarna` 自定义许可与 MIT 不兼容，不写入 `requirements.txt` 与生产镜像）；未安装时自动走内置纯 Python MIT `turner_5p` 后端计算 5′ 翻译起始区（60 nt）MFE。
+
+### 新增
+
+- **全基因组与高表达参考基因子集双模式（`ALGORITHM_ROADMAP` #6 扩展）**：新增复现脚本 `scripts/fetch_refseq_high_expr_and_trna.py`，从 NCBI RefSeq 官方基因组注释提取 Sharp & Li (1987) 核糖体蛋白与核心翻译延伸/糖酵解高表达参考基因集（每基因座单条代表核 CDS，最大余数法精确归一至 `1.00`），生成 `data/codon_tables/high_expression/{Human,CHO,Yeast,Ecoli_K12}.yaml`；`DesignOptions`、`RowParams`、单条/批量设计页与复杂批量 Excel 模板新增 `codon_profile`（`genomic` / `high_expression`）。
+- **宿主 tRNA 适应度（tAI）与局部翻译速度协调（`ALGORITHM_ROADMAP` #2）**：提取四物种核/染色体功能性 tRNA 反密码子基因拷贝数（区分细菌 `tRNA-Ile(CAT)` lysidine 修饰与 `tRNA-Met(CAT)`），生成 `data/trna_tables/{Human,CHO,Yeast,Ecoli_K12}.yaml` 与 `core/trna_adaptiveness.py`；新增 `codon_strategy="harmonize"`（确定性 D'Hondt 同工 tRNA 配额轮换 + 滑窗局部速度包络拟合，并支持野生型源编码 DNA 跨宿主速度曲线匹配），结果响应与结果页新增 `tai`（tRNA 适应度）与 `harmony_index`（速度协调度）指标。
+- **mRNA 二级结构最小自由能评估（`ALGORITHM_ROADMAP` #3）**：新增 `core/rna_fold.py`，仅在密码子优化终评阶段执行一次（不进热循环）；未装 `ViennaRNA` 时以 Turner 2004 最近邻堆叠与环自由能动态规划评估 5′ 60 nt 起始区 `mfe_5prime` 并对强发夹（`≤ -15.0 kcal/mol`）给出核糖体装载风险告警，已装 `ViennaRNA` 时额外输出全序列 `mfe`（受 `MAX_MFE_NT=3000` 长度上限保护）。
+
 ## [2.37.0-alpha.12] - 2026-12-07
 
 > 分支 `feat/matchmap-focus` 预发布（未合并 `main`）；基于 `2.37.0-alpha.11`。

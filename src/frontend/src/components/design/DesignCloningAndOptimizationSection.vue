@@ -35,6 +35,8 @@ const autoTrimStartCodon = defineModel<boolean>('autoTrimStartCodon', { required
 const homologyArm = defineModel<number>('homologyArm', { required: true })
 const optimizeCodons = defineModel<boolean>('optimizeCodons', { required: true })
 const targetSpecies = defineModel<string>('targetSpecies', { required: true })
+const codonStrategy = defineModel<'max_cai' | 'harmonize'>('codonStrategy', { default: 'max_cai' })
+const codonProfile = defineModel<'genomic' | 'high_expression'>('codonProfile', { default: 'genomic' })
 const gcMin = defineModel<number>('gcMin', { required: true })
 const gcMax = defineModel<number>('gcMax', { required: true })
 const excludeEnzymes = defineModel<string[]>('excludeEnzymes', { required: true })
@@ -310,6 +312,25 @@ const excludeEnzymes = defineModel<string[]>('excludeEnzymes', { required: true 
         </select>
         <p v-if="codonTables.length" class="hint-text">
           可用密码子表: {{ codonTables.map(t => t.name || t.id).join(', ') }}
+        </p>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">密码子表基准</label>
+        <select v-model="codonProfile" class="form-select">
+          <option value="genomic">全基因组基准（FDA CoCoPUTs 默认）</option>
+          <option value="high_expression">高表达参考基因集（核糖体 / 核心翻译基因）</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">优化策略</label>
+        <select v-model="codonStrategy" class="form-select">
+          <option value="max_cai">全局最大适应度（Max CAI，默认）</option>
+          <option value="harmonize">局部翻译速度协调（Harmonization / 同工 tRNA 均衡）</option>
+        </select>
+        <p class="hint-text">
+          协调模式按宿主同工 tRNA 容量分配同义密码子并平滑局部延伸速度，适合易错折叠或跨宿主表达蛋白
         </p>
       </div>
 

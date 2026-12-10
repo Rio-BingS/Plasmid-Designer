@@ -88,6 +88,8 @@ def process_sequence(
     gc_min: float,
     gc_max: float,
     exclude_enzymes: Optional[List[str]] = None,
+    codon_strategy: str = "max_cai",
+    codon_profile: str = "genomic",
 ) -> Tuple[str, Optional[float], Optional[float], List[str]]:
     """处理输入序列 → DNA；返回 (dna, cai, gc, warnings)。
 
@@ -140,14 +142,19 @@ def process_sequence(
     # 终审 A-05：未知物种在此显式失败（设计结果 FAILED + 错误明细），
     # 不再静默回退大肠杆菌表——此前 pichia/insect/bacillus/martian 全部
     # 静默返回 COMPLETED。CodonOptimizer 构造抛 ValueError。
-    optimizer = CodonOptimizer(species=target_species)
+    optimizer = CodonOptimizer(species=target_species, profile=codon_profile)
     if optimize_codons:
-        # 密码子优化结果缓存（24h TTL）：同 (序列, 物种, GC 区间, 排除酶) 直接复用
+        # 密码子优化结果缓存（24h TTL）：同 (序列, 物种, 策略, 表模式, GC 区间, 排除酶) 直接复用
         cache_key_enzymes = sorted(exclude_enzymes)
         try:
             cached_opt = cache.get_codon_optimization(
-                sequence=seq, species=target_species, gc_min=gc_min, gc_max=gc_max,
+                sequence=seq,
+                species=target_species,
+                gc_min=gc_min,
+                gc_max=gc_max,
                 exclude_enzymes=cache_key_enzymes,
+                codon_strategy=codon_strategy,
+                codon_profile=codon_profile,
             )
         except Exception:
             cached_opt = None
@@ -163,6 +170,7 @@ def process_sequence(
             seq,
             gc_target=(gc_min / 100, gc_max / 100),
             avoid_motifs=motifs,
+            strategy=codon_strategy,
         )
         # 终审 D-04：未知限制酶、经优化仍无法排除的位点这两条局部告警
         # 此前被整体丢弃（exclude_enzymes=["NotAnEnzyme"] 返回 warnings=[]，
@@ -182,6 +190,8 @@ def process_sequence(
                 gc_min=gc_min,
                 gc_max=gc_max,
                 exclude_enzymes=cache_key_enzymes,
+                codon_strategy=codon_strategy,
+                codon_profile=codon_profile,
                 result={
                     "dna_sequence": result.dna_sequence,
                     "cai": result.cai,
@@ -247,15 +257,46 @@ def run_design(
             request.gc_min,
             request.gc_max,
             exclude_enzymes=effective_exclude or None,
+            codon_strategy=request.codon_strategy,
+            codon_profile=request.codon_profile,
         )
         result.optimized_sequence = optimized_dna
         result.cai = cai
         result.gc_content = gc
         if cai is not None and optimized_dna:
+            from core.codon_optimizer import CodonOptimizer, RAMP_CODONS
             from core.codon_pairs import calculate_cpb, load_codon_pair_scores
+            from core.rna_fold import evaluate_mrna_folding
+            from core.trna_adaptiveness import (
+                build_host_adaptiveness_map,
+                calculate_harmony_index,
+                calculate_tai,
+                load_trna_weights,
+            )
 
+            result.codon_strategy = request.codon_strategy
+            result.codon_profile = request.codon_profile
             _cpb = calculate_cpb(optimized_dna, load_codon_pair_scores(request.target_species))
             result.cpb = round(_cpb, 4) if _cpb is not None else None
+
+            _tai_abs, _tai_rel = load_trna_weights(request.target_species)
+            _tai = calculate_tai(optimized_dna, _tai_abs)
+            result.tai = round(_tai, 4) if _tai is not None else None
+
+            try:
+                _opt_meta = CodonOptimizer(species=request.target_species, profile=request.codon_profile)
+                _host_adapt = build_host_adaptiveness_map(_opt_meta.codon_freq, _tai_rel)
+                result.harmony_index = calculate_harmony_index(
+                    optimized_dna, _host_adapt, ramp_codons=RAMP_CODONS
+                )
+            except Exception:
+                result.harmony_index = None
+
+            _fold = evaluate_mrna_folding(optimized_dna)
+            if _fold is not None:
+                result.mfe_5prime = _fold.mfe_5prime
+                result.mfe = _fold.mfe_full
+                result.mfe_backend = _fold.backend
         result.warnings.extend(seq_warnings)
 
         # 2. 对纯基因编码区先做 ORF/三联体密码子合法性校验（非 3 倍数固定接头如 5bp Kozak
