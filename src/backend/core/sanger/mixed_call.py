@@ -67,14 +67,23 @@ def collect_mixed_variants(read_results: List[Dict], ref_seq: str,
             if not ({b for b in (called, sec) if b in "ACGT"} - {ref_b}):
                 continue  # 两等位都是参考碱基：噪声双峰，不是变异
             af = round(float(e.get("ratio") or 0) / (1 + float(e.get("ratio") or 0)), 3)
+            llr_val = e.get("site_mix_llr")
+            hc_val = e.get("site_mix_high_conf")
             ent = by_pos.setdefault(rp, {
                 "ref_pos": rp, "ref_base": ref_b, "called_base": called,
                 "secondary_base": sec, "af": af, "reads": [],
+                **({"site_mix_llr": llr_val} if llr_val is not None else {}),
+                **({"site_mix_high_conf": bool(hc_val)} if hc_val is not None else {}),
             })
             if af > ent["af"]:
                 ent.update({"called_base": called, "secondary_base": sec, "af": af})
             elif af == ent["af"] and sec and sec != ent["secondary_base"]:
                 ent["secondary_base"] = f"{ent['secondary_base']}/{sec}"
+            if llr_val is not None:
+                prev_llr = ent.get("site_mix_llr")
+                ent["site_mix_llr"] = max(prev_llr, llr_val) if prev_llr is not None else llr_val
+            if hc_val is not None:
+                ent["site_mix_high_conf"] = bool(ent.get("site_mix_high_conf")) or bool(hc_val)
             if r["filename"] not in ent["reads"]:
                 ent["reads"].append(r["filename"])
             ent.setdefault("read_pos", {}).setdefault(r["filename"], int(e["pos"]))

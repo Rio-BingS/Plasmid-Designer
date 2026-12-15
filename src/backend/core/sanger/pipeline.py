@@ -110,6 +110,7 @@ from core.sanger.homopolymer import (  # noqa: F401
     pos_ranges_str,
     run_label,
 )
+from core.sanger.joint_caller import call_variants_jointly
 from core.sanger.judge import judge
 from core.sanger.mixed_call import collect_mixed_variants
 from core.sanger.mixed_model import (  # noqa: F401
@@ -163,7 +164,7 @@ TRACY_BIN = os.environ.get("TRACY_BIN", "tracy")
 
 # 结果口径版本（goal_sanger_full_fix_v2 §2）：写入每次分析 result["algo_version"]，
 # 任何改变结论口径的提交都要递增并在 HANDOVER §2 登记
-SANGER_ALGO_VERSION = "v19"  # v19: 2026-12-06 同聚物 COUNT_CONFIRMED 变体主行 indel 长度与 poly 子行 abs(PolyCall.delta) 对齐并括注比对长度（KNOWN_ISSUES #10）；v18: 2026-12-03 重叠区相邻(±5bp)不一致单 read indel 互检分歧降为 unresolved（overlap_discordance），不再双双确证判 ✗（xr1b）；v17: 2026-11-12 二期 ReadCall——read 级套峰判定（全程/某点后/局部，readcall.py），套峰段内差异与 split-read 断点不作确证、不逐位记 mixed_variant；单条 read 套峰报 seq_overlap_peaks 待定，不同 read 同区段套峰才报 mixed_template 疑似混合模板；SANGER_READ_MIXED_CALL=0 回旧口径；v16: 2026-11-10 v3.2 回归修复——可信区分核心区(≤700)/尾端扩展区(计覆盖、单 read 不确证、双峰不计分级)、单 read 区外低置信、未决差异按分区进待核或只列出、孤立双峰按 AF 0.23 分流、低丰度双峰须 2 read 印证、删 mutual_support、ORF ≤12bp 同框校正；v15: goal v3.1——峰形门控（peak_shape）、复核队列三级聚合+结论行预算、头行唯一来源 verdict.headline、indel 双坐标(左对齐+HGVS 3′)+consequence、范围记忆按用户隔离；v14: goal v3 W10——scope 来源推断 infer_scope（design_insert/filename_match）、parse-reference 预设、Form scope、批量「验证范围」列；v13: W9——resolve_auto 参考名×read 名歧义判别、显式选择未去重（嵌套可选/重名报错）、变体 coords 双坐标（质粒+c./p.）
+SANGER_ALGO_VERSION = "v20"  # v20: 2026-12-15 统一四层架构重构（Layer 1 TraceProfile 逐碱基物理信号与同位共峰/连续 Q_eff + Layer 2 Viterbi HMM 单一真相源状态分段 + Layer 3 JointSiteCaller 多 read 贝叶斯对数似然联合裁决 + Layer 4 VerdictEngine 去无关一票否决）；v19: 2026-12-06 同聚物 COUNT_CONFIRMED 变体主行 indel 长度与 poly 子行 abs(PolyCall.delta) 对齐并括注比对长度（KNOWN_ISSUES #10）；v18: 2026-12-03 重叠区相邻(±5bp)不一致单 read indel 互检分歧降为 unresolved（overlap_discordance），不再双双确证判 ✗（xr1b）；v17: 2026-11-12 二期 ReadCall——read 级套峰判定（全程/某点后/局部，readcall.py），套峰段内差异与 split-read 断点不作确证、不逐位记 mixed_variant；单条 read 套峰报 seq_overlap_peaks 待定，不同 read 同区段套峰才报 mixed_template 疑似混合模板；SANGER_READ_MIXED_CALL=0 回旧口径；v16: 2026-11-10 v3.2 回归修复——可信区分核心区(≤700)/尾端扩展区(计覆盖、单 read 不确证、双峰不计分级)、单 read 区外低置信、未决差异按分区进待核或只列出、孤立双峰按 AF 0.23 分流、低丰度双峰须 2 read 印证、删 mutual_support、ORF ≤12bp 同框校正；v15: goal v3.1——峰形门控（peak_shape）、复核队列三级聚合+结论行预算、头行唯一来源 verdict.headline、indel 双坐标(左对齐+HGVS 3′)+consequence、范围记忆按用户隔离；v14: goal v3 W10——scope 来源推断 infer_scope（design_insert/filename_match）、parse-reference 预设、Form scope、批量「验证范围」列；v13: W9——resolve_auto 参考名×read 名歧义判别、显式选择未去重（嵌套可选/重名报错）、变体 coords 双坐标（质粒+c./p.）
 
 
 # tracy basecall -f json 的 primarySeq/secondarySeq 字段自 v0.3.10 起已稳定
@@ -751,13 +752,18 @@ def analyze(
     for r in read_results:
         _rc_call = read_calls.get(r["filename"])
         r["read_mixing"] = _rc_call.legacy()
-    # 跨 read 双峰互检：一条引物的双峰位点若被其他引物测过且峰形单一、判读
-    # 一致，多半是这条 read 自己的信号噪声（常见于引物首端信号爬升区）；
-    # 其他引物同报双峰才倾向真实混合。结论与建议均按互检结果措辞
+    # 跨 read 双峰互检（传入 read_calls：套峰段已由 Read 级事件承载，不再逐位泄露）
     mixed_corroboration = _corroborate_mixed(
-        read_results, batch_bg=_bc_background_positions(batch_control))
+        read_results, batch_bg=_bc_background_positions(batch_control),
+        read_calls=read_calls)
 
-    variants = _variant_confidence_pass(variants, read_results, poly_local_ratio, read_calls)
+    # Layer 3 统一多 read 贝叶斯位点联合裁决（取代单代表 read 20 层 if 补丁与 30 列互检悬崖）
+    profiles_by_read = {
+        r["filename"]: r["_trace_profile"]
+        for r in read_results if r.get("_trace_profile") is not None
+    }
+    variants = call_variants_jointly(
+        variants, read_results, profiles_by_read, poly_local_ratio, read_calls)
     # 单点双峰次等位（goal T7）：映射到参考，verdict 按 AF/判定范围分流；
     # 套峰段内的双峰由 read 级结论报出，不逐位记
     mixed_variants = collect_mixed_variants(read_results, ref,
@@ -882,6 +888,8 @@ def analyze(
         "variants": variants, "unresolved_sites": unresolved_sites,
         "primer_checks": primer_checks,
         "cds_reports": cds_reports, "errors": errors, "reads": read_results,
+        "read_calls": read_calls.to_list(),
+        "circular": bool(circular),
         "mixed_profiles": mixed_profiles, "mixed_variants": mixed_variants,
         "mixed_corroboration": mixed_corroboration, "consensus": consensus,
         "coverage": coverage, "features": features or [],
@@ -941,7 +949,7 @@ def analyze(
         "reads": [
             {k: v for k, v in r.items()
              if k not in ("trace", "peak_indices", "cross_variants", "tracy_calls", "_sigmaps", "_width_cache",
-                          "raw_bases", "trim_start")}
+                          "_trace_profile", "_segment_result", "raw_bases", "trim_start")}
             for r in read_results
         ],
         # 峰图原始数据（与 reads 同序）：四通道 + 碱基 + 质量 + 峰位置。

@@ -246,13 +246,20 @@ def _fail_site_count(blocking: List[Dict]) -> int:
 
 
 def _unres_blocks(v: Dict) -> bool:
-    """未决差异是否进待核（2026-11-10 分区口径）：
+    """未决差异是否进待核（Layer 3/4 联合口径）：
 
-    - 核心区 / 多 read / 无分区信息（旧记录）→ 待核（T1：证据不足 ≠ 一致）；
-    - 尾端扩展区（tail_gray 之后、信号达标）→ 待核：不静默也不确证（T12）；
-    - 首端（含 31–60bp 灰区）：仅干净替换（Q≥30、非双峰位）待核（S9），
-      其余为引物区噪声；
-    - 信号区外 → 只列出备查；Q≥40 且突变主峰 ≥85% 的替换例外，进待核（S13）。"""
+    - 强互检矛盾 / 重叠区分歧 / 套峰段内差异 → 始终待核；
+    - 单 read 极低质量噪点（Q<20 且联合后验 P_real<0.05，无强冲突）→ 只记 info；
+    - 核心区 / 尾端扩展区 / 多 read / 无分区信息 → 待核；
+    - 首端（含 front_gray）：仅干净替换（Q≥30、非双峰位）待核（S9）；
+    - 信号区外：仅 Q≥40 且突变主峰 ≥85% 的清晰替换待核（S13）。"""
+    if v.get("cross_read_conflict") or v.get("adjacent_indel_discordance") or v.get("in_mixed_template"):
+        return True
+    if ((v.get("support_reads") or 1) < 2
+            and (v.get("read_q") or 0) < 20
+            and v.get("p_real") is not None
+            and float(v["p_real"]) < 0.05):
+        return False
     zc = v.get("zone_class")
     if zc in (None, "core", "tail_ext"):
         return True
@@ -613,6 +620,13 @@ def build_verdict(result: Dict, ref_length: int, scope=None,
     # 保留旧行为进 blocking
     for u in sites:
         rp = int(u.get("ref_pos") or 0)
+        # Layer 4：参考图谱自身的 CDS 注释偏差（orf_annotation_suspect）属于参考文件
+        # 提示而非测序样品异常，记入 info 不再一票把测序正常的克隆判成 pending
+        if u.get("kind") == "orf_annotation_suspect":
+            _info("orf_annotation_suspect", None,
+                  u.get("detail") or "参考 CDS 注释与最长 ORF 偏差超出护栏，建议核对参考图谱",
+                  ref_start=rp or None, ref_end=rp or None)
+            continue
         if rp >= 1 and scope_ranges and not any(
                 s <= rp <= e for s, e in req_ranges):
             _info("out_of_scope_unresolved", u.get("ref_pos"),
@@ -621,9 +635,6 @@ def build_verdict(result: Dict, ref_length: int, scope=None,
             continue
         if (u.get("kind") == "mixed_uncorroborated"
                 and float(u.get("af") or 0) < MIXED_AF_MIN):
-            # 2026-11-10：非混合 read 上 AF<0.23 的孤立双峰（无他 read 覆盖、
-            # 无法互检）列出备查、不阻断 ✓——真实单克隆普遍存在；AF≥0.23
-            # 的孤立双峰仍进待核（T1 原意，S16/M7）
             _info("unresolved_site", u.get("ref_pos"),
                   f"参考位置 {rp} 个别双峰位点（{u.get('detail') or u.get('kind')}"
                   + (f"，次等位 AF {u['af']}" if u.get("af") is not None else "")
@@ -728,11 +739,29 @@ def build_verdict(result: Dict, ref_length: int, scope=None,
                  "核对峰图或换引物补测", refs=m.get("reads") or [], af=af)
             continue
         if af >= MIXED_AF_MIN:
-            _blk("mixed_variant", rp, rp, None,
-                 _pair + "——疑似混合样品",
-                 "重新挑单克隆复测，或 tracy 解卷积分离等位",
-                 refs=m.get("reads") or [], af=af)
-            _mixed_pos.add(rp)
+            # Layer 2/4 单点混合门控：多 read 同报或单 read 满足高置信物理判据
+            # （高 Q、高 Z、同位共峰、无伪迹）才升级 mixed；单 read 低置信串扰
+            # （如主峰未分流、背景偏高或低 Q）降级 info / pending，不再误判整管混合
+            _single_low_conf = (
+                len(m.get("reads") or []) == 1
+                and m.get("site_mix_high_conf") is False
+            )
+            if _single_low_conf:
+                _sllr = float(m.get("site_mix_llr") or 0.0)
+                if _sllr < 1.0:
+                    _info("mixed_variant", None,
+                          _pair + "——单 read 低置信次峰（疑似串扰/噪声，未计入判定）",
+                          ref_start=rp, ref_end=rp)
+                else:
+                    _blk("unresolved_site", rp, rp, None,
+                         _pair + "——单 read 孤立双峰（证据未达混合确证门槛，建议核对峰图）",
+                         "核对峰图或换引物补测", refs=m.get("reads") or [], af=af)
+            else:
+                _blk("mixed_variant", rp, rp, None,
+                     _pair + "——疑似混合样品",
+                     "重新挑单克隆复测，或 tracy 解卷积分离等位",
+                     refs=m.get("reads") or [], af=af)
+                _mixed_pos.add(rp)
         elif (af >= MINOR_AF_MIN or _declared_scope) and len(m.get("reads") or []) >= 2:
             # 低丰度双峰被 ≥2 条 read 同位点同次等位印证 → 待核（W4 原意：
             # AF 15-23% 带不得静默）
@@ -781,15 +810,42 @@ def build_verdict(result: Dict, ref_length: int, scope=None,
                  "重新挑单克隆复测；CRISPR 样品可做峰图分解或 TA 克隆分别测序",
                  refs=[c.filename for c in _tm])
         if _sq:
-            if all(c.state == _rc.SHIFT_AFTER_POINT for c in _sq):
-                _act = ("从另一侧引物测序确认；若复现，可能是该点附近的 indel "
-                        "杂合，可做峰图分解")
-            else:
-                _act = "重测；若复现，检查引物特异性（多位点结合、二聚体）与模板纯度"
-            _blk("seq_overlap_peaks", None, None, None,
-                 f"{len(_sq)} 条 read 测序套峰（单条 read，未经其他 read 印证）："
-                 + "；".join(f"{c.filename} {_read_mixing_text(c)}" for c in _sq),
-                 _act, refs=[c.filename for c in _sq])
+            # Layer 4 跨引物覆盖充分性校验：若某条 read 单独自发套峰（如引物二聚体/
+            # 多位点结合），但同组其他正常 read 已经对其覆盖区间实现了 ≥99% verified
+            # 验证，则该单条套峰不再阻断整管结论，降为 info 警告留痕
+            _other_ok_reads = [
+                r for r in reads
+                if not _read_calls.overlapping(r.get("filename"))
+            ]
+            _other_verified = []
+            if _other_ok_reads:
+                from core.sanger.coverage import _verified_positions, _to_ranges
+                _vset, _, _ = _verified_positions(
+                    _other_ok_reads, ref_length, bool(result.get("circular")),
+                )
+                _other_verified = _to_ranges(_vset)
+            _sq_blk, _sq_cov = [], []
+            for c in _sq:
+                if (_other_verified and c.ref_spans
+                        and all(_ranges_cover(_other_verified, int(a), int(b)) >= 99.0
+                                for a, b in c.ref_spans)):
+                    _sq_cov.append(c)
+                else:
+                    _sq_blk.append(c)
+            if _sq_cov:
+                _info("seq_overlap_peaks", None,
+                      f"{len(_sq_cov)} 条 read 单引物测序套峰（其他引物已干净覆盖验证该区段，未阻断判定）："
+                      + "；".join(f"{c.filename} {_read_mixing_text(c)}" for c in _sq_cov))
+            if _sq_blk:
+                if all(c.state == _rc.SHIFT_AFTER_POINT for c in _sq_blk):
+                    _act = ("从另一侧引物测序确认；若复现，可能是该点附近的 indel "
+                            "杂合，可做峰图分解")
+                else:
+                    _act = "重测；若复现，检查引物特异性（多位点结合、二聚体）与模板纯度"
+                _blk("seq_overlap_peaks", None, None, None,
+                     f"{len(_sq_blk)} 条 read 测序套峰（单条 read，未经其他 read 印证）："
+                     + "；".join(f"{c.filename} {_read_mixing_text(c)}" for c in _sq_blk),
+                     _act, refs=[c.filename for c in _sq_blk])
     wide = [p for p in profiles.values() if p.get("class") == "widespread"]
     # 二期 a（默认开）：头行「疑似混合」与正文 ⚠ 行同源，只看 ReadCall——
     # 分级为 widespread 但 ReadCall 未判全程/某点后套峰的 read 不再升 mixed
@@ -813,10 +869,8 @@ def build_verdict(result: Dict, ref_length: int, scope=None,
                      f"{fname} 等位 {i} 与设计不符（{bad[0].get('name')} 蛋白不一致）"
                      "——解卷积等位须分别核对",
                      "按等位判读核对主/次克隆，必要时重新挑单克隆", refs=[fname])
-    # read 解析失败（T4 起进结论文本；blocking 自 T2 起始终列出）
-    for e in errors:
-        _blk("read_failed", None, None, None,
-             f"{e.get('filename')}: {e.get('error', '')}", "检查 ab1 文件完整性")
+    # read 解析失败：留待下方范围覆盖算完后按覆盖充分性决定进 blocking 或 info
+    # （多数 read 成功且目标已充分覆盖时不再因单条废 read 一票判 failed_reads）
     # read 大段未比对（未比对部分没有任何验证 → insufficient）
     for r in reads:
         pa = r.get("partial_alignment")
@@ -911,6 +965,20 @@ def build_verdict(result: Dict, ref_length: int, scope=None,
     roi_measured_pct = round(measured_in_bp / scope_bp * 100, 2) if scope_bp else 0.0
     roi_verified_pct = round(verified_in_bp / scope_bp * 100, 2) if scope_bp else 0.0
     roi_measured_bp = measured_in_bp
+    # Layer 4：read 解析失败判定——全失败、半数及以上失败（如 S12 3 中 2 坏）、
+    # 或声明范围存在覆盖缺口时进 blocking；少数废 read 且其余 read 已充分覆盖时降 info
+    _fail_blocks = (
+        not reads
+        or len(errors) >= len(reads)
+        or (declared and roi_measured_pct < 99)
+    )
+    for e in errors:
+        if _fail_blocks:
+            _blk("read_failed", None, None, None,
+                 f"{e.get('filename')}: {e.get('error', '')}", "检查 ab1 文件完整性")
+        else:
+            _info("read_failed", None,
+                  f"{e.get('filename')}: {e.get('error', '')}（其余有效 read 已覆盖目标区域，未阻断判定）")
     full_cds = any(c.get("coverage_status") == "full" for c in cds_reports)
     bp_gate_failed = (not full_cds and measured_bp < MIN_VERDICT_COVERED_BP)
     if declared:

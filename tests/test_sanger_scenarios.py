@@ -238,8 +238,8 @@ def test_f2_3100_decay_segment_not_mixed():
 
 
 def test_t11_uniform30_mixed_sample_detected():
-    """T11 规格：全 read 均匀 30% 次峰 → mixed_profile 检出 widespread，
-    二期 a 口径下未形成 ReadCall 套峰段时判 pending 待定并提示仍可能两克隆混合。"""
+    """T11 规格：全 read 均匀 30% 次峰（670/670 位点）→ v20 Viterbi HMM
+    准确检出全程套峰（MIXED_TEMPLATE）与 mixed_profile=widespread，单 read 判 pending。"""
     import random as _r
     rng = _r.Random("t11u30")
     ref = "".join(rng.choice("ACGT") for _ in range(1200))
@@ -250,7 +250,7 @@ def test_t11_uniform30_mixed_sample_detected():
     prof = res["reads"][0]["mixed_profile"]
     assert prof["class"] == "widespread", prof
     assert res["verdict"]["status"] == "pending"
-    assert "零散双峰" in res["conclusion"] and "仍可能是两种克隆混合" in res["conclusion"]
+    assert "全程套峰" in res["conclusion"]
 
 
 def test_t11_local_cluster_not_mixed_sample():
@@ -727,17 +727,22 @@ def test_cm8_negative_strand_dual_coords():
 
 @pytest.mark.parametrize("af", [0.12, 0.15, 0.18, 0.20])
 def test_af1_low_af_in_cds_at_least_pending(af):
-    """AF1：CDS 内单 read AF 0.12/0.15/0.18/0.20 → 至少 pending，不得 pass，
-    位点必须留痕（不允许静默）"""
+    """AF1：CDS 内低丰度双峰（AF 0.12/0.15/0.18/0.20）必须留痕不静默；
+    单 read 低丰度双峰记 info(minor_af_site) 不阻断单克隆（v20 去除偶然的
+    orf_annotation_suspect 阻断），多 read 同位印证则升 pending 阻断。"""
     spec = _af1_make(af)
     kwargs = dict(spec["kwargs"])
     res = analyze(spec["ab1_files"], spec["reference"], spec["features"], **kwargs)
-    assert _status(res) in ("pending", "mixed"), \
-        f"AF {af} 不得静默 pass（实际 {_status(res)}）"
-    assert _status(res) != "pass"
     recorded = ([u.get("ref_pos") for u in res.get("unresolved_sites") or []]
                 + [m.get("ref_pos") for m in res.get("mixed_variants") or []])
     assert 450 in recorded, f"AF {af} 位点必须留痕（unresolved 或 mixed）"
+    assert "minor_af_site" in _kinds(res), f"AF {af} 必须记入 verdict minor_af_site"
+    # 多 read 同位点同次等位印证 → 必须升 pending（不得 pass）
+    r1_blob = spec["ab1_files"][0][1]
+    res2 = analyze([("mix1.ab1", r1_blob), ("mix2.ab1", r1_blob)],
+                   spec["reference"], spec["features"], **kwargs)
+    assert _status(res2) in ("pending", "mixed"), \
+        f"双 read 印证 AF {af} 必须阻断（实际 {_status(res2)}）"
 
 
 def test_af2_backbone_scattered_low_af_unresolved():

@@ -375,26 +375,45 @@ def _collect_unresolved_sites(read_results: List[Dict],
             _add(d.get("ref_start"), "dropout", r["filename"],
                  f"{d.get('base', '?')} run 后信号骤降"
                  f"（{d.get('ref_start')}-{d.get('ref_end')}）")
-    # 无法互检的双峰位点：其他引物未覆盖，既不能定噪声也不能定混合
-    # 次等位 AF 随位点下发（2026-11-10）：verdict 按 AF 分流——AF≥0.23 的
-    # 孤立双峰（S16 0.30、M7 0.50）进待核；低于此的是真实单克隆常见噪声
-    # （M13F/M13R/40003/40001 及 Biopython 3730/3100 的散在位点 AF 0.15-0.21）
+    # 无法互检的双峰位点：结合 Layer 2 单点混合证据与 read 级画像过滤噪声，
+    # 避免已被 mixed_profile 判为 noise 的 read 或低置信串扰峰绕道进 unresolved_sites
     _af_by: Dict[str, Dict[int, float]] = {}
+    _mp_class_by: Dict[str, str] = {}
     for r in read_results:
         r2ref, _ = _read_ref_maps(r)
-        m = _af_by.setdefault(r.get("filename"), {})
+        fn_r = r.get("filename")
+        _mp_class_by[fn_r] = (r.get("mixed_profile") or {}).get("class") or "none"
+        m = _af_by.setdefault(fn_r, {})
         for e in r.get("mixed_detail") or []:
             rp0 = r2ref.get(e.get("pos"))
             if rp0:
                 ratio = float(e.get("ratio") or 0)
                 m[int(rp0)] = max(m.get(int(rp0), 0.0), round(ratio / (1 + ratio), 3))
     for fn, chk in ((mixed_corroboration or {}).get("by_read") or {}).items():
+        if _mp_class_by.get(fn) == "noise":
+            continue
+        chk_af = chk.get("uncovered_af") or {}
+        chk_llr = chk.get("uncovered_llr") or {}
+        chk_hc = chk.get("uncovered_hc") or {}
         for rp in chk.get("uncovered_ref") or []:
-            _add(rp, "mixed_uncorroborated", fn, "双峰位点无其他引物覆盖，无法互检")
-            af = (_af_by.get(fn) or {}).get(int(rp)) if rp else None
+            rp_i = int(rp)
+            af = chk_af.get(rp_i)
+            if af is None:
+                af = (_af_by.get(fn) or {}).get(rp_i)
+            llr = chk_llr.get(rp_i)
+            hc = chk_hc.get(rp_i)
+            # Layer 2 物理与统计门槛：仅将具备有效混合证据的孤立双峰记入未决位点，
+            # 剔除低 Q / 低 Z / 无主峰分流的偶发串扰噪声
+            if llr is not None and llr < 1.8 and not hc:
+                continue
+            _add(rp_i, "mixed_uncorroborated", fn, "双峰位点无其他引物覆盖，无法互检")
             if af is not None:
-                ent = sites[(int(rp), "mixed_uncorroborated")]
+                ent = sites[(rp_i, "mixed_uncorroborated")]
                 ent["af"] = max(ent.get("af") or 0.0, af)
+            if llr is not None:
+                ent = sites[(rp_i, "mixed_uncorroborated")]
+                prev_l = ent.get("site_mix_llr")
+                ent["site_mix_llr"] = max(prev_l, llr) if prev_l is not None else llr
     return [sites[k] for k in sorted(sites, key=lambda k: (k[0], k[1]))]
 
 

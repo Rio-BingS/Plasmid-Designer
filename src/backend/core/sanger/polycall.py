@@ -137,12 +137,28 @@ def aggregate_run(run: Dict, run_reads: List[Dict]) -> Dict:
             key=lambda g: _ANCHOR_RANK.get(g, 1))
     if votes:
         pcs = sorted({x["peak_count"] for x in votes})
+        # 长同聚物物理分辨率容差（v20）：Sanger 对 ≥30bp poly 尾（如 100bp polyA）的
+        # 峰计数物理精度约 ±2%（30–99bp 允许 ±1bp，100–149bp 允许 ±2bp），短同聚物
+        # （<30bp）仍严格要求 0 容差以保证单碱基移码灵敏度
+        ref_n = int(run.get("repeat_count") or 0)
+        count_tol = max(1, int(ref_n * 0.02)) if ref_n >= 30 else 0
+        spread = (pcs[-1] - pcs[0]) if len(pcs) > 1 else 0
         if len(pcs) == 1 and (not joint_ok or joint_total == pcs[0]):
             # 可分辨 read 互证一致（含单条）：重复数采信峰图实测；
             # 联合覆盖读数与完整覆盖一致时互为印证
             out["run_verdict"] = "accepted"
             out["count_reliable"] = True
             out["observed_repeat_count"] = pcs[0]
+            out["verdict_votes"] = [_vote_rec(x) for x in votes]
+        elif (len(pcs) > 1 and spread <= count_tol
+              and (not joint_ok or abs(joint_total - pcs[-1]) <= count_tol)):
+            # 超长 poly 跨 read 计数在物理分辨率容差内一致（如 107bp polyA 正反 104 vs 103）：
+            # 采信紧上界 max(pcs)（与 poly_missing_min 口径一致）并记录实测范围
+            out["run_verdict"] = "accepted"
+            out["count_reliable"] = True
+            out["observed_repeat_count"] = pcs[-1]
+            out["count_range"] = [pcs[0], pcs[-1]]
+            out["within_tolerance"] = True
             out["verdict_votes"] = [_vote_rec(x) for x in votes]
         elif len(pcs) == 1 and joint_ok and joint_total != pcs[0]:
             # 完整覆盖 read 与联合覆盖读数冲突（两段拼接各自自洽但互相
@@ -241,6 +257,8 @@ def poly_call(entry: Dict) -> Dict:
     g = entry.get("vote_anchor_grade")
     if state == COUNT_CONFIRMED and g in ("marginal", "unreliable"):
         reasons.append("ANCHOR_" + g.upper())
+    if entry.get("within_tolerance"):
+        reasons.append("WITHIN_TOLERANCE")
     if entry.get("period", 1) > 1:
         reasons.append("STRUCTURE_ONLY")
     return {

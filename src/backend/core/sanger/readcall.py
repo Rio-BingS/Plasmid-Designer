@@ -299,14 +299,25 @@ class ReadCalls:
 
 def build_read_calls(read_results: List[Dict],
                      p: ReadMixParams = PARAMS) -> ReadCalls:
-    """ReadCall 阶段（纯函数）：需要 read 的 mixed_positions、reliable_zone、
-    trimmed_bases 与比对结果。"""
+    """ReadCall 阶段（纯函数）：优先直接消费 Layer 2 Viterbi 分段结果
+    （r["_segment_result"]），确保 ReadCall 与 mixed_profile 单一真相源；
+    单测直调无 _segment_result 时回退 classify_read_mixing。"""
     from core.sanger.reliable_zone import core_zone
     calls = []
     for r in read_results:
-        d = classify_read_mixing(r.get("mixed_positions") or [],
-                                 core_zone(r.get("reliable_zone")),
-                                 len(r.get("trimmed_bases") or ""), p)
+        seg_res = r.get("_segment_result")
+        if seg_res is not None and enabled():
+            d = {
+                "state": seg_res.state,
+                "segments": [list(x) for x in seg_res.segments],
+                "breakpoint": seg_res.breakpoint,
+                "coverage": seg_res.coverage,
+                "params": asdict(p),
+            }
+        else:
+            d = classify_read_mixing(r.get("mixed_positions") or [],
+                                     core_zone(r.get("reliable_zone")),
+                                     len(r.get("trimmed_bases") or ""), p)
         c = ReadCall.from_dict(r.get("filename"), d)
         if c.state in MIXED_STATES:
             c.ref_spans = _ref_spans(r, c.segments)

@@ -104,7 +104,8 @@ def mixed_noise_like(chk: Dict, count: int, n_reads: int) -> bool:
 
 
 def _corroborate_mixed(read_results: List[Dict],
-                       batch_bg: Optional[Dict[str, set]] = None) -> Dict:
+                       batch_bg: Optional[Dict[str, set]] = None,
+                       read_calls=None) -> Dict:
     """跨 read 双峰互检：一条引物的双峰位点映射到参考坐标后，看其他引物
     在同一位点的表现——用户视角的关键一层：另一条引物测过且峰形单一、
     判读碱基一致 → 多半是这条 read 自己的信号噪声（常见于引物首端）；
@@ -173,15 +174,20 @@ def _corroborate_mixed(read_results: List[Dict],
         multi: List[int] = []
         uncovered: List[int] = []
         uncovered_ref: List[int] = []
+        uncovered_af: Dict[int, float] = {}
+        uncovered_llr: Dict[int, float] = {}
+        uncovered_hc: Dict[int, bool] = {}
         batch: List[int] = []
         _bg = batch_bg.get(fname) or set()
         for e in r.get("mixed_detail") or []:
-            # 2026-11-08 复审 R3：低于次等位门槛的双峰（AF < MINOR_AF_MIN，
-            # ratio_floor 降到 0.15 后检测带随之打开）是噪声级——不进互检/
-            # 未决位点，由 verdict 端按 info 记录（与 mixed_variant 的
-            # AF 门槛同一数值，af = ratio/(1+ratio) 同 mixed_call 口径）
+            # Layer 2 铁律（单一真相源）：已归入 ReadCall 套峰段的位点由 Read 级事件
+            # 统一承载，不再逐位流入跨 read 散点互检与 unresolved_sites
+            if read_calls is not None and read_calls.covers(fname, e.get("pos")):
+                continue
+            # 2026-11-08 复审 R3：低于次等位门槛的双峰（AF < MINOR_AF_MIN）是噪声级
             _ratio = float(e.get("ratio") or 0)
-            if _ratio / (1 + _ratio) < MINOR_AF_MIN:
+            _af = round(_ratio / (1 + _ratio), 3)
+            if _af < MINOR_AF_MIN:
                 continue
             rp = r2ref.get(e["pos"])
             if rp is None:
@@ -195,12 +201,6 @@ def _corroborate_mixed(read_results: List[Dict],
                 multi.append(e["pos"])
                 multi_sites.setdefault(rp, []).append(fname)
                 continue
-            # 其他引物在该位点峰形单一（自己没报双峰）→ 与变异互检同一
-            # 标准复核（goal T8；B P0-5）：对应列在验证 read 可信区内、
-            # ±25bp 区域质量达标（_region_ok：均值 Q≥30、≥Q20 占 90%、
-            # core 最低 Q≥20）、验证 read 在位点邻近未报其他差异；达不到
-            # 即 uncovered，不算 clean。源 read 位点无验证 read 覆盖时
-            # call 为 None，永远归 uncovered，不能据此判为噪声
             ok = False
             for o, _o2ref, ocall in maps:
                 if o["filename"] == fname:
@@ -215,7 +215,14 @@ def _corroborate_mixed(read_results: List[Dict],
                 rq = _cross_region_quality(ocall, rp, rp,
                                            _circ_len(o.get("alignment") or {}),
                                            o.get("reliable_zone"))
-                if _region_ok(rq):
+                # 允许比对边缘较短高质量窗（≥15 列且均 Q≥30、≥Q20 占 90%、核心 Q≥20）
+                if rq is not None and (
+                    _region_ok(rq)
+                    or (rq["region_cols"] >= 15
+                        and rq["region_mean_q"] >= CROSS_REGION_MEAN_Q
+                        and rq["region_hq_frac"] >= CROSS_REGION_HQ_FRAC
+                        and rq["core_min_q"] >= CROSS_CHECK_MIN_Q)
+                ):
                     ok = True
                     break
             if ok:
@@ -225,11 +232,20 @@ def _corroborate_mixed(read_results: List[Dict],
             else:
                 uncovered.append(e["pos"])
                 uncovered_ref.append(rp)
+                uncovered_af[rp] = max(uncovered_af.get(rp, 0.0), _af)
+                if e.get("site_mix_llr") is not None:
+                    prev_l = uncovered_llr.get(rp)
+                    uncovered_llr[rp] = max(prev_l, float(e["site_mix_llr"])) if prev_l is not None else float(e["site_mix_llr"])
+                if e.get("site_mix_high_conf") is not None:
+                    uncovered_hc[rp] = bool(uncovered_hc.get(rp)) or bool(e["site_mix_high_conf"])
         by_read[fname] = {
             "clean": len(clean), "multi": len(multi), "uncovered": len(uncovered),
             "clean_ref": sorted({r2ref[p] for p in clean if p in r2ref}),
             "multi_ref": sorted({r2ref[p] for p in multi if p in r2ref}),
             "uncovered_ref": sorted(set(uncovered_ref)),
+            "uncovered_af": uncovered_af,
+            "uncovered_llr": uncovered_llr,
+            "uncovered_hc": uncovered_hc,
             "batch": len(batch),
             "batch_ref": sorted({r2ref[p] for p in batch if p in r2ref}),
         }

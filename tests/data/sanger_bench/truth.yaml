@@ -51,7 +51,7 @@ scenarios:
   M1:  {verdict: fail,          sites: [{pos: 104, type: substitution, status: confirmed}, {pos: 106, type: substitution, status: confirmed}], mixed: false}
   M2:  {verdict: fail,          sites: [{pos: 300, type: substitution, status: confirmed}], mixed: false}
   M3:  {verdict: pending,       sites: [], mixed: false, unresolved: [{pos: 500, kind: overlap_discordance}]}   # 分歧双方降 unresolved，共识 IUPAC
-  M4:  {verdict: pending,       sites: [], mixed: false, unresolved: [{pos: 1100, kind: orf_annotation_suspect}]}
+  M4:  {verdict: pass,          sites: [], mixed: false, unresolved: [{pos: 1100, kind: orf_annotation_suspect}]}   # v20：参考图谱自身的 CDS 注释偏移降为 info 提示（不阻断测序正常的克隆，仍保留 suspect 标注）
   M5:  {verdict: fail,          sites: [], mixed: false}   # 引物 3′ 端距离出窗 → primer_mismatch
   M6:  {verdict: fail,          sites: [], mixed: false}   # 窗口口径（ReadRefMap 统一后 ✗ 确证）
   M7:  {verdict: pending,       sites: [], mixed: false, mixed_sites: [{pos: 300, af: 0.50}]}   # secondary_base 展示，不判混合

@@ -149,57 +149,43 @@ def _signal_analysis_pass(read_results: List[Dict], poly_runs: List[Dict],
         merged_span: set = set()
         for z in merged_zones:
             merged_span.update(z["positions"])
-        # 峰形退化区段（goal v3.1 X1 / RB P0-1）：read 坐标（修剪后 1-based）。
-        # exclude 传入合并压缩区 + 滑移 echo——同聚物高台/滑移处峰宽同样变大，
-        # 但那是结构本身的形态（已有专门处理），不是「尾端展宽」。
-        r["degraded_ranges"] = peak_shape.read_degraded(
-            r["trace"], r["trimmed_peaks"], exclude=merged_span | slip)
-        # 双峰检出 + read 级分级走 mixed_model 自适应背景模型（goal T11；
-        # A 3.1）：滑移 echo / 合并压缩区剔除、可信区外剔除（末端拖尾不凭空
-        # 触发「连续双峰段」误报），通道对比值表一次构图，站点检测与
-        # floor 兜底路径共用
-        # 峰形退化区段（goal v3.1 X1 / RB P0-1）：段内双峰是峰展宽的产物
-        # （相邻峰半高宽交叠冒充次峰），不是独立次等位——剔除出 mixed，
-        # 与 Q 衰减同等计入「测序未达」。exclude 用 read 坐标（1-based）
-        _degr = peak_shape.expand_runs(
-            r.get("degraded_ranges") or [], len(r.get("trimmed_bases") or ""))
-        _degr_span = set()
-        for _ds, _de in _degr:
-            _degr_span.update(range(max(1, _ds), _de + 1))
-        mixed_detail, r["mixed_profile"] = detect_and_classify(
-            r["trimmed_bases"], r["trace"], r["trimmed_peaks"],
-            # 双峰分级只采核心区（2026-11-10）：尾端扩展区的成串次峰是衰减
-            # 段常态（真实单克隆 40003 尾端 15 处，Q45-57），不作混合证据
-            quality=r.get("trimmed_quality"), zone=core_zone(r.get("reliable_zone")),
-            tracy_calls=r.get("tracy_calls"),
-            params=load_mixed_params(r.get("instrument")),
-            exclude=slip | merged_span | _degr_span,
+
+        # Layer 1 统一逐碱基信号模型（一次扫描峰图，产出 Q_eff / 同位共峰 / 伪迹掩码 / 退化段）
+        from core.sanger.trace_profile import build_trace_profile
+        from core.sanger.read_segments import segment_read
+        from core.sanger.reliable_zone import ZoneParams
+
+        _zparams_raw = (r.get("reliable_zone") or {}).get("params") or {}
+        _zp = ZoneParams(**{k: _zparams_raw[k] for k in ZoneParams.__dataclass_fields__ if k in _zparams_raw}) if _zparams_raw else ZoneParams()
+        profile = build_trace_profile(
+            r.get("trimmed_bases") or "",
+            r.get("trimmed_quality") or [],
+            r.get("trace"),
+            r.get("trimmed_peaks"),
+            trim_start=int(r.get("trim_start") or 0),
+            raw_length=r.get("raw_length"),
+            zone_params=_zp,
+            instrument=r.get("instrument"),
+            poly_merged_positions=merged_span,
+            slippage_positions=slip,
+            artifacts=r.get("artifacts"),
         )
-        # mixed_positions 只收硬检出位点（soft 带不进置信度/互检闸，
-        # goal v3 W4：软带仅供 verdict 在声明范围×功能区出 pending 复核项）
-        r["mixed_positions"] = [e["pos"] for e in mixed_detail
-                                if not e["pullup"] and not e.get("soft")]
-        # 逐位证据（次级通道/占比/自适应 z 值）随结果下发，供前端峰图标注；
-        # call_disagrees_with_trace（T24.4）：调用碱基不在峰面积前两通道。
-        # 软检出带（W4）单列 mixed_soft——所有既有消费方（互检分母、poly
-        # 判读、报告双峰计数）口径不变，verdict 侧合并读取
-        _md = [e for e in mixed_detail if not e["pullup"] and not e.get("soft")]
-        r["mixed_detail"] = [
-            {"pos": e["pos"], "ratio": round(e["ratio"], 3),
-             "secondary_base": e["secondary_base"], "mixed_z": e.get("mixed_z"),
-             **({"call_disagrees_with_trace": True}
-                if e.get("call_disagrees_with_trace") else {})}
-            for e in _md
-        ]
-        r["mixed_soft"] = [
-            {"pos": e["pos"], "ratio": round(e["ratio"], 3),
-             "secondary_base": e["secondary_base"]}
-            for e in mixed_detail if not e["pullup"] and e.get("soft")
-        ]
-        if r.get("tracy_calls") is not None:
-            tags = {e["pos"]: e.get("tracy") for e in mixed_detail if not e["pullup"]}
-            for d in r["mixed_detail"]:
-                d["tracy"] = tags.get(d["pos"])
+        r["_trace_profile"] = profile
+        r["degraded_ranges"] = profile.degraded_ranges
+
+        # Layer 2 统一 Read 级 Viterbi 状态分段与同位共峰单点检验（单一真相源）
+        seg_res = segment_read(
+            profile,
+            r.get("reliable_zone"),
+            tracy_calls=r.get("tracy_calls"),
+            trimmed_peaks=r.get("trimmed_peaks"),
+            instrument=r.get("instrument"),
+        )
+        r["_segment_result"] = seg_res
+        r["mixed_positions"] = seg_res.mixed_positions
+        r["mixed_detail"] = seg_res.mixed_detail
+        r["mixed_soft"] = seg_res.mixed_soft
+        r["mixed_profile"] = seg_res.mixed_profile
 
 
 # 结论正文行数预算（goal v3.1 §3.2「头行 + 最多 5 行要点」；含头行共 6 行）。

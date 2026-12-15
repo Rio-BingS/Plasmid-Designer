@@ -89,6 +89,8 @@ def _prio_of(b: Dict) -> Optional[str]:
 def _level_of(b: Dict) -> str:
     """条目的展示级别（goal v3.1 §3.2 排序用）"""
     kind = b.get("kind")
+    if kind in ("seq_overlap_peaks", "mixed_template", "mixed_sample"):
+        return "read"
     if kind == "junction_variant":
         return "junction"
     if b.get("fail_impact") or kind in ("critselement_variant",
@@ -251,7 +253,7 @@ def build_queue(res: Dict, review_decisions: Optional[List[Dict]] = None
         }
         level = _level_of(b)
         item["level"] = level
-        if level in ("confirmed", "junction"):
+        if level in ("confirmed", "junction", "read"):
             confirmed.append(item)
             continue
         # read 级折叠：位点类条目若属于某条已折叠的 read，收进那一项
